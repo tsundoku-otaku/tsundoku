@@ -1,9 +1,15 @@
 package eu.kanade.tachiyomi.util.system
 
 import android.content.Context
+import android.content.res.Configuration
+import android.os.LocaleList
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.edit
 import androidx.core.os.LocaleListCompat
+import androidx.preference.PreferenceManager
 import eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.i18n.MR
 import java.util.Locale
 
@@ -84,4 +90,38 @@ object LocaleHelper {
     fun getDefaultEnabledLanguages(): Set<String> {
         return setOf("all", "en", Locale.getDefault().language)
     }
+
+    fun syncAppLanguagePreference(context: Context) {
+        val tag = AppCompatDelegate.getApplicationLocales().toLanguageTags()
+        setAppLanguagePreference(context, tag)
+    }
+
+    fun setAppLanguagePreference(context: Context, languageTag: String) {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        if (prefs.getString(APP_LANGUAGE_KEY, "").orEmpty() == languageTag) return
+        prefs.edit { putString(APP_LANGUAGE_KEY, languageTag) }
+    }
+
+    private val APP_LANGUAGE_KEY = Preference.privateKey("app_language")
+
+    fun withAppLocale(context: Context): Context {
+        val locales = appLocales(context) ?: return context
+        val config = Configuration(context.resources.configuration).apply { setLocales(locales) }
+        return context.createConfigurationContext(config)
+    }
+
+    fun setDefaultAppLocale(context: Context) {
+        val locales = appLocales(context) ?: return
+        Locale.setDefault(locales[0])
+    }
+
+    private fun appLocales(context: Context): LocaleList? {
+        val tag = PreferenceManager.getDefaultSharedPreferences(context)
+            .getString(APP_LANGUAGE_KEY, "")
+            .orEmpty()
+        if (tag.isEmpty()) return null
+        return LocaleList.forLanguageTags(tag).takeUnless { it.isEmpty }
+    }
 }
+
+fun Context.withAppLocale(): Context = LocaleHelper.withAppLocale(this)

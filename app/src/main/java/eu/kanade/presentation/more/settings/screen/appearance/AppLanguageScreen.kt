@@ -52,6 +52,7 @@ class AppLanguageScreen : Screen() {
                 LocaleListCompat.forLanguageTags(currentLanguage)
             }
             AppCompatDelegate.setApplicationLocales(locale)
+            LocaleHelper.setAppLanguagePreference(context, locale.toLanguageTags())
         }
 
         Scaffold(

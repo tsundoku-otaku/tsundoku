@@ -33,6 +33,7 @@ import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import eu.kanade.tachiyomi.util.system.isConnectedToWifi
 import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
+import eu.kanade.tachiyomi.util.system.withAppLocale
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -91,8 +92,10 @@ import kotlin.time.Clock
 private const val MEMORY_PRESSURE_THRESHOLD = 0.85
 
 @OptIn(ExperimentalAtomicApi::class)
-class LibraryUpdateJob(private val context: Context, workerParams: WorkerParameters) :
-    CoroutineWorker(context, workerParams) {
+class LibraryUpdateJob(baseContext: Context, workerParams: WorkerParameters) :
+    CoroutineWorker(baseContext, workerParams) {
+
+    private val context: Context = baseContext.withAppLocale()
 
     private val sourceManager: SourceManager = Injekt.get()
     private val libraryPreferences: LibraryPreferences = Injekt.get()
