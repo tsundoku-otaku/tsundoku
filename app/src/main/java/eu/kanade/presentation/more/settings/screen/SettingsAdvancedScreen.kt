@@ -1509,6 +1509,15 @@ object SettingsAdvancedScreen : SearchableSettings {
                         context.toast(MR.strings.requires_app_restart)
                     },
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = networkPreferences.pingInterval,
+                    title = stringResource(TDMR.strings.pref_http_ping_interval),
+                    subtitle = stringResource(TDMR.strings.pref_http_ping_interval_summary),
+                    onValueChanged = {
+                        context.toast(MR.strings.requires_app_restart)
+                        true
+                    },
+                ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(TDMR.strings.pref_clear_rate_limit_history),
                     subtitle = stringResource(TDMR.strings.pref_clear_rate_limit_history_summary),
