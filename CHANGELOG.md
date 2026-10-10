@@ -105,6 +105,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Custom update interval library filter no longer hides every entry in paged mode [@mrissaoussama](https://github.com/mrissaoussama) [#436](https://github.com/tsundoku-otaku/tsundoku/pull/436)
 - Novel update groups show the chapter count of the latest update only [@mrissaoussama](https://github.com/mrissaoussama) [#436](https://github.com/tsundoku-otaku/tsundoku/pull/436)
 
+### Other
+- Refresh apt package index before installing xmllint in translation lint CI, fixing 404 failures from stale runner mirrors
+
 
 ## [v0.3.3] - 2026-08-30
 ### Improved
