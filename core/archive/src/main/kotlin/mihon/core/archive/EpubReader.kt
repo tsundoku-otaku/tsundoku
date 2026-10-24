@@ -99,6 +99,24 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         return getImagesFromPages(pages, ref)
     }
 
+    /** Media overlay of the spine document at zip entry [documentPath], or null when it has none. */
+    fun getMediaOverlay(documentPath: String): MediaOverlay? {
+        val packageHref = getPackageHref()
+        val packageDir = getParentDirectory(packageHref)
+        return buildMediaOverlay(
+            opf = getPackageDocument(packageHref),
+            documentPath = documentPath,
+            packageDir = packageDir,
+            resolve = ::resolveZipPath,
+            parentOf = ::getParentDirectory,
+            readSmil = { path ->
+                getInputStream(path)
+                    ?.use { Jsoup.parse(it, null, "", Parser.xmlParser()) }
+                    ?.let(::stripNamespacePrefixes)
+            },
+        )
+    }
+
     /**
      * Returns the path to the package document.
      */
