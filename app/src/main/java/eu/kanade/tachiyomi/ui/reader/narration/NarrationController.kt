@@ -1,0 +1,201 @@
+package eu.kanade.tachiyomi.ui.reader.narration
+
+import android.content.Context
+import android.net.Uri
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import logcat.LogPriority
+import mihon.core.archive.MediaOverlay
+import mihon.core.archive.Par
+import tachiyomi.core.common.util.system.logcat
+
+/** Plays a [MediaOverlay] with one ExoPlayer media item per audio segment, from the main thread only. */
+class NarrationController(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val audioSource: NarrationAudioSource,
+    private val callbacks: Callbacks,
+) {
+
+    interface Callbacks {
+        fun onParChanged(parIndex: Int, par: Par)
+        fun onPlayingChanged(playing: Boolean)
+        fun onEnded()
+        fun onError(error: Throwable)
+    }
+
+    private var player: ExoPlayer? = null
+    private var timeline: NarrationTimeline? = null
+    private var pollJob: Job? = null
+    private var loadJob: Job? = null
+
+    var currentPar: Int = -1
+        private set
+    var rate: Float = 1f
+        private set
+
+    val isPlaying: Boolean get() = player?.isPlaying == true
+    val isLoaded: Boolean get() = player != null
+    val parCount: Int get() = timeline?.pars?.size ?: 0
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            callbacks.onPlayingChanged(isPlaying)
+            if (isPlaying) startPolling() else stopPolling()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) callbacks.onEnded()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = publishPosition()
+
+        override fun onPlayerError(error: PlaybackException) {
+            logcat(LogPriority.ERROR, error) { "Narration playback error" }
+            callbacks.onError(error)
+        }
+    }
+
+    /** Extracts the audio and prepares playback at [startPar] without starting it. */
+    fun load(overlay: MediaOverlay, startPar: Int = 0) {
+        release()
+        val timeline = NarrationTimeline(overlay.pars)
+        if (timeline.pars.isEmpty()) return
+        val start = startPar.coerceIn(timeline.pars.indices)
+
+        loadJob = scope.launch {
+            val items = try {
+                withContext(Dispatchers.IO) {
+                    timeline.segments.indices.map { index -> mediaItem(timeline, index) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Narration audio extraction failed" }
+                callbacks.onError(e)
+                return@launch
+            }
+
+            this@NarrationController.timeline = timeline
+            val exo = ExoPlayer.Builder(context)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                        .setUsage(C.USAGE_MEDIA)
+                        .build(),
+                    true,
+                )
+                .setHandleAudioBecomingNoisy(true)
+                .build()
+            exo.addListener(playerListener)
+            exo.setMediaItems(items)
+            exo.playbackParameters = PlaybackParameters(rate)
+            val (segment, position) = timeline.seekTarget(start)
+            exo.seekTo(segment, position)
+            exo.prepare()
+            player = exo
+            publishPar(start)
+        }
+    }
+
+    private fun mediaItem(timeline: NarrationTimeline, segmentIndex: Int): MediaItem {
+        val clipping = MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(timeline.clipStartMs(segmentIndex))
+            .apply { timeline.clipEndMs(segmentIndex)?.let { setEndPositionMs(it) } }
+            .build()
+        return MediaItem.Builder()
+            .setUri(Uri.fromFile(audioSource.fileFor(timeline.segments[segmentIndex].audioHref)))
+            .setClippingConfiguration(clipping)
+            .build()
+    }
+
+    fun play() {
+        player?.play()
+    }
+
+    fun pause() {
+        player?.pause()
+    }
+
+    fun seekToPar(parIndex: Int) {
+        val timeline = timeline ?: return
+        val target = parIndex.coerceIn(timeline.pars.indices)
+        val (segment, position) = timeline.seekTarget(target)
+        player?.seekTo(segment, position)
+        publishPar(target)
+    }
+
+    fun step(delta: Int, skipSkippable: Boolean = false) {
+        val timeline = timeline ?: return
+        timeline.step(currentPar.coerceAtLeast(0), delta, skipSkippable)?.let(::seekToPar)
+    }
+
+    fun seekToFragment(fragmentId: String) {
+        timeline?.parOfFragment(fragmentId)?.let(::seekToPar)
+    }
+
+    fun setRate(value: Float) {
+        rate = value.coerceIn(MIN_RATE, MAX_RATE)
+        player?.playbackParameters = PlaybackParameters(rate)
+    }
+
+    fun release() {
+        loadJob?.cancel()
+        stopPolling()
+        player?.apply {
+            removeListener(playerListener)
+            release()
+        }
+        player = null
+        timeline = null
+        currentPar = -1
+    }
+
+    private fun startPolling() {
+        if (pollJob?.isActive == true) return
+        pollJob = scope.launch {
+            while (isActive) {
+                publishPosition()
+                delay(POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    private fun publishPosition() {
+        val exo = player ?: return
+        val timeline = timeline ?: return
+        val segment = exo.currentMediaItemIndex.takeIf { it in timeline.segments.indices } ?: return
+        publishPar(timeline.parAt(segment, exo.currentPosition))
+    }
+
+    private fun publishPar(parIndex: Int) {
+        val timeline = timeline ?: return
+        if (parIndex == currentPar) return
+        currentPar = parIndex
+        callbacks.onParChanged(parIndex, timeline.pars[parIndex])
+    }
+
+    companion object {
+        const val MIN_RATE = 0.5f
+        const val MAX_RATE = 3f
+        private const val POLL_INTERVAL_MS = 100L
+    }
+}
