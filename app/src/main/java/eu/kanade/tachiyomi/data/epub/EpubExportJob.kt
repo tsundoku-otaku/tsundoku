@@ -218,6 +218,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                     val isLocalSource = source.isLocal() || manga.isLocalNovel()
                     val localEpubContexts = mutableMapOf<String, LocalEpubContext>()
                     val localVolumePositions = mutableMapOf<String, Int>()
+                    val extractedNarrationAudio = mutableMapOf<String, File>()
 
                     try {
                         for ((chapterIndex, chapter) in chapters.withIndex()) {
@@ -284,6 +285,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                             // Original content
                             var originalContent: String? = null
                             var originalImages: Map<String, ByteArray> = emptyMap()
+                            var originalNarration: EpubWriter.Narration? = null
                             if (translationMode != TranslationMode.TRANSLATED && isDownloaded) {
                                 if (localContext != null) {
                                     val localExport = readLocalEpubChapterForExport(
@@ -294,6 +296,12 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                     if (localExport != null) {
                                         originalContent = localExport.html
                                         originalImages = localExport.images
+                                        originalNarration = extractNarrationForExport(
+                                            localContext = localContext,
+                                            chapterHref = resolvedLocalChapterHref,
+                                            audioDir = File(tempDir, "narration-audio"),
+                                            extracted = extractedNarrationAudio,
+                                        )
                                     } else {
                                         originalContent = readOriginalContent(manga, chapter, source)
                                     }
@@ -345,6 +353,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                         volumeNumber = localContext?.volumeNumber,
                                         chapterHref = resolvedLocalChapterHref,
                                         images = originalImages,
+                                        narration = originalNarration,
                                     ),
                                 )
                             }
@@ -454,6 +463,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                         content = ch.originalContent.orEmpty(),
                                         order = ch.order,
                                         images = toEmbeddedImages(ch.images),
+                                        narration = ch.narration,
                                     )
                                 }
 
@@ -518,6 +528,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                         content = ch.originalContent.orEmpty(),
                                         order = ch.order,
                                         images = toEmbeddedImages(ch.images),
+                                        narration = ch.narration,
                                     )
                                 }
                                 if (originalEpubChapters.isNotEmpty()) {
@@ -677,6 +688,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val volumeNumber: Int?,
         val chapterHref: String?,
         val images: Map<String, ByteArray> = emptyMap(),
+        val narration: EpubWriter.Narration? = null,
     )
 
     private data class LocalEpubReference(
@@ -818,6 +830,46 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         }
 
         return null
+    }
+
+    /** Extracts a local EPUB chapter's overlay audio into [audioDir], deduped across chapters by [extracted]. */
+    private fun extractNarrationForExport(
+        localContext: LocalEpubContext,
+        chapterHref: String?,
+        audioDir: File,
+        extracted: MutableMap<String, File>,
+    ): EpubWriter.Narration? {
+        val entryPath = chapterHref?.substringBefore('#')?.takeIf { it.isNotBlank() } ?: return null
+        val overlay = runCatching { localContext.reader.getMediaOverlay(entryPath) }.getOrNull() ?: return null
+        val pars = overlay.pars.filter { it.textHref == entryPath }
+        if (pars.isEmpty()) return null
+
+        audioDir.mkdirs()
+        val audio = linkedMapOf<String, File>()
+        for (href in pars.map { it.audioHref }.distinct()) {
+            val cacheKey = "${localContext.key}|$href"
+            val file = extracted[cacheKey] ?: runCatching {
+                val target = File(audioDir, "${extracted.size}.${href.substringAfterLast('.', "mp3")}")
+                localContext.reader.getInputStream(href)?.use { input ->
+                    target.outputStream().use { input.copyTo(it) }
+                } ?: return@runCatching null
+                target
+            }.onFailure {
+                logcat(LogPriority.WARN, it) { "Failed to extract narration audio $href" }
+            }.getOrNull()
+            if (file != null) {
+                extracted[cacheKey] = file
+                audio[href] = file
+            }
+        }
+        if (audio.isEmpty()) return null
+
+        return EpubWriter.Narration(
+            activeClass = overlay.activeClass,
+            playbackActiveClass = overlay.playbackActiveClass,
+            pars = pars.filter { it.audioHref in audio },
+            audio = audio,
+        )
     }
 
     private fun resolveExportChapterTitle(

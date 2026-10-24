@@ -1,6 +1,7 @@
 package mihon.core.archive
 
 import org.jsoup.Jsoup
+import java.io.File
 import java.io.OutputStream
 import java.util.UUID
 import java.util.zip.CRC32
@@ -28,11 +29,20 @@ class EpubWriter(
         val extension: String,
     )
 
+    /** Media overlay carried into the export, [audio] maps a source [Par.audioHref] to an extracted local file. */
+    data class Narration(
+        val activeClass: String,
+        val playbackActiveClass: String?,
+        val pars: List<Par>,
+        val audio: Map<String, File>,
+    )
+
     data class Chapter(
         val title: String,
         val content: String,
         val order: Int = 0,
         val images: List<EmbeddedImage> = emptyList(),
+        val narration: Narration? = null,
     )
 
     data class Metadata(
@@ -95,6 +105,8 @@ class EpubWriter(
                 writeChapter(zip, index, chapter, includeCustomCss = cssBody != null, includeCustomJs = jsBody != null)
             }
 
+            val overlays = writeNarration(zip, chapters)
+
             writeNavDocument(zip, chapters)
             writeNcxDocument(zip, metadata, chapters, bookId)
             writePackageDocument(
@@ -107,6 +119,7 @@ class EpubWriter(
                 coverMimeType = coverMimeType,
                 hasCustomCss = cssBody != null,
                 hasCustomJs = jsBody != null,
+                overlays = overlays,
             )
         }
     }
@@ -308,6 +321,7 @@ $navPoints
         coverMimeType: String,
         hasCustomCss: Boolean,
         hasCustomJs: Boolean,
+        overlays: NarrationOutput,
     ) {
         val chapterProperties = if (hasCustomJs) " properties=\"scripted\"" else ""
 
@@ -329,11 +343,22 @@ $navPoints
                     """        <item id="tsundoku-script" href="$CUSTOM_JS_PATH" media-type="application/javascript"/>""",
                 )
             }
+            overlays.audioFiles.forEachIndexed { audioIdx, audio ->
+                appendLine(
+                    """        <item id="audio-$audioIdx" href="audio/${audio.name}" media-type="${audio.mimeType}"/>""",
+                )
+            }
             chapters.forEachIndexed { chIdx, chapter ->
                 val prefix = chapterFilePrefix(chIdx)
+                val overlayAttr = if (chIdx in overlays.chapterSmil) " media-overlay=\"smil-$prefix\"" else ""
                 appendLine(
-                    """        <item id="$prefix" href="$prefix.xhtml" media-type="application/xhtml+xml"$chapterProperties/>""",
+                    """        <item id="$prefix" href="$prefix.xhtml" media-type="application/xhtml+xml"$chapterProperties$overlayAttr/>""",
                 )
+                if (chIdx in overlays.chapterSmil) {
+                    appendLine(
+                        """        <item id="smil-$prefix" href="smil/$prefix.smil" media-type="application/smil+xml"/>""",
+                    )
+                }
                 chapter.images.forEach { img ->
                     val epubFileName = chapterImageFileName(prefix, img)
                     val manifestId = "$prefix-img-${img.id.replace('.', '-').replace('_', '-')}"
@@ -369,6 +394,7 @@ ${metadata.description?.let { """        <dc:description>${escapeXml(it)}</dc:de
 ${metadata.publisher?.let { """        <dc:publisher>${escapeXml(it)}</dc:publisher>""" } ?: ""}
 $genresMetadata
 $epub2CoverMeta
+${overlays.metadata}
         <meta property="dcterms:modified">${java.time.Instant.now().toString().substringBefore('.') + "Z"}</meta>
     </metadata>
     <manifest>
@@ -379,6 +405,104 @@ $spineItems
     </spine>
 </package>"""
         writeEntry(zip, "OEBPS/content.opf", content)
+    }
+
+    private class AudioOutput(val name: String, val mimeType: String)
+
+    private class NarrationOutput(
+        val chapterSmil: Map<Int, String>,
+        val audioFiles: List<AudioOutput>,
+        val metadata: String,
+    )
+
+    /** Writes SMIL documents and audio files for chapters that carry [Chapter.narration]. */
+    private fun writeNarration(zip: ZipOutputStream, chapters: List<Chapter>): NarrationOutput {
+        val audioNames = LinkedHashMap<String, AudioOutput>()
+        val audioSources = LinkedHashMap<String, File>()
+        val chapterSmil = LinkedHashMap<Int, String>()
+        val durations = LinkedHashMap<Int, Long?>()
+        var activeClass: String? = null
+        var playbackActiveClass: String? = null
+
+        chapters.forEachIndexed { index, chapter ->
+            val narration = chapter.narration ?: return@forEachIndexed
+            val prefix = chapterFilePrefix(index)
+            val ids = Jsoup.parseBodyFragment(chapter.content).getElementsByAttribute("id")
+                .mapTo(hashSetOf()) { it.id() }
+            val pars = narration.pars.filter { it.fragmentId in ids && it.audioHref in narration.audio }
+            if (pars.isEmpty()) return@forEachIndexed
+
+            val smilBody = StringBuilder()
+            pars.forEachIndexed { parIdx, par ->
+                val file = narration.audio.getValue(par.audioHref)
+                val audio = audioNames.getOrPut(file.absolutePath) {
+                    val extension = file.extension.ifEmpty { "mp3" }
+                    audioSources[file.absolutePath] = file
+                    AudioOutput("a${audioNames.size}.$extension", audioMimeType(extension))
+                }
+                val clipEnd = if (par.clipEndMs >= 0) " clipEnd=\"${formatClock(par.clipEndMs)}\"" else ""
+                smilBody.append(
+                    """            <par id="par$parIdx">
+                <text src="../$prefix.xhtml#${escapeXml(par.fragmentId)}"/>
+                <audio src="../audio/${audio.name}" clipBegin="${formatClock(par.clipBeginMs)}"$clipEnd/>
+            </par>
+""",
+                )
+            }
+            val smil = """<?xml version="1.0" encoding="UTF-8"?>
+<smil xmlns="http://www.w3.org/ns/SMIL" xmlns:epub="http://www.idpf.org/2007/ops" version="3.0">
+    <body>
+        <seq id="seq1" epub:textref="../$prefix.xhtml" epub:type="bodymatter chapter">
+$smilBody        </seq>
+    </body>
+</smil>"""
+            writeEntry(zip, "OEBPS/smil/$prefix.smil", smil)
+            chapterSmil[index] = prefix
+            durations[index] = if (pars.all { it.clipEndMs >= 0 }) {
+                pars.sumOf { it.clipEndMs - it.clipBeginMs }
+            } else {
+                null
+            }
+            activeClass = activeClass ?: narration.activeClass
+            playbackActiveClass = playbackActiveClass ?: narration.playbackActiveClass
+        }
+
+        for ((path, file) in audioSources) {
+            writeFileEntry(zip, "OEBPS/audio/${audioNames.getValue(path).name}", file)
+        }
+
+        val metadata = buildString {
+            if (chapterSmil.isEmpty()) return@buildString
+            activeClass?.let { appendLine("""        <meta property="media:active-class">${escapeXml(it)}</meta>""") }
+            playbackActiveClass?.let {
+                appendLine("""        <meta property="media:playback-active-class">${escapeXml(it)}</meta>""")
+            }
+            chapterSmil.forEach { (index, prefix) ->
+                durations[index]?.let {
+                    appendLine(
+                        """        <meta property="media:duration" refines="#smil-$prefix">${formatClock(it)}</meta>""",
+                    )
+                }
+            }
+            if (durations.values.all { it != null }) {
+                val total = durations.values.sumOf { it ?: 0L }
+                appendLine("""        <meta property="media:duration">${formatClock(total)}</meta>""")
+            }
+        }.trimEnd()
+
+        return NarrationOutput(chapterSmil, audioNames.values.toList(), metadata)
+    }
+
+    /** Audio is already compressed, so it is deflated at level 0. */
+    private fun writeFileEntry(zip: ZipOutputStream, path: String, file: File) {
+        zip.setLevel(0)
+        try {
+            zip.putNextEntry(ZipEntry(path).apply { method = ZipEntry.DEFLATED })
+            file.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
+        } finally {
+            zip.setLevel(deflateLevel)
+        }
     }
 
     private fun writeEntry(zip: ZipOutputStream, path: String, content: String) {
@@ -433,6 +557,22 @@ $spineItems
                     "image/gif" to "gif"
                 else -> "image/jpeg" to "jpg"
             }
+        }
+
+        fun formatClock(ms: Long): String {
+            val hours = ms / 3_600_000
+            val minutes = ms / 60_000 % 60
+            val seconds = ms / 1000 % 60
+            return "%d:%02d:%02d.%03d".format(hours, minutes, seconds, ms % 1000)
+        }
+
+        private fun audioMimeType(extension: String): String = when (extension.lowercase()) {
+            "mp3" -> "audio/mpeg"
+            "m4a", "mp4", "aac" -> "audio/mp4"
+            "ogg", "oga" -> "audio/ogg"
+            "opus" -> "audio/opus"
+            "wav" -> "audio/wav"
+            else -> "audio/mpeg"
         }
 
         const val CUSTOM_CSS_PATH = "styles/tsundoku-style.css"

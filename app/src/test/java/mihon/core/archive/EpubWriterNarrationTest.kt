@@ -1,0 +1,151 @@
+package mihon.core.archive
+
+import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipInputStream
+
+class EpubWriterNarrationTest {
+
+    @TempDir
+    lateinit var tempDir: File
+
+    private fun par(id: String, audio: String, begin: Long, end: Long) =
+        Par("OEBPS/text/src.xhtml", id, audio, begin, end, skippable = false)
+
+    private fun write(chapters: List<EpubWriter.Chapter>): Map<String, ByteArray> {
+        val out = ByteArrayOutputStream()
+        EpubWriter().write(out, EpubWriter.Metadata(title = "Book"), chapters)
+        val entries = linkedMapOf<String, ByteArray>()
+        ZipInputStream(out.toByteArray().inputStream()).use { zip ->
+            generateSequence { zip.nextEntry }.forEach { entries[it.name] = zip.readBytes() }
+        }
+        return entries
+    }
+
+    private fun xml(bytes: ByteArray) =
+        EpubReader.stripNamespacePrefixes(Jsoup.parse(bytes.decodeToString(), "", Parser.xmlParser()))
+
+    private fun audioFile(name: String, content: ByteArray) = File(tempDir, name).apply { writeBytes(content) }
+
+    @Test
+    fun `narration round trips through the overlay parser`() {
+        val a = audioFile("one.mp3", byteArrayOf(1, 2, 3))
+        val b = audioFile("two.mp3", byteArrayOf(4, 5))
+        val narration = EpubWriter.Narration(
+            activeClass = "hl",
+            playbackActiveClass = "playing",
+            pars = listOf(par("p1", "src/a.mp3", 0, 2000), par("p2", "src/a.mp3", 2000, 4000), par("p3", "src/b.mp3", 0, 1500)),
+            audio = mapOf("src/a.mp3" to a, "src/b.mp3" to b),
+        )
+
+        val entries = write(
+            listOf(
+                EpubWriter.Chapter(
+                    title = "C1",
+                    content = """<p id="p1">a</p><p id="p2">b</p><p id="p3">c</p>""",
+                    narration = narration,
+                ),
+            ),
+        )
+
+        val opf = xml(entries.getValue("OEBPS/content.opf"))
+        val overlay = buildMediaOverlay(
+            opf = opf,
+            documentPath = "OEBPS/chapter0000.xhtml",
+            packageDir = "OEBPS",
+            resolve = { base, rel ->
+                val out = ArrayDeque<String>()
+                (if (base.isEmpty()) rel else "$base/$rel").split('/').forEach {
+                    when (it) {
+                        "", "." -> Unit
+                        ".." -> out.removeLastOrNull()
+                        else -> out.addLast(it)
+                    }
+                }
+                out.joinToString("/")
+            },
+            parentOf = { it.substringBeforeLast('/', "") },
+            readSmil = { path -> entries[path]?.let(::xml) },
+        )
+
+        assertNotNull(overlay)
+        assertEquals("hl", overlay!!.activeClass)
+        assertEquals("playing", overlay.playbackActiveClass)
+        assertEquals(listOf("p1", "p2", "p3"), overlay.pars.map { it.fragmentId })
+        assertEquals(listOf(0L, 2000L, 0L), overlay.pars.map { it.clipBeginMs })
+        assertEquals(listOf(2000L, 4000L, 1500L), overlay.pars.map { it.clipEndMs })
+        assertEquals("OEBPS/chapter0000.xhtml", overlay.pars[0].textHref)
+        assertEquals(listOf("OEBPS/audio/a0.mp3", "OEBPS/audio/a0.mp3", "OEBPS/audio/a1.mp3"), overlay.pars.map { it.audioHref })
+
+        assertArrayEquals(byteArrayOf(1, 2, 3), entries["OEBPS/audio/a0.mp3"])
+        assertArrayEquals(byteArrayOf(4, 5), entries["OEBPS/audio/a1.mp3"])
+        assertTrue(opf.select("manifest > item").any { it.attr("href") == "audio/a0.mp3" && it.attr("media-type") == "audio/mpeg" })
+        assertEquals("0:00:05.500", opf.getElementsByTag("meta").first { it.attr("property") == "media:duration" && !it.hasAttr("refines") }.text())
+    }
+
+    @Test
+    fun `pars whose id is missing from the exported chapter are dropped`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration(
+            activeClass = "hl",
+            playbackActiveClass = null,
+            pars = listOf(par("kept", "x", 0, 1000), par("gone", "x", 1000, 2000)),
+            audio = mapOf("x" to a),
+        )
+
+        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="kept">a</p>""", narration = narration)))
+
+        val smil = entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString()
+        assertTrue("#kept" in smil)
+        assertFalse("#gone" in smil)
+    }
+
+    @Test
+    fun `chapter with no surviving pars gets no overlay or audio`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration("hl", null, listOf(par("nope", "x", 0, 1000)), mapOf("x" to a))
+
+        val entries = write(listOf(EpubWriter.Chapter("C", "<p>text</p>", narration = narration)))
+
+        assertNull(entries["OEBPS/smil/chapter0000.smil"])
+        assertTrue(entries.keys.none { it.startsWith("OEBPS/audio/") })
+        val opf = entries.getValue("OEBPS/content.opf").decodeToString()
+        assertFalse("media-overlay" in opf)
+        assertFalse("media:active-class" in opf)
+    }
+
+    @Test
+    fun `open ended pars skip the duration metadata`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration("hl", null, listOf(par("p", "x", 0, -1)), mapOf("x" to a))
+
+        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p">t</p>""", narration = narration)))
+
+        assertFalse("media:duration" in entries.getValue("OEBPS/content.opf").decodeToString())
+        assertFalse("clipEnd" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
+    }
+
+    @Test
+    fun `chapters without narration are unchanged`() {
+        val entries = write(listOf(EpubWriter.Chapter("C", "<p>t</p>")))
+
+        assertFalse("media-overlay" in entries.getValue("OEBPS/content.opf").decodeToString())
+    }
+
+    @Test
+    fun `clock formatting`() {
+        assertEquals("0:00:00.000", EpubWriter.formatClock(0))
+        assertEquals("1:02:03.250", EpubWriter.formatClock(3_723_250))
+        assertEquals(3_723_250L, parseClockValue(EpubWriter.formatClock(3_723_250)))
+    }
+}
