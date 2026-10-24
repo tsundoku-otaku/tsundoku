@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import logcat.LogPriority
 import mihon.core.archive.EpubReader
+import mihon.core.archive.MediaOverlay
 import mihon.core.archive.archiveReader
 import mihon.core.archive.epubReader
 import nl.adaptivity.xmlutil.core.AndroidXmlReader
@@ -528,6 +529,28 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     private fun isArchiveSupported(file: UniFile): Boolean {
         return Archive.isSupported(file)
+    }
+
+    data class NarrationInfo(val overlay: MediaOverlay, val epubUri: android.net.Uri)
+
+    /** Media overlay for a chapter of a local EPUB, or null when the chapter has none. */
+    suspend fun getNarrationInfo(chapterUrl: String): NarrationInfo? = withIOContext {
+        try {
+            val urlParts = chapterUrl.split("#", limit = 2)
+            val entryPath = urlParts.getOrNull(1)?.substringBefore('#')?.takeIf { it.isNotBlank() }
+                ?: return@withIOContext null
+            val file = resolveChapterFile(urlParts[0]) ?: return@withIOContext null
+            if (!file.extension.equals("epub", true)) return@withIOContext null
+            file.epubReader(context).use { epub ->
+                epub.getMediaOverlay(entryPath)
+                    ?.let { overlay -> overlay.copy(pars = overlay.pars.filter { it.textHref == entryPath }) }
+                    ?.takeIf { it.pars.isNotEmpty() }
+                    ?.let { NarrationInfo(it, file.uri) }
+            }
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Narration lookup failed for $chapterUrl" }
+            null
+        }
     }
 
     fun getFormat(chapter: SChapter): Format {

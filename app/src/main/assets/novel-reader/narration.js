@@ -1,0 +1,86 @@
+// EPUB media overlay narration: highlights the active par and exposes the narration JS API.
+//
+// Replaces:
+//   __OBJECT__  - global object name (Tsundoku)
+//   __EVENT__   - narration CustomEvent name
+//
+// runtime.narration.position / duration are the zero-based par index and the par count.
+//
+// Idempotent: re-injection on a new chapter keeps the existing helpers and runtime state.
+(function () {
+    var T = window.__OBJECT__ = window.__OBJECT__ || {};
+    T.runtime = T.runtime || {};
+    T.actions = T.actions || {};
+
+    if (!T.runtime.narration) {
+        T.runtime.narration = { available: false, playing: false, parId: null, position: 0, duration: 0, rate: 1 };
+    }
+
+    function send(command, arg) {
+        if (window.Android && window.Android.requestNarration) {
+            window.Android.requestNarration(command, arg == null ? '' : String(arg));
+        }
+    }
+
+    T.actions.playNarration = function () { send('play'); };
+    T.actions.pauseNarration = function () { send('pause'); };
+    T.actions.seekNarration = function (target) {
+        send(typeof target === 'number' ? 'seekIndex' : 'seekPar', target);
+    };
+    T.actions.setNarrationRate = function (rate) { send('rate', rate); };
+
+    if (window.__tdNarration) return;
+
+    var state = { el: null, cls: null };
+
+    function ensureStyle(cls) {
+        var id = 'td-narration-style-' + cls.replace(/[^A-Za-z0-9_-]/g, '_');
+        if (document.getElementById(id)) return;
+        var style = document.createElement('style');
+        style.id = id;
+        // :where() keeps specificity at zero so a book's own rule for the class wins.
+        style.textContent = ':where(.' + cls.replace(/([^A-Za-z0-9_-])/g, '\\$1') +
+            '){background-color:rgba(255,213,79,0.35);border-radius:2px;}';
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    function clear() {
+        if (state.el && state.cls) state.el.classList.remove(state.cls);
+        state.el = null;
+    }
+
+    window.__tdNarration = {
+        // Marks the element with [id] as narrated, a missing id just clears the previous mark.
+        setActive: function (id, cls, keepInView) {
+            clear();
+            if (!id || !cls) return;
+            var el = document.getElementById(id);
+            if (!el) return;
+            ensureStyle(cls);
+            el.classList.add(cls);
+            state.el = el;
+            state.cls = cls;
+            if (!keepInView) return;
+            if (T.runtime.pagingEnabled && window.__tdPagedGoToElement) {
+                window.__tdPagedGoToElement(el);
+            } else {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+            }
+        },
+        clear: clear,
+        setState: function (patch) {
+            var n = T.runtime.narration;
+            for (var key in patch) {
+                if (Object.prototype.hasOwnProperty.call(patch, key)) n[key] = patch[key];
+            }
+            try {
+                window.dispatchEvent(new CustomEvent('__EVENT__', {
+                    detail: {
+                        available: n.available, playing: n.playing, parId: n.parId,
+                        position: n.position, duration: n.duration, rate: n.rate
+                    }
+                }));
+            } catch (e) {}
+        }
+    };
+})();

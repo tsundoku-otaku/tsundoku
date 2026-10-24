@@ -945,6 +945,8 @@ class ReaderActivity : BaseActivity() {
             var isTtsActive by remember { mutableStateOf(false) }
             var isTtsPaused by remember { mutableStateOf(false) }
             var ttsControlsVisible by remember { mutableStateOf(readerPreferences.novelTtsControlsVisible.get()) }
+            var narrationAvailable by remember { mutableStateOf(false) }
+            var narrationPreferred by remember { mutableStateOf(readerPreferences.novelNarrationPreferred.get()) }
             // Re-sync the pause/play button on menu open and chapter change. Chapter nav
             // stops TTS without a button tap, so key on chapter id to reset it.
             LaunchedEffect(state.menuVisible, state.novelVisibleChapter?.id) {
@@ -960,6 +962,8 @@ class ReaderActivity : BaseActivity() {
                     is NovelWebViewViewer -> viewer.isTtsPaused()
                     else -> false
                 }
+                narrationAvailable = (viewer as? NovelWebViewViewer)?.isNarrationAvailable() == true
+                narrationPreferred = readerPreferences.novelNarrationPreferred.get()
             }
 
             // Also sync from viewer when menu becomes visible (for initial sync)
@@ -1154,6 +1158,16 @@ class ReaderActivity : BaseActivity() {
                 onRetranslate = if (state.isTranslating) viewModel::retranslateCurrentChapter else null,
                 isTtsActive = isTtsActive,
                 isTtsPaused = isTtsPaused,
+                narrationAvailable = narrationAvailable,
+                narrationPreferred = narrationPreferred,
+                onToggleNarrationMode = {
+                    (state.viewer as? NovelWebViewViewer)?.let { viewer ->
+                        narrationPreferred = viewer.toggleNarrationMode()
+                        isTtsActive = false
+                        isTtsPaused = false
+                        stopBackgroundTtsIfRunning()
+                    }
+                },
                 ttsControlsVisible = ttsControlsVisible,
                 onToggleTtsControls = {
                     val nowVisible = !ttsControlsVisible

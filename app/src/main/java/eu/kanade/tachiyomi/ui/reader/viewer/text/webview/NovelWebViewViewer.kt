@@ -168,6 +168,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private val contentPipeline = ContentPipeline(preferences)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private val narration = WebViewNarration(
+        context = activity,
+        scope = scope,
+        preferences = preferences,
+        localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
+        evaluateJs = { evaluateJavascriptSafe(it, null) },
+        onChapterEnded = ::handoffNarrationToNextChapter,
+        onSessionChanged = { dispatchTtsState() },
+    )
     private var loadJob: Job? = null
     private var contentJob: Job? = null
     private var appendJob: Job? = null
@@ -1187,6 +1197,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     // Fresh DOM lost the --tsundoku-safe-* vars and menuVisible flag; re-apply them.
                     pushReaderChrome()
                     styler.injectFragmentLinks()
+                    injectNarrationScript()
+                    narration.onChapterReady(
+                        chapterUrl = getCurrentTsundokuChapter()?.chapter?.url,
+                        narrationBlocked = activity.isTranslationEnabled() || preferences.novelAutoSplitText.get(),
+                    )
                     restoreScrollPosition()
                     // Nothing to restore: the position is already final.
                     if (!isRestoringScroll) resumeTtsIfPending()
@@ -1494,6 +1509,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (lastSavedProgress > 0f && !awaitingFirstScrollSample) saveProgress()
 
         ttsController.destroy()
+        narration.release()
         imageCache.clear()
 
         isDestroyed = true
@@ -2174,6 +2190,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun currentTtsState(): String = when {
+        narration.sessionActive -> if (narration.playing) "playing" else "paused"
         ttsController.isPaused() -> "paused"
         ttsController.isTtsAutoPlay || ttsController.isSpeaking() || ttsController.isStarting() -> "playing"
         else -> "stopped"
@@ -2236,6 +2253,31 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         chromeSafeTopDp = safeTopDp
         chromeSafeBottomDp = safeBottomDp
         pushReaderChrome()
+    }
+
+    private fun injectNarrationScript() {
+        evaluateJavascriptSafe(
+            NovelWebViewJsAssets.loadWith(
+                activity,
+                "narration.js",
+                mapOf(
+                    "OBJECT" to NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME,
+                    "EVENT" to NovelWebViewChapterMeta.EVENT_NARRATION,
+                ),
+            ),
+            null,
+        )
+    }
+
+    private fun handoffNarrationToNextChapter() {
+        val hasNext = currentChapters?.nextChapter != null
+        // An appended chapter never reaches onPageFinished, so narration could not pick it up.
+        if (!hasNext || (preferences.novelInfiniteScroll.get() && !isPagedModeActive())) {
+            narration.stop()
+            return
+        }
+        narration.armAutoPlay()
+        activity.loadNextChapterForTtsHandoff()
     }
 
     // Sets the safe-area CSS vars and Tsundoku.runtime.menuVisible via the reader-chrome.js asset
@@ -2918,6 +2960,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         @JavascriptInterface
+        fun requestNarration(command: String, arg: String) {
+            activity.runOnUiThread { narration.handleCommand(command, arg) }
+        }
+
+        @JavascriptInterface
         fun requestSetProgress(percent: Int) {
             activity.runOnUiThread { setProgressPercent(percent) }
         }
@@ -3587,6 +3634,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun startTts() {
+        if (narration.useNarration) {
+            narration.play()
+            return
+        }
         ensureTtsInitialized()
 
         if (!ttsController.ttsInitialized) {
@@ -3679,6 +3730,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     """.trimIndent()
 
     fun stopTts() {
+        if (narration.sessionActive) narration.stop()
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): stopTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
@@ -3711,6 +3763,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun pauseTts() {
+        if (narration.sessionActive) {
+            narration.pause()
+            return
+        }
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): pauseTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
@@ -3719,6 +3775,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun resumeTts() {
+        if (narration.sessionActive) {
+            narration.resume()
+            return
+        }
         ttsController.resume()
         dispatchTtsState()
     }
@@ -3732,6 +3792,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun stepTtsParagraph(delta: Int) {
+        if (narration.sessionActive) {
+            narration.step(delta)
+            return
+        }
         ttsController.stepParagraph(delta) { startTtsFromViewport() }
     }
 
@@ -3745,9 +3809,21 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun isTtsPaused(): Boolean = ttsController.isPaused()
+    fun isNarrationAvailable(): Boolean = narration.available
 
-    fun isTtsSpeaking(): Boolean = ttsController.isSpeaking()
+    fun isNarrationPreferred(): Boolean = preferences.novelNarrationPreferred.get()
+
+    /** Flips between narration and text to speech, ending any running session. Returns the new preference. */
+    fun toggleNarrationMode(): Boolean {
+        if (isTtsActive()) stopTts()
+        val preferred = !preferences.novelNarrationPreferred.get()
+        preferences.novelNarrationPreferred.set(preferred)
+        return preferred
+    }
+
+    fun isTtsPaused(): Boolean = if (narration.sessionActive) narration.paused else ttsController.isPaused()
+
+    fun isTtsSpeaking(): Boolean = if (narration.sessionActive) narration.playing else ttsController.isSpeaking()
 
     /**
      * High-level "TTS session active" flag for the background-notification
@@ -3756,14 +3832,21 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * service mid-step.
      */
     fun isTtsActive(): Boolean =
-        ttsController.isTtsAutoPlay || ttsController.isSpeaking() ||
+        narration.sessionActive || ttsController.isTtsAutoPlay || ttsController.isSpeaking() ||
             ttsController.isPaused() || ttsController.isStarting()
 
     /** (paragraphIndex, paragraphCount) for the media notification's "paragraph N of M". */
-    fun getTtsParagraphProgress(): Pair<Int, Int> = ttsController.getParagraphProgress()
+    fun getTtsParagraphProgress(): Pair<Int, Int> =
+        if (narration.sessionActive) narration.progress else ttsController.getParagraphProgress()
 
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
-    fun seekTtsToParagraph(paragraphIndex: Int) = ttsController.seekToParagraph(paragraphIndex)
+    fun seekTtsToParagraph(paragraphIndex: Int) {
+        if (narration.sessionActive) {
+            narration.seekToIndex(paragraphIndex)
+        } else {
+            ttsController.seekToParagraph(paragraphIndex)
+        }
+    }
 
     fun startTtsFromViewport() = readFromPoint(null, null)
 
@@ -3776,6 +3859,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun readFromPoint(x: Float?, y: Float?) {
+        if (narration.useNarration) {
+            narration.play()
+            return
+        }
         ensureTtsInitialized()
 
         if (!ttsController.ttsInitialized) {

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.FastRewind
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -160,6 +161,9 @@ fun NovelReaderAppBars(
     onTtsStartFromViewport: (Offset?) -> Unit = {},
     onTtsPreviousParagraph: () -> Unit = {},
     onTtsNextParagraph: () -> Unit = {},
+    narrationAvailable: Boolean = false,
+    narrationPreferred: Boolean = false,
+    onToggleNarrationMode: () -> Unit = {},
 
     isEditing: Boolean = false,
     onToggleEdit: () -> Unit = {},
@@ -260,6 +264,9 @@ fun NovelReaderAppBars(
                         onPrevParagraph = onTtsPreviousParagraph,
                         onNextParagraph = onTtsNextParagraph,
                         onStartFromViewport = onTtsStartFromViewport,
+                        narrationAvailable = narrationAvailable,
+                        narrationPreferred = narrationPreferred,
+                        onToggleNarrationMode = onToggleNarrationMode,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = MaterialTheme.padding.small + ttsOverlayBottomPadding),
@@ -685,6 +692,9 @@ private fun NovelTtsControlsOverlay(
     onPrevParagraph: () -> Unit,
     onNextParagraph: () -> Unit,
     onStartFromViewport: (Offset?) -> Unit,
+    narrationAvailable: Boolean,
+    narrationPreferred: Boolean,
+    onToggleNarrationMode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -695,6 +705,21 @@ private fun NovelTtsControlsOverlay(
         horizontalArrangement = Arrangement.spacedBy(0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (narrationAvailable) {
+            IconButton(onClick = onToggleNarrationMode) {
+                Icon(
+                    imageVector = if (narrationPreferred) Icons.Outlined.Headphones else Icons.Outlined.RecordVoiceOver,
+                    contentDescription = stringResource(
+                        if (narrationPreferred) {
+                            TDMR.strings.narration_mode_narration
+                        } else {
+                            TDMR.strings.narration_mode_tts
+                        },
+                    ),
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
         DraggableReadFromHereButton(onStart = onStartFromViewport)
         IconButton(onClick = onPrevParagraph) {
             Icon(
