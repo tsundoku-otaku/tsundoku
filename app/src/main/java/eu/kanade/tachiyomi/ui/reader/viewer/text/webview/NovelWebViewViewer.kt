@@ -1200,7 +1200,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     injectNarrationScript()
                     narration.onChapterReady(
                         chapterUrl = getCurrentTsundokuChapter()?.chapter?.url,
-                        narrationBlocked = activity.isTranslationEnabled() || preferences.novelAutoSplitText.get(),
+                        narrationBlocked = activity.isTranslationEnabled(),
                     )
                     restoreScrollPosition()
                     // Nothing to restore: the position is already final.

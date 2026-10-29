@@ -966,11 +966,6 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     private fun applyTtsHighlight(chunk: String, startOffset: Int, paragraphIndex: Int) {
         activity.runOnUiThread {
-            val highlightColor = preferences.novelTtsHighlightColor.get()
-            val highlightTextColor = preferences.novelTtsHighlightTextColor.get()
-            val highlightStyle = preferences.novelTtsHighlightStyle.get()
-            val keepInView = preferences.novelTtsKeepHighlightInView.get()
-
             clearTtsSpansInLoadedChapters()
 
             val targetLoaded = (
@@ -992,6 +987,16 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                     block.paragraphBoundsByNewline().getOrNull(paragraphIndex) ?: return@runOnUiThread
                 else -> return@runOnUiThread
             }
+            highlightRange(block, startIndex, endIndex)
+        }
+    }
+
+    private fun highlightRange(block: ChapterTextBlock, startIndex: Int, endIndex: Int) {
+        run {
+            val highlightColor = preferences.novelTtsHighlightColor.get()
+            val highlightTextColor = preferences.novelTtsHighlightTextColor.get()
+            val highlightStyle = preferences.novelTtsHighlightStyle.get()
+            val keepInView = preferences.novelTtsKeepHighlightInView.get()
 
             var firstChunkView: TextView? = null
             var firstChunkLocalStart = 0
@@ -1031,7 +1036,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             }
 
             if (keepInView) {
-                val scrollTarget = firstChunkView ?: return@runOnUiThread
+                val scrollTarget = firstChunkView ?: return
                 val localStart = firstChunkLocalStart
                 fun doScroll() {
                     val layout = scrollTarget.layout ?: return
@@ -1205,7 +1210,87 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     // endregion
 
+    private var pendingNarrationChapterId: Long? = null
 
+    private val narration = TextViewNarration(
+        context = activity,
+        scope = scope,
+        preferences = preferences,
+        localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
+        host = object : TextViewNarration.Host {
+            override fun highlight(chapterId: Long, text: String, searchFrom: Int): Int {
+                val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return -1
+                if (!loaded.isLoaded || !loaded.isTextSet) return -1
+                val fullText = loaded.block.fullText ?: return -1
+                val match = findNarrationText(fullText, text, searchFrom) ?: findNarrationText(fullText, text, 0)
+                    ?: return -1
+                clearTtsSpansInLoadedChapters()
+                highlightRange(loaded.block, match.first, match.last + 1)
+                return match.last + 1
+            }
+
+            override fun clearHighlight() = clearAllTtsHighlights()
+
+            override fun onChapterEnded() = handoffNarrationToNextChapter()
+
+            override fun onSessionChanged() {}
+        },
+    )
+
+    // Rendering may rewrite quotes and whitespace, so match the words and ignore what lies between them.
+    private fun findNarrationText(fullText: String, text: String, from: Int): IntRange? {
+        val words = text.split(NARRATION_SEPARATOR).filter { it.isNotEmpty() }
+        if (words.isEmpty() || from >= fullText.length) return null
+        val pattern = Regex(words.joinToString(NARRATION_SEPARATOR.pattern) { Regex.escape(it) })
+        return pattern.find(fullText, from.coerceAtLeast(0))?.range
+    }
+
+    private fun currentNarrationTarget(): LoadedChapter? {
+        syncCurrentChapterIndexWithCurrentPage()
+        return loadedChapters.getOrNull(currentChapterIndex) ?: loadedChapters.firstOrNull()
+    }
+
+    private fun startNarration(target: LoadedChapter? = currentNarrationTarget()) {
+        target ?: return
+        currentChapterIndex = loadedChapters.indexOf(target).coerceAtLeast(0)
+        narration.play(
+            chapterId = target.chapter.chapter.id ?: return,
+            chapterUrl = target.chapter.chapter.url,
+            html = target.chapter.pages?.firstOrNull()?.text,
+        )
+    }
+
+    private fun handoffNarrationToNextChapter() {
+        val next = currentChapters?.nextChapter
+        if (next == null) {
+            narration.stop()
+            return
+        }
+        val loadedNext = loadedChapters.firstOrNull { it.chapter.chapter.id == next.chapter.id && it.isTextSet }
+        if (loadedNext != null) {
+            startNarration(loadedNext)
+            return
+        }
+        pendingNarrationChapterId = next.chapter.id
+        scope.launch { activity.loadNextChapterForTtsHandoff() }
+    }
+
+    private fun isNarrationBlocked(): Boolean = activity.isTranslationEnabled()
+
+    fun isNarrationAvailable(): Boolean {
+        val url = currentNarrationTarget()?.chapter?.chapter?.url ?: return false
+        return !isNarrationBlocked() && narration.isAvailable(url)
+    }
+
+    private fun useNarration(): Boolean = preferences.novelNarrationPreferred.get() && isNarrationAvailable()
+
+    /** Flips between narration and text to speech, ending any running session. Returns the new preference. */
+    fun toggleNarrationMode(): Boolean {
+        if (isTtsActive()) stopTts()
+        val preferred = !preferences.novelNarrationPreferred.get()
+        preferences.novelNarrationPreferred.set(preferred)
+        return preferred
+    }
     private fun loadNextChapterForTts(anchorChapterIndex: Int = currentChapterIndex) {
         logcat(LogPriority.DEBUG) {
             "TTS: Auto-loading next chapter ts=${System.currentTimeMillis()} ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex} ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
@@ -1466,6 +1551,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         // installs it again if still needed.
         pendingTtsStart = null
         pendingTtsHandoffAfterPrefetch = false
+        if (useNarration()) {
+            startNarration()
+            return
+        }
         ttsController.ensureInitialized()
         if (!ttsController.ttsInitialized) {
             logcat(LogPriority.WARN) { "TTS: Not initialized yet, waiting..." }
@@ -1510,8 +1599,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         }
         pendingTtsStart = null
         pendingTtsHandoffAfterPrefetch = false
+        pendingNarrationChapterId = null
         ttsStartGeneration++
         handoffState = TtsHandoffState.Idle
+        if (narration.sessionActive) narration.stop()
         ttsController.stop()
     }
 
@@ -1522,7 +1613,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
      * notification/service alive with nothing playing).
      */
     private fun abortPendingTtsOnLoadFailure() {
-        if (pendingTtsAutoStart || ttsController.isTtsAutoPlay || ttsController.pendingStartRequest != null) {
+        if (pendingTtsAutoStart || pendingNarrationChapterId != null || ttsController.isTtsAutoPlay ||
+            ttsController.pendingStartRequest != null
+        ) {
             stopTts()
         }
     }
@@ -1531,23 +1624,39 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         logcat(LogPriority.DEBUG) {
             "TTS: pauseTts called ts=${System.currentTimeMillis()} ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}"
         }
+        if (narration.sessionActive) {
+            narration.pause()
+            return
+        }
         ttsController.pause()
     }
 
     fun resumeTts() {
+        if (narration.sessionActive) {
+            narration.resume()
+            return
+        }
         ttsController.resume()
     }
 
     fun ttsNextParagraph() {
+        if (narration.sessionActive) {
+            narration.step(1)
+            return
+        }
         ttsController.stepParagraph(1) { startTtsFromViewport() }
     }
 
     fun ttsPreviousParagraph() {
+        if (narration.sessionActive) {
+            narration.step(-1)
+            return
+        }
         ttsController.stepParagraph(-1) { startTtsFromViewport() }
     }
 
-    fun isTtsPaused(): Boolean = ttsController.isPaused()
-    fun isTtsSpeaking(): Boolean = ttsController.isSpeaking()
+    fun isTtsPaused(): Boolean = if (narration.sessionActive) narration.paused else ttsController.isPaused()
+    fun isTtsSpeaking(): Boolean = if (narration.sessionActive) narration.playing else ttsController.isSpeaking()
 
     /**
      * High-level "TTS session active" flag for the background-notification
@@ -1556,14 +1665,22 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
      * service mid-step.
      */
     fun isTtsActive(): Boolean =
-        ttsController.isTtsAutoPlay || ttsController.isSpeaking() ||
+        narration.sessionActive || pendingNarrationChapterId != null ||
+            ttsController.isTtsAutoPlay || ttsController.isSpeaking() ||
             ttsController.isPaused() || ttsController.isStarting()
 
     /** (paragraphIndex, paragraphCount) for the media notification's "paragraph N of M". */
-    fun getTtsParagraphProgress(): Pair<Int, Int> = ttsController.getParagraphProgress()
+    fun getTtsParagraphProgress(): Pair<Int, Int> =
+        if (narration.sessionActive) narration.progress else ttsController.getParagraphProgress()
 
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
-    fun seekTtsToParagraph(paragraphIndex: Int) = ttsController.seekToParagraph(paragraphIndex)
+    fun seekTtsToParagraph(paragraphIndex: Int) {
+        if (narration.sessionActive) {
+            narration.seekToIndex(paragraphIndex)
+        } else {
+            ttsController.seekToParagraph(paragraphIndex)
+        }
+    }
 
     fun startTtsFromViewport() = startTtsFromPoint(null)
 
@@ -1577,6 +1694,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         ttsStartGeneration++
         pendingTtsStart = null
         pendingTtsHandoffAfterPrefetch = false
+        if (useNarration()) {
+            startNarration()
+            return
+        }
         ttsController.ensureInitialized()
         if (!ttsController.ttsInitialized) {
             logcat(LogPriority.WARN) { "TTS: Not initialized yet" }
@@ -1638,6 +1759,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         if (lastSavedProgress > 0f && !awaitingFirstScrollSample) saveProgress(lastSavedProgress)
 
         ttsController.destroy()
+        narration.release()
         scope.cancel() // cancels loadJob and all other child coroutines
         chapterQueue.clear()
         attachListener?.let(container::removeOnAttachStateChangeListener)
@@ -2179,6 +2301,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     private fun onChapterTextSet(loaded: LoadedChapter) {
         loaded.isTextSet = true
+        narration.prefetch(loaded.chapter.chapter.url)
+        if (pendingNarrationChapterId == loaded.chapter.chapter.id) {
+            pendingNarrationChapterId = null
+            startNarration(loaded)
+        }
 
         val restoresScroll = loaded.chapter.chapter.id == pendingRestoreChapterId
         if (restoresScroll) {
@@ -2543,3 +2670,5 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 }
+
+private val NARRATION_SEPARATOR = Regex("[^\\p{L}\\p{N}]+")

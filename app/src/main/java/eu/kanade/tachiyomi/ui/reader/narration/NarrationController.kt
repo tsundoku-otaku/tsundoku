@@ -41,6 +41,7 @@ class NarrationController(
     private var timeline: NarrationTimeline? = null
     private var pollJob: Job? = null
     private var loadJob: Job? = null
+    private var playWhenLoaded = false
 
     var currentPar: Int = -1
         private set
@@ -108,6 +109,10 @@ class NarrationController(
             exo.prepare()
             player = exo
             publishPar(start)
+            if (playWhenLoaded) {
+                playWhenLoaded = false
+                exo.play()
+            }
         }
     }
 
@@ -123,10 +128,16 @@ class NarrationController(
     }
 
     fun play() {
-        player?.play()
+        val loaded = player
+        if (loaded == null) {
+            playWhenLoaded = loadJob?.isActive == true
+            return
+        }
+        loaded.play()
     }
 
     fun pause() {
+        playWhenLoaded = false
         player?.pause()
     }
 
@@ -154,6 +165,7 @@ class NarrationController(
 
     fun release() {
         loadJob?.cancel()
+        playWhenLoaded = false
         stopPolling()
         player?.apply {
             removeListener(playerListener)
