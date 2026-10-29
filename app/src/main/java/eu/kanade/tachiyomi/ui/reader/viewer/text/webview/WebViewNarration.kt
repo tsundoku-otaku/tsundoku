@@ -3,10 +3,13 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 import eu.kanade.tachiyomi.ui.reader.narration.EpubNarrationAudioSource
 import eu.kanade.tachiyomi.ui.reader.narration.NarrationController
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mihon.core.archive.Par
 import org.json.JSONObject
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.LocalNovelSource
 
 /** EPUB media overlay narration for the WebView chapter, mirrored into the page highlight and runtime.narration. */
@@ -25,6 +28,7 @@ internal class WebViewNarration(
     private var lookupToken = 0
     private var autoPlayOnReady = false
     private var pars: List<Par> = emptyList()
+    private var boundChapterUrl: String? = null
 
     var available = false
         private set
@@ -37,7 +41,7 @@ internal class WebViewNarration(
 
     val useNarration: Boolean get() = available && preferences.novelNarrationPreferred.get()
 
-    val paused: Boolean get() = sessionActive && !playing
+    val paused: Boolean get() = sessionActive && controller?.wantsToPlay != true
 
     /** Fragment ids of the loaded overlay in reading order. */
     val fragmentIds: List<String> get() = pars.map { it.fragmentId }.distinct()
@@ -56,13 +60,20 @@ internal class WebViewNarration(
     fun onChapterReady(chapterUrl: String?, narrationBlocked: Boolean) {
         val token = ++lookupToken
         val wasSession = sessionActive
+        // A re-render of the same chapter mid-session continues where it was instead of leaving the
+        // session active with a fresh player that never starts.
+        val sameChapter = chapterUrl != null && chapterUrl == boundChapterUrl
+        val resumePar = controller?.currentPar?.takeIf { wasSession && sameChapter && it >= 0 }
+        val resumePlaying = wasSession && sameChapter && (playing || controller?.isLoaded == false)
         release(keepSession = autoPlayOnReady || wasSession)
+        boundChapterUrl = chapterUrl
 
         val source = localSource()
         if (chapterUrl == null || source == null || narrationBlocked) {
             autoPlayOnReady = false
             endSession()
             pushState(available = false)
+            onSessionChanged()
             return
         }
 
@@ -73,6 +84,7 @@ internal class WebViewNarration(
                 autoPlayOnReady = false
                 endSession()
                 pushState(available = false)
+                onSessionChanged()
                 return@launch
             }
 
@@ -86,10 +98,11 @@ internal class WebViewNarration(
                 callbacks = callbacks,
             )
             controller = narrationController
-            narrationController.load(info.overlay)
+            narrationController.load(info.overlay, resumePar ?: 0)
             pushState(available = true, parCount = info.overlay.pars.size)
+            onSessionChanged()
 
-            if (autoPlayOnReady) {
+            if (autoPlayOnReady || resumePlaying) {
                 autoPlayOnReady = false
                 play()
             }
@@ -192,6 +205,8 @@ internal class WebViewNarration(
 
         override fun onError(error: Throwable) {
             playing = false
+            val reason = error.message ?: error.javaClass.simpleName
+            context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
             endSession()
             pushState(playing = false)
         }

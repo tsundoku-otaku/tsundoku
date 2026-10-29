@@ -120,6 +120,7 @@ import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -128,6 +129,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
@@ -968,6 +970,27 @@ class ReaderActivity : BaseActivity() {
                     else -> false
                 }
                 narrationPreferred = readerPreferences.novelNarrationPreferred.get()
+            }
+
+            val narrationStateTick by narrationStateChanges.collectAsState()
+            LaunchedEffect(narrationStateTick) {
+                if (narrationStateTick == 0) return@LaunchedEffect
+                val viewer = state.viewer
+                isTtsActive = when (viewer) {
+                    is NovelViewer -> viewer.isTtsActive()
+                    is NovelWebViewViewer -> viewer.isTtsActive()
+                    else -> false
+                }
+                isTtsPaused = when (viewer) {
+                    is NovelViewer -> viewer.isTtsPaused()
+                    is NovelWebViewViewer -> viewer.isTtsPaused()
+                    else -> false
+                }
+                narrationAvailable = when (viewer) {
+                    is NovelWebViewViewer -> viewer.isNarrationAvailable()
+                    is NovelViewer -> viewer.isNarrationAvailable()
+                    else -> false
+                }
             }
 
             // Also sync from viewer when menu becomes visible (for initial sync)
@@ -1835,6 +1858,13 @@ class ReaderActivity : BaseActivity() {
     internal fun loadNextChapter() {
         stopNovelTtsForManualNav()
         loadNextChapterInternal()
+    }
+
+    private val narrationStateChanges = MutableStateFlow(0)
+
+    /** Narration started, paused, resumed or failed on its own, so the TTS controls re-read the viewer state. */
+    internal fun onNarrationStateChanged() {
+        narrationStateChanges.update { it + 1 }
     }
 
     /**

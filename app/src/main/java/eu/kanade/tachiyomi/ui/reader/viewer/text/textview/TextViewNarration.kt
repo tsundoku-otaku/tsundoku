@@ -4,11 +4,14 @@ import android.content.Context
 import eu.kanade.tachiyomi.ui.reader.narration.EpubNarrationAudioSource
 import eu.kanade.tachiyomi.ui.reader.narration.NarrationController
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mihon.core.archive.Par
 import org.jsoup.Jsoup
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.LocalNovelSource
 
 /** EPUB media overlay narration for the TextView reader, locating each par's fragment text in the rendered text. */
@@ -42,14 +45,18 @@ internal class TextViewNarration(
     var playing = false
         private set
 
-    val paused: Boolean get() = sessionActive && !playing
+    // Buffering is not a pause, so this follows what the user asked for rather than isPlaying.
+    val paused: Boolean get() = sessionActive && (controller?.let { !it.wantsToPlay } ?: pausedBeforeLoad)
 
     val progress: Pair<Int, Int> get() = (controller?.currentPar?.coerceAtLeast(0) ?: 0) to (controller?.parCount ?: 0)
 
     /** Looks the chapter's overlay up ahead of time so [isAvailable] can answer synchronously. */
     fun prefetch(chapterUrl: String) {
         if (chapterUrl in infoCache || localSource() == null) return
-        scope.launch { narrationInfo(chapterUrl) }
+        scope.launch {
+            narrationInfo(chapterUrl)
+            host.onSessionChanged()
+        }
     }
 
     fun isAvailable(chapterUrl: String): Boolean = infoCache[chapterUrl] != null
@@ -75,6 +82,7 @@ internal class TextViewNarration(
             return
         }
         sessionActive = true
+        pausedBeforeLoad = false
         host.onSessionChanged()
         scope.launch {
             val info = narrationInfo(chapterUrl)
@@ -97,16 +105,21 @@ internal class TextViewNarration(
                 callbacks = callbacks,
             ).also {
                 it.load(info.overlay, startPar)
-                it.play()
+                if (!pausedBeforeLoad) it.play()
             }
         }
     }
 
+    // Pause and resume taps while the player is still being created apply once it exists.
+    private var pausedBeforeLoad = false
+
     fun pause() {
+        pausedBeforeLoad = controller == null
         controller?.pause()
     }
 
     fun resume() {
+        pausedBeforeLoad = false
         controller?.play()
     }
 
@@ -189,6 +202,8 @@ internal class TextViewNarration(
 
         override fun onError(error: Throwable) {
             playing = false
+            val reason = error.message ?: error.javaClass.simpleName
+            context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
             host.clearHighlight()
             endSession()
         }

@@ -591,6 +591,7 @@
     <string name="tts_prev_paragraph">Previous paragraph</string>
     <string name="tts_next_paragraph">Next paragraph</string>
     <string name="narration_mode_narration">Narration (switch to text to speech)</string>
+    <string name="narration_playback_failed">Read aloud stopped: %1$s</string>
     <string name="narration_mode_tts">Text to speech (switch to narration)</string>
     <string name="pref_novel_infinite_scroll">Infinite scroll (auto-load next chapter)</string>
     <string name="pref_novel_hide_chapter_separator">Hide chapter separator</string>

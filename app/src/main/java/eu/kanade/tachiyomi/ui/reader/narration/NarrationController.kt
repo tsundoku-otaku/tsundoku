@@ -50,6 +50,7 @@ class NarrationController(
         private set
 
     val isPlaying: Boolean get() = player?.isPlaying == true
+    val wantsToPlay: Boolean get() = player?.playWhenReady ?: playWhenLoaded
     val isLoaded: Boolean get() = player != null
     val parCount: Int get() = timeline?.pars?.size ?: 0
 

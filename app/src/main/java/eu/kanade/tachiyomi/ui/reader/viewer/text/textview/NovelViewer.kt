@@ -1239,7 +1239,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
             override fun onChapterEnded() = handoffNarrationToNextChapter()
 
-            override fun onSessionChanged() {}
+            override fun onSessionChanged() = activity.onNarrationStateChanged()
         },
     )
 

@@ -208,7 +208,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
         evaluateJs = { evaluateJavascriptSafe(it, null) },
         onChapterEnded = ::handoffNarrationToNextChapter,
-        onSessionChanged = { dispatchTtsState() },
+        onSessionChanged = {
+            dispatchTtsState()
+            activity.onNarrationStateChanged()
+        },
     )
     private var loadJob: Job? = null
     private var contentJob: Job? = null
