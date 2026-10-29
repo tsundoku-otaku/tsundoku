@@ -117,6 +117,9 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         )
     }
 
+    fun hasAnyMediaOverlay(): Boolean =
+        getPackageDocument(getPackageHref()).selectFirst("manifest > item[media-overlay]") != null
+
     /**
      * Returns the path to the package document.
      */

@@ -63,6 +63,7 @@ data class EpubFileInfo(
     val collectionPosition: Int? = null,
     val genres: String? = null,
     val tableOfContents: List<String> = emptyList(),
+    val hasReadAloud: Boolean = false,
 )
 
 data class ImportProgress(
@@ -137,6 +138,7 @@ fun ImportEpubDialog(
                         collectionPosition = it.collectionPosition,
                         genres = it.genres,
                         tableOfContents = it.tableOfContents,
+                        hasReadAloud = it.hasReadAloud,
                     )
                 }
 

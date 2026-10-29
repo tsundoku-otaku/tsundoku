@@ -27,6 +27,7 @@ class ParseEpubPreview {
         val collectionPosition: Int?,
         val genres: String?,
         val tableOfContents: List<String>,
+        val hasReadAloud: Boolean,
     )
 
     private data class CollectionMetadata(
@@ -82,6 +83,7 @@ class ParseEpubPreview {
                         .map { it.title.trim() }
                         .filter { it.isNotEmpty() }
                 }.getOrDefault(emptyList())
+                val hasReadAloud = runCatching { epubReader.hasAnyMediaOverlay() }.getOrDefault(false)
 
                 epubReader.close()
                 tempFile.delete()
@@ -97,6 +99,7 @@ class ParseEpubPreview {
                     collectionPosition = collectionMetadata.position,
                     genres = manga.genre,
                     tableOfContents = tableOfContents,
+                    hasReadAloud = hasReadAloud,
                 )
             }.onFailure {
                 errors += "Failed to parse EPUB: ${it.message}"
