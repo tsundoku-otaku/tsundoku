@@ -2024,6 +2024,7 @@ class MangaRepositoryImpl(
                 database.mangasQueries.insertNetworkManga(
                     source = it.source,
                     url = it.url,
+                    slashVariant = if (it.url.endsWith("/")) it.url.dropLast(1) else it.url + "/",
                     artist = it.artist,
                     author = it.author,
                     description = it.description,

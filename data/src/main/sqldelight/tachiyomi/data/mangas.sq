@@ -616,7 +616,8 @@ insertNetworkManga {
         :source, :url, :artist, :author, :description, :genre, :title, :alternativeTitles, :status, :thumbnailUrl, :favorite,
         :lastUpdate, :nextUpdate, :initialized, :viewerFlags, :chapterFlags, :coverLastModified, :dateAdded,
         :updateStrategy, :calculateInterval, 0, :version, :isNovel, :memo
-    WHERE NOT EXISTS(SELECT 0 FROM mangas WHERE source = :source AND url = :url);
+    -- A source can link one novel with and without a trailing slash, both count as the same row.
+    WHERE NOT EXISTS(SELECT 0 FROM mangas WHERE source = :source AND url IN (:url, :slashVariant));
 
     -- Update the relevant details if applicable and not favorite
     UPDATE mangas
@@ -634,14 +635,15 @@ insertNetworkManga {
         is_novel = :isNovel,
         memo = :memo
     WHERE source = :source
-    AND url = :url
+    AND url IN (:url, :slashVariant)
     AND favorite = 0;
 
     -- Finally return the manga
     SELECT *
     FROM mangas
     WHERE source = :source
-    AND url = :url
+    AND url IN (:url, :slashVariant)
+    ORDER BY favorite DESC, url = :url DESC
     LIMIT 1;
 }
 

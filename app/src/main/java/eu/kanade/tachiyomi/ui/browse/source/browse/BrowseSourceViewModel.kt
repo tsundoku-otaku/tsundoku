@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.firstOrNull
@@ -260,16 +261,16 @@ class BrowseSourceViewModel(
             getRemoteManga(sourceId, query ?: "", filters)
         }.flow.map { pagingData ->
             pagingData.map { manga ->
-                // Normalize URL to prevent duplicates from trailing slashes/fragments
-                val normalizedUrl = normalizeUrlForLookup(manga.url)
-                val normalizedManga = if (normalizedUrl != manga.url) {
-                    manga.copy(url = normalizedUrl)
+                val lookupUrl = normalizeUrlForLookup(manga.url)
+                val stored = getManga.subscribe(manga.url, sourceId)
+                val flow = if (lookupUrl == manga.url) {
+                    stored.map { it ?: manga }
                 } else {
-                    manga
+                    combine(getManga.subscribe(lookupUrl, sourceId), stored) { normalized, row ->
+                        normalized ?: row ?: manga
+                    }
                 }
-                getManga.subscribe(normalizedUrl, sourceId)
-                    .map { it ?: normalizedManga }
-                    .stateIn(viewModelScope, SharingStarted.Eagerly, normalizedManga)
+                flow.stateIn(viewModelScope, SharingStarted.Eagerly, manga)
             }
                 .filter { !hideInLibraryItems || !it.value.favorite }
         }
