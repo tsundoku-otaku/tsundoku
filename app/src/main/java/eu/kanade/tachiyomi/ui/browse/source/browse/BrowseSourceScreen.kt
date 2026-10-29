@@ -83,6 +83,7 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.source.model.StubSource
+import tachiyomi.domain.source.service.ListingAvailability
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -297,25 +298,29 @@ data class BrowseSourceScreen(
                             .padding(horizontal = MaterialTheme.padding.small),
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                     ) {
-                        FilterChip(
-                            selected = state.listing == Listing.Popular,
-                            onClick = {
-                                viewModel.resetFilters()
-                                viewModel.setListing(Listing.Popular)
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Favorite,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(FilterChipDefaults.IconSize),
-                                )
-                            },
-                            label = {
-                                Text(text = stringResource(MR.strings.popular))
-                            },
-                        )
-                        if (viewModel.source.supportsLatest) {
+                        if (ListingAvailability.Kind.Popular !in state.unavailableListings) {
+                            FilterChip(
+                                selected = state.listing == Listing.Popular,
+                                onClick = {
+                                    viewModel.resetFilters()
+                                    viewModel.setListing(Listing.Popular)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Favorite,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(FilterChipDefaults.IconSize),
+                                    )
+                                },
+                                label = {
+                                    Text(text = stringResource(MR.strings.popular))
+                                },
+                            )
+                        }
+                        if (viewModel.source.supportsLatest &&
+                            ListingAvailability.Kind.Latest !in state.unavailableListings
+                        ) {
                             FilterChip(
                                 selected = state.listing == Listing.Latest,
                                 onClick = {

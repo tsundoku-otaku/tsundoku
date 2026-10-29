@@ -29,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,7 @@ import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Listing
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Source
+import tachiyomi.domain.source.service.ListingAvailability
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
@@ -57,6 +59,8 @@ import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.theme.header
 import tachiyomi.presentation.core.util.plus
 import tachiyomi.source.local.isLocal
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 @Composable
 fun SourcesScreen(
@@ -146,10 +150,14 @@ private fun SourceItem(
     onRemoveFromGroup: (Source, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listingAvailability = remember { Injekt.get<ListingAvailability>() }
+    val unavailable by remember(source.id) { listingAvailability.unavailableChanges(source.id) }
+        .collectAsState(initial = emptySet())
+    val popularAvailable = ListingAvailability.Kind.Popular !in unavailable || !source.supportsLatest
     BaseSourceItem(
         modifier = modifier,
         source = source,
-        onClickItem = { onClickItem(source, Listing.Popular) },
+        onClickItem = { onClickItem(source, if (popularAvailable) Listing.Popular else Listing.Latest) },
         onLongClickItem = { onLongClickItem(source) },
         action = {
             if (hasDefaultPreset) {
@@ -161,7 +169,7 @@ private fun SourceItem(
                     )
                 }
             }
-            if (source.supportsLatest) {
+            if (source.supportsLatest && popularAvailable && ListingAvailability.Kind.Latest !in unavailable) {
                 TextButton(onClick = { onClickItem(source, Listing.Latest) }) {
                     Text(
                         text = stringResource(MR.strings.latest),

@@ -63,6 +63,7 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.model.toMangaUpdate
 import tachiyomi.domain.source.interactor.GetRemoteManga
+import tachiyomi.domain.source.service.ListingAvailability
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
@@ -93,6 +94,7 @@ class BrowseSourceViewModel(
     private val manageFilterPresets: ManageFilterPresets = Injekt.get(),
     private val translationEngineManager: TranslationEngineManager = Injekt.get(),
     private val translationPreferences: TranslationPreferences = Injekt.get(),
+    private val listingAvailability: ListingAvailability = Injekt.get(),
 ) : StateViewModel<BrowseSourceViewModel.State>(State(Listing.valueOf(listingQuery))) {
 
     companion object {
@@ -175,6 +177,21 @@ class BrowseSourceViewModel(
     init {
         // Load filter presets from storage
         refreshFilterPresets()
+
+        viewModelScope.launch {
+            listingAvailability.unavailableChanges(sourceId).collect { unavailable ->
+                mutableState.update { it.copy(unavailableListings = unavailable) }
+                val listing = state.value.listing
+                when {
+                    listing == Listing.Popular &&
+                        ListingAvailability.Kind.Popular in unavailable &&
+                        source.supportsLatest ->
+                        setListing(Listing.Latest)
+                    listing == Listing.Latest && ListingAvailability.Kind.Latest in unavailable ->
+                        setListing(Listing.Popular)
+                }
+            }
+        }
 
         // Preload categories in background for fast access when adding favorites
         viewModelScope.launch {
@@ -1000,6 +1017,7 @@ class BrowseSourceViewModel(
         val selection: Set<Manga> = emptySet(),
         val translateTitles: Boolean = false,
         val translatedTitles: Map<Long, String> = emptyMap(),
+        val unavailableListings: Set<ListingAvailability.Kind> = emptySet(),
     ) {
         val isUserQuery get() = listing is Listing.Search && !listing.query.isNullOrEmpty()
 

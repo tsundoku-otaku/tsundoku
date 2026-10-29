@@ -30,6 +30,7 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
+import tachiyomi.domain.source.service.ListingAvailability
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -46,6 +47,7 @@ class ExtensionManager(
     private val context: Context,
     private val preferences: SourcePreferences = Injekt.get(),
     private val trustExtension: TrustExtension = Injekt.get(),
+    private val listingAvailability: ListingAvailability = Injekt.get(),
 ) {
 
     val scope = CoroutineScope(SupervisorJob())
@@ -332,6 +334,7 @@ class ExtensionManager(
      */
     private fun registerUpdatedExtension(extension: Extension.Installed) {
         installedExtensionMapFlow.value += extension
+        listingAvailability.reset(extension.sources.map { it.id })
     }
 
     /**

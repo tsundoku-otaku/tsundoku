@@ -27,6 +27,7 @@ import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.source.service.ListingAvailability
 import tachiyomi.domain.storage.service.StorageManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -43,6 +44,7 @@ class JsPluginManager(
     private val networkHelper: NetworkHelper = Injekt.get()
     private val sourcePreferences: SourcePreferences = Injekt.get()
     private val storageManager: StorageManager = Injekt.get()
+    private val listingAvailability: ListingAvailability = Injekt.get()
 
     // Plugin repo/list/icon fetches, not a source's own content requests (JsSource routes
     // through JSLibraryProvider's fetch() instead) - not paced by novel-source throttling.
@@ -266,6 +268,7 @@ class JsPluginManager(
 
             // Rebuild sources
             rebuildSources()
+            listingAvailability.reset(listOf(plugin.sourceId()))
 
             // Auto-enable the plugin's language so the source appears in Novel Sources tab
             val langCode = plugin.langCode()
@@ -358,6 +361,7 @@ class JsPluginManager(
             }
 
             rebuildSources()
+            listingAvailability.reset(listOf(plugin.sourceId()))
 
             val langCode = plugin.langCode()
             if (langCode.isNotEmpty()) {

@@ -14,6 +14,7 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.repository.SourcePagingSource
+import tachiyomi.domain.source.service.ListingAvailability
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,15 +29,60 @@ class SourceSearchPagingSource(
     }
 }
 
-class SourcePopularPagingSource(source: Source) : BaseSourcePagingSource(source) {
-    override suspend fun requestNextPage(currentPage: Int): MangasPage {
-        return source.getPopularManga(currentPage)
-    }
+class SourcePopularPagingSource(source: Source) : ListingPagingSource(source, ListingAvailability.Kind.Popular) {
+    override suspend fun requestListing(page: Int): MangasPage = source.getPopularManga(page)
 }
 
-class SourceLatestPagingSource(source: Source) : BaseSourcePagingSource(source) {
+class SourceLatestPagingSource(source: Source) : ListingPagingSource(source, ListingAvailability.Kind.Latest) {
+    override suspend fun requestListing(page: Int): MangasPage = source.getLatestUpdates(page)
+}
+
+abstract class ListingPagingSource(
+    source: Source,
+    private val kind: ListingAvailability.Kind,
+    private val availability: ListingAvailability = Injekt.get(),
+) : BaseSourcePagingSource(source) {
+
+    abstract suspend fun requestListing(page: Int): MangasPage
+
     override suspend fun requestNextPage(currentPage: Int): MangasPage {
-        return source.getLatestUpdates(currentPage)
+        val page = try {
+            requestListing(currentPage)
+        } catch (e: UnsupportedOperationException) {
+            markUnsupported(currentPage)
+            throw e
+        } catch (e: NotImplementedError) {
+            markUnsupported(currentPage)
+            throw UnsupportedOperationException(e.message, e)
+        }
+        if (page.mangas.isNotEmpty()) {
+            availability.markAvailable(source.id, kind)
+        } else if (currentPage == 1 && otherListingHasResults()) {
+            availability.markEmpty(source.id, kind)
+        }
+        return page
+    }
+
+    private fun markUnsupported(currentPage: Int) {
+        if (currentPage != 1) return
+        if (kind == ListingAvailability.Kind.Popular && !source.supportsLatest) return
+        availability.markUnsupported(source.id, kind)
+    }
+
+    private suspend fun otherListingHasResults(): Boolean {
+        val other = when (kind) {
+            ListingAvailability.Kind.Popular -> ListingAvailability.Kind.Latest
+            ListingAvailability.Kind.Latest -> ListingAvailability.Kind.Popular
+        }
+        if (other == ListingAvailability.Kind.Latest && !source.supportsLatest) return false
+        if (!availability.isAvailable(source.id, other)) return false
+        if (availability.hasResults(source.id, other)) return true
+        return runCatching {
+            when (other) {
+                ListingAvailability.Kind.Popular -> source.getPopularManga(1)
+                ListingAvailability.Kind.Latest -> source.getLatestUpdates(1)
+            }.mangas.isNotEmpty()
+        }.getOrDefault(false)
     }
 }
 
