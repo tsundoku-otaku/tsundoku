@@ -85,6 +85,7 @@ import eu.kanade.presentation.reader.appbars.bottomBarItemInfo
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.deserializeStatusBarOrder
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
@@ -988,7 +989,7 @@ class ReaderActivity : BaseActivity() {
                                     if (it == it.toLong().toFloat()) it.toLong().toString() else it.toString()
                                 }}"
                             } else {
-                                chapter.name // Fallback to name if no valid number
+                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                             }
                         }
                         2 -> { // Both name and number
@@ -1002,12 +1003,12 @@ class ReaderActivity : BaseActivity() {
                                         it.toString()
                                     }
                                 }
-                                "Ch. $numStr: ${chapter.name}"
+                                if (chapter.name.isBlank()) "Ch. $numStr" else "Ch. $numStr: ${chapter.name}"
                             } else {
-                                chapter.name // Fallback to name if no valid number
+                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                             }
                         }
-                        else -> chapter.name // 0 = Name only (default)
+                        else -> chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                     }
                 }
             }
@@ -1395,7 +1396,9 @@ class ReaderActivity : BaseActivity() {
                 visible = state.menuVisible,
 
                 mangaTitle = state.manga?.title,
-                chapterTitle = state.currentChapter?.chapter?.name,
+                chapterTitle = state.currentChapter?.chapter?.let {
+                    chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+                },
                 navigateUp = onBackPressedDispatcher::onBackPressed,
                 onClickTopAppBar = ::openMangaScreen,
                 bookmarked = state.bookmarked,
@@ -1553,7 +1556,9 @@ class ReaderActivity : BaseActivity() {
     private fun currentNovelTtsState(): NovelTtsState? {
         val readerState = viewModel.state.value
         val novelTitle = readerState.manga?.title.orEmpty().ifBlank { "TTS playback" }
-        val chapterTitle = readerState.novelVisibleChapter?.name ?: readerState.currentChapter?.chapter?.name.orEmpty()
+        val chapterTitle = (readerState.novelVisibleChapter ?: readerState.currentChapter?.chapter)
+            ?.let { chapterTitleOrNumber(it.name, it.chapter_number.toDouble()) }
+            .orEmpty()
         val mangaId = readerState.manga?.id ?: -1L
         val chapterId = readerState.currentChapter?.chapter?.id ?: -1L
 

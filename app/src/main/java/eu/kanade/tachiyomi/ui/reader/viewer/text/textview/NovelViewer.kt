@@ -28,6 +28,7 @@ import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.widget.NestedScrollView
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -1824,7 +1825,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         }
 
         val headerView = TextView(activity).apply {
-            text = chapter.chapter.name
+            text = activity.chapterTitleOrNumber(chapter.chapter.name, chapter.chapter.chapter_number.toDouble())
             textSize = 18f
             themed(ChromeColor.MUTED)
             gravity = Gravity.CENTER
@@ -2520,7 +2521,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     fun getCurrentChapterName(): String? {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return null
-        return loaded.chapter.chapter.name
+        return activity.chapterTitleOrNumber(
+            loaded.chapter.chapter.name,
+            loaded.chapter.chapter.chapter_number.toDouble(),
+        )
     }
 
     fun clearTextSelection() {

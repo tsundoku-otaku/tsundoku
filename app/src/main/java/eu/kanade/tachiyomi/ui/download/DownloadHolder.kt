@@ -39,7 +39,7 @@ class DownloadHolder(private val view: View, val adapter: DownloadAdapter) :
     fun bind(download: Download) {
         this.download = download
         // Update the chapter name.
-        binding.chapterTitle.text = download.chapterName
+        binding.chapterTitle.text = download.chapterDisplayName(view.context)
 
         // Update the manga title
         binding.mangaFullTitle.text = download.mangaTitle

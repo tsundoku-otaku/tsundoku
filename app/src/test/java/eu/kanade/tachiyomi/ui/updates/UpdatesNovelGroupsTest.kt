@@ -18,6 +18,7 @@ class UpdatesNovelGroupsTest {
             mangaTitle = "Novel $mangaId",
             chapterId = chapterId,
             chapterName = "Chapter $chapterId",
+            chapterNumber = chapterId.toDouble(),
             scanlator = null,
             chapterUrl = "/c/$chapterId",
             read = read,

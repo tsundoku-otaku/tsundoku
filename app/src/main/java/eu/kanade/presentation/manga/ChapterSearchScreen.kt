@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import eu.kanade.presentation.components.SearchToolbar
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.ui.manga.search.ChapterSearchOptions
 import eu.kanade.tachiyomi.ui.manga.search.ChapterSearchResult
 import eu.kanade.tachiyomi.ui.manga.search.ChapterSearchScreen
@@ -270,7 +272,7 @@ private fun SearchResultItem(
                 .padding(horizontal = MaterialTheme.padding.medium),
         ) {
             Text(
-                text = result.chapter.name,
+                text = LocalContext.current.chapterTitleOrNumber(result.chapter.name, result.chapter.chapterNumber),
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

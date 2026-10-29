@@ -105,7 +105,7 @@ internal class DownloadNotifier(private val context: Context) {
             } else {
                 val title = download.mangaTitle.chop(15)
                 val quotedTitle = Pattern.quote(title)
-                val chapter = download.chapterName.replaceFirst(
+                val chapter = download.chapterDisplayName(context).replaceFirst(
                     "$quotedTitle[\\s]*[-]*[\\s]*".toRegex(RegexOption.IGNORE_CASE),
                     "",
                 )

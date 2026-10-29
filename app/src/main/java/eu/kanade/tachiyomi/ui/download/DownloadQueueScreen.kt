@@ -828,7 +828,7 @@ private fun NovelDownloadCard(
                 val currentDownload = item.currentDownload
                 if (currentDownload != null) {
                     Text(
-                        text = "Chapter: ${currentDownload.chapterName}",
+                        text = "Chapter: ${currentDownload.chapterDisplayName(context)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -860,7 +860,7 @@ private fun NovelDownloadCard(
                         color = MaterialTheme.colorScheme.error,
                     )
                     IconButton(
-                        onClick = { context.copyToClipboard(errorLabel, item.fullErrorReport) },
+                        onClick = { context.copyToClipboard(errorLabel, item.fullErrorReport(context)) },
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
@@ -873,9 +873,9 @@ private fun NovelDownloadCard(
 
                 val collapsedLimit = 2
                 val visibleErrors = if (errorsExpanded) {
-                    item.errorDetails
+                    item.errorDetails(context)
                 } else {
-                    item.errorDetails.take(collapsedLimit)
+                    item.errorDetails(context).take(collapsedLimit)
                 }
                 visibleErrors.forEach { (chapter, reason) ->
                     Text(
@@ -886,7 +886,7 @@ private fun NovelDownloadCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val hiddenCount = item.errorDetails.size - collapsedLimit
+                val hiddenCount = item.errorDetails(context).size - collapsedLimit
                 if (hiddenCount > 0) {
                     Text(
                         text = if (errorsExpanded) {
