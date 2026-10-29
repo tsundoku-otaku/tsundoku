@@ -28,6 +28,8 @@ class StorageManager(
     val changes = _changes.receiveAsFlow()
         .shareIn(scope, SharingStarted.Lazily, 1)
 
+    private val directories = HashMap<Pair<String, String>, UniFile>()
+
     init {
         storagePreferences.baseStorageDirectory.changes()
             .drop(1)
@@ -59,11 +61,14 @@ class StorageManager(
             .takeIf { it?.exists() == true }
     }
 
+    @Synchronized
     private fun getOrCreateDirectory(parent: UniFile?, name: String): UniFile? {
         parent ?: return null
-        val existing = parent.findFile(name)
-        if (existing?.isDirectory == true) return existing
-        return parent.createDirectory(name)
+        val key = parent.uri.toString() to name
+        directories[key]?.takeIf { it.isDirectory }?.let { return it }
+        val existing = parent.findFile(name)?.takeIf { it.isDirectory } ?: parent.createDirectory(name)
+        existing?.let { directories[key] = it }
+        return existing
     }
 
     fun getAutomaticBackupsDirectory(): UniFile? {
