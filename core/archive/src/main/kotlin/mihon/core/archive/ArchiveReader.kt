@@ -15,6 +15,9 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
         block(generateSequence { it.getNextEntry() })
     }
 
+    fun getEntry(entryName: String): ArchiveEntry? =
+        useEntries { entries -> entries.firstOrNull { it.name == entryName } }
+
     fun getInputStream(entryName: String): InputStream? {
         val archive = ArchiveInputStream(address, size)
         try {
