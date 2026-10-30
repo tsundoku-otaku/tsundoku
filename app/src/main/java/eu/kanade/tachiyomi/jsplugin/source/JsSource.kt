@@ -35,6 +35,7 @@ import okhttp3.Headers
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -987,6 +988,10 @@ class JsSource(
             }
             val nextParsed = parseMangasPage(nextResult, probePage)
             MangasPage(current.mangas, nextParsed.mangas.isNotEmpty())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            MangasPage(current.mangas, true)
         } catch (_: Exception) {
             current
         }
