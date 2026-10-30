@@ -16,6 +16,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.lang.normalizeHtmlDescription
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
@@ -433,9 +434,11 @@ class JsSource(
                     "plugin.popularNovels($probePage, { showLatestNovels: false, filters: plugin.filters })"
                 },
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getPopularManga for ${plugin.name}" }
-            MangasPage(emptyList(), false)
+            throw e
         }
     }
 
@@ -451,9 +454,11 @@ class JsSource(
                     "plugin.popularNovels($probePage, { showLatestNovels: true, filters: plugin.filters })"
                 },
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getLatestUpdates for ${plugin.name}" }
-            MangasPage(emptyList(), false)
+            throw e
         }
     }
 
@@ -514,9 +519,11 @@ class JsSource(
                     },
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getSearchManga for ${plugin.name}" }
-            MangasPage(emptyList(), false)
+            throw e
         }
     }
 
