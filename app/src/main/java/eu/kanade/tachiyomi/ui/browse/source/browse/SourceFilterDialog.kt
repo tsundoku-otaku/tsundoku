@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -196,15 +198,38 @@ private fun FilterItem(filter: Filter<*>, onUpdate: () -> Unit) {
             CollapsibleBox(
                 heading = filter.name,
             ) {
+                val children = filter.state.filterIsInstance<Filter<*>>()
+                var query by remember(filter) { mutableStateOf("") }
                 Column {
-                    filter.state
-                        .filterIsInstance<Filter<*>>()
-                        .map { FilterItem(filter = it, onUpdate = onUpdate) }
+                    if (children.size > GROUP_SEARCH_THRESHOLD) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            placeholder = { Text(stringResource(MR.strings.action_search)) },
+                            singleLine = true,
+                        )
+                    }
+                    val needle = query.trim()
+                    children
+                        .filter { needle.isEmpty() || it.name.contains(needle, ignoreCase = true) || it.isSet() }
+                        .forEach { FilterItem(filter = it, onUpdate = onUpdate) }
                 }
             }
         }
     }
 }
+
+private const val GROUP_SEARCH_THRESHOLD = 15
+
+private fun Filter<*>.isSet(): Boolean =
+    when (this) {
+        is Filter.TriState -> state != Filter.TriState.STATE_IGNORE
+        is Filter.CheckBox -> state
+        else -> false
+    }
 
 private fun Int.toTriStateFilter(): TriState {
     return when (this) {
