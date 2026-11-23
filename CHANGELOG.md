@@ -28,6 +28,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Share one paragraph split between TTS chunking, highlight and viewport lookup [@mrissaoussama](https://github.com/mrissaoussama) [#471](https://github.com/tsundoku-otaku/tsundoku/pull/471)
 - Retry and edit on a failed WebView chapter [@mrissaoussama](https://github.com/mrissaoussama) [#455](https://github.com/tsundoku-otaku/tsundoku/pull/455)
 - Filter presets restore by filter name when a source changes its filters [@mrissaoussama](https://github.com/mrissaoussama) [#463](https://github.com/tsundoku-otaku/tsundoku/pull/463)
+- WebView TTS not prefetching the next chapter while the screen is off [@mrissaoussama](https://github.com/mrissaoussama) [#450](https://github.com/tsundoku-otaku/tsundoku/pull/450)
 
 ### Other
 - Add link to Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#442](https://github.com/tsundoku-otaku/tsundoku/pull/442)
