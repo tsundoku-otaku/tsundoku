@@ -114,4 +114,28 @@ class CategoryRestoreMatchTest {
         assertEquals(2L, sameName.restoreTarget(typed, Category.CONTENT_TYPE_NOVEL, isNovel = false)?.id)
         assertEquals(1L, sameName.restoreTarget(emptyList(), Category.CONTENT_TYPE_NOVEL, isNovel = false)?.id)
     }
+
+    @Test
+    fun `restore name keeps a distinct backup category with the typed name separate`() {
+        val reserved = setOf("Reading", "Reading (Novel)")
+        val before = listOf(category(1, Category.CONTENT_TYPE_MANGA)).groupBy { it.name }
+
+        assertEquals("Reading (Novel) 2", before.restoreName("Reading", Category.CONTENT_TYPE_NOVEL, reserved))
+        assertEquals("Reading (Novel)", before.restoreName("Reading (Novel)", Category.CONTENT_TYPE_NOVEL, reserved))
+
+        val after = listOf(
+            category(1, Category.CONTENT_TYPE_MANGA),
+            category(2, Category.CONTENT_TYPE_NOVEL).copy(name = "Reading (Novel) 2"),
+            category(3, Category.CONTENT_TYPE_NOVEL).copy(name = "Reading (Novel)"),
+        ).groupBy { it.name }
+
+        val novel = Category.CONTENT_TYPE_NOVEL
+        val readingName = after.restoreName("Reading", novel, reserved)
+        assertEquals("Reading (Novel) 2", readingName)
+        val reading = after["Reading"].orEmpty().restoreTarget(after[readingName].orEmpty(), novel, isNovel = true)
+        assertEquals(2L, reading?.id)
+        val typedName = after.restoreName("Reading (Novel)", novel, reserved)
+        val typed = after["Reading (Novel)"].orEmpty().restoreTarget(after[typedName].orEmpty(), novel, isNovel = true)
+        assertEquals(3L, typed?.id)
+    }
 }

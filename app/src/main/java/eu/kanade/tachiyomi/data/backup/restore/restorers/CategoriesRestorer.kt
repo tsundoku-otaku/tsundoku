@@ -20,11 +20,12 @@ class CategoriesRestorer(
             val dbCategories = getCategories.await()
             val dbCategoriesByName = dbCategories.groupByTo(mutableMapOf()) { it.name }
             var nextOrder = dbCategories.maxOfOrNull { it.order }?.plus(1) ?: 0
+            val backupNames = backupCategories.mapTo(mutableSetOf()) { it.name }
 
             val categories = backupCategories
                 .sortedBy { it.order }
                 .map {
-                    val name = dbCategoriesByName.restoreName(it.name, it.contentType)
+                    val name = dbCategoriesByName.restoreName(it.name, it.contentType, backupNames)
                     dbCategoriesByName[name]?.restoreMatch(it.contentType)?.let { dbCategory -> return@map dbCategory }
                     val order = nextOrder++
                     database.categoriesQueries.insert(name, order, it.flags, it.contentType.toLong())
@@ -49,7 +50,11 @@ internal fun typedRestoreName(name: String, contentType: Int): String = when (co
     else -> "$name (All)"
 }
 
-internal fun Map<String, List<Category>>.restoreName(name: String, contentType: Int): String {
+internal fun Map<String, List<Category>>.restoreName(
+    name: String,
+    contentType: Int,
+    reserved: Set<String> = emptySet(),
+): String {
     val typed = typedRestoreName(name, contentType)
     return generateSequence(1) { it + 1 }
         .map { n ->
@@ -59,6 +64,7 @@ internal fun Map<String, List<Category>>.restoreName(name: String, contentType: 
                 else -> "$typed ${n - 1}"
             }
         }
+        .filter { candidate -> candidate == name || candidate !in reserved }
         .first { candidate -> get(candidate).orEmpty().let { it.isEmpty() || it.restoreMatch(contentType) != null } }
 }
 
