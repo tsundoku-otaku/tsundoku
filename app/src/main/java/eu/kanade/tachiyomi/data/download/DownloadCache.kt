@@ -250,7 +250,8 @@ class DownloadCache(
         job?.join()
         if (job?.isCancelled == true) return false
         if (synchronized(this) { generation != startGeneration || lastRenew == 0L }) return false
-        return indexNewSourcesSafely(waitForSources = false)
+        if (!indexNewSourcesSafely(waitForSources = false)) return false
+        return synchronized(this) { generation == startGeneration && lastRenew != 0L }
     }
 
     /**
@@ -640,29 +641,30 @@ class DownloadCache(
     }
 
     private var updateDiskCacheJob: Job? = null
+    private val diskWriteMutex = Mutex()
     private fun updateDiskCache() = synchronized(this) {
-        val previous = updateDiskCacheJob
-        previous?.cancel()
+        updateDiskCacheJob?.cancel()
         updateDiskCacheJob = scope.launchIO {
-            previous?.join()
             delay(1.seconds)
             ensureActive()
             val (bytes, bytesGeneration) = rootDownloadsDirMutex.withLock {
                 ProtoBuf.encodeToByteArray(rootDownloadsDir) to rootGeneration
             }
-            ensureActive()
-            try {
-                val tmpFile = File(diskCacheFile.path + ".tmp")
-                tmpFile.writeBytes(bytes)
-                synchronized(this@DownloadCache) {
-                    if (bytesGeneration == generation) tmpFile.renameTo(diskCacheFile) else tmpFile.delete()
+            diskWriteMutex.withLock {
+                ensureActive()
+                try {
+                    val tmpFile = File(diskCacheFile.path + ".tmp")
+                    tmpFile.writeBytes(bytes)
+                    synchronized(this@DownloadCache) {
+                        if (bytesGeneration == generation) tmpFile.renameTo(diskCacheFile) else tmpFile.delete()
+                    }
+                } catch (e: Throwable) {
+                    logcat(
+                        priority = LogPriority.ERROR,
+                        throwable = e,
+                        message = { "Failed to write disk cache file" },
+                    )
                 }
-            } catch (e: Throwable) {
-                logcat(
-                    priority = LogPriority.ERROR,
-                    throwable = e,
-                    message = { "Failed to write disk cache file" },
-                )
             }
         }
     }
