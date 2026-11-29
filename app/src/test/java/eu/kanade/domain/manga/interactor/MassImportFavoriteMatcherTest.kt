@@ -52,4 +52,11 @@ class MassImportFavoriteMatcherTest {
         assertEquals(listOf(2L), match("https://stored.example.net/novel/b"))
         assertEquals(emptyList<Long>(), match("https://example.com/novel/a"))
     }
+
+    @Test
+    fun `uninstalled source favorites match a stored query verbatim`() {
+        val match = matcher(mapOf(stubSourceId to listOf(1L to "https://stored.example.net/book?tag=a//b")))
+        assertEquals(listOf(1L), match("https://stored.example.net/book?tag=a//b"))
+        assertEquals(emptyList<Long>(), match("https://stored.example.net/book?tag=a/b"))
+    }
 }

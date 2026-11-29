@@ -239,6 +239,14 @@ class MassImportTokenizeLineTest {
             listOf("https://example.com/book?title=Hello!"),
             MassImport.urlTokens("Title,'https://example.com/book?title=Hello!'"),
         )
+        assertEquals(
+            listOf("https://example.com/book?title=Hello!"),
+            MassImport.urlTokens("[ \"https://example.com/book?title=Hello!\", \"Title\" ]"),
+        )
+        assertEquals(
+            listOf("https://example.com/book?title=Hello!"),
+            MassImport.urlTokens("{\"title\": \"Title\", \"url\": \"https://example.com/book?title=Hello!\" }"),
+        )
     }
 
     @Test

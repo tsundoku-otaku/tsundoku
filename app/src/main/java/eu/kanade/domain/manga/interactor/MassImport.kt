@@ -55,6 +55,7 @@ class MassImport(
         private const val SENTENCE_PUNCTUATION = ".:!?"
         private const val OPENERS = "([{"
         private const val CLOSERS = ")]}"
+        private const val FIELD_OPENERS = ",;|[{(:="
 
         // A scheme right after one of these belongs to the URL (redirect links).
         private const val EMBEDDED_SCHEME_PREFIX = "=?&#"
@@ -228,8 +229,10 @@ class MassImport(
         private fun isQuotedField(line: String, start: Int, end: Int): Boolean {
             val quote = line.getOrNull(start - 1) ?: return false
             if ((quote != '"' && quote != '\'') || line.getOrNull(end) != quote) return false
-            val before = line.getOrNull(start - 2) ?: return true
-            return !isBreak(before)
+            var b = start - 2
+            if (b >= 0 && !isBreak(line[b])) return true
+            while (b >= 0 && isBreak(line[b])) b--
+            return b < 0 || line[b] in FIELD_OPENERS
         }
 
         private fun precedingSeparator(line: String, urlStart: Int): Char? =
@@ -352,8 +355,7 @@ class MassImport(
                 candidates.filter { (_, stored) -> storedUrlMatches(path, stored) }.map { it.first }
             }
             val uninstalled = uninstalledByHost[urlHost]?.let { candidates ->
-                val path = extractPathFromUrl(url, "")
-                candidates.filter { (_, stored) -> storedUrlMatches(path, stored) }.map { it.first }
+                candidates.filter { (_, stored) -> storedUrlMatches(url, stored) }.map { it.first }
             }.orEmpty()
             (installed + uninstalled).distinct()
         }
