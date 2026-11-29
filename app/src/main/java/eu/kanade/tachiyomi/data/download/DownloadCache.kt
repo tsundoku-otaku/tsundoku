@@ -245,10 +245,11 @@ class DownloadCache(
      * the scan was cancelled or failed, i.e. the counts cannot be trusted.
      */
     suspend fun awaitReady(): Boolean {
-        renewCache()
-        val job = renewalJob
+        val (launched, job, startGeneration) = synchronized(this) { Triple(launchRenewal(), renewalJob, generation) }
+        if (launched) notifyChanges()
         job?.join()
         if (job?.isCancelled == true) return false
+        if (synchronized(this) { generation != startGeneration || lastRenew == 0L }) return false
         return indexNewSourcesSafely(waitForSources = false)
     }
 
@@ -639,9 +640,11 @@ class DownloadCache(
     }
 
     private var updateDiskCacheJob: Job? = null
-    private fun updateDiskCache() {
-        updateDiskCacheJob?.cancel()
+    private fun updateDiskCache() = synchronized(this) {
+        val previous = updateDiskCacheJob
+        previous?.cancel()
         updateDiskCacheJob = scope.launchIO {
+            previous?.join()
             delay(1.seconds)
             ensureActive()
             val (bytes, bytesGeneration) = rootDownloadsDirMutex.withLock {
