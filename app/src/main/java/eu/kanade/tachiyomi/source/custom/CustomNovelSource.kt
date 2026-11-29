@@ -577,8 +577,6 @@ class CustomNovelSource(
     // For metadata/URL mapping, where a missing base must not throw.
     private fun baseSourceOrNull(): CatalogueSource? = runCatching { baseSource }.getOrNull()
 
-    // The delegate and the base URL it was resolved with, taken together once per call: an extension
-    // update can swap the shared resolvedBase while the call is suspended.
     /** Searches through the extension it is based on while that is installed, else needs a captured search URL. */
     internal fun canSearch(): Boolean {
         if (config.searchUrl.isNotBlank()) return true
@@ -589,6 +587,8 @@ class CustomNovelSource(
         }
     }
 
+    // The delegate and the base URL it was resolved with, taken together once per call: an extension
+    // update can swap the shared resolvedBase while the call is suspended.
     private fun delegate(): Pair<CatalogueSource, String>? {
         val resolved = currentBase() ?: return null
         return resolved.source to (resolved.originalBaseUrl ?: baseUrl.trimEnd('/'))

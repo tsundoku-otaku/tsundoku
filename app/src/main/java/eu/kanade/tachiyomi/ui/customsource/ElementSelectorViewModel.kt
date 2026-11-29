@@ -295,7 +295,6 @@ class ElementSelectorViewModel(
     }
 }
 
-// "en-US" / "pt_BR" -> "en" / "pt"; blank or junk -> "en".
 // Typed codes keep their region in the form extensions use: "pt_br" -> "pt-BR". Null when blank.
 internal fun typedLanguageCode(raw: String): String? {
     val parts = raw.trim().replace('_', '-').split('-').filter { it.isNotEmpty() }
@@ -311,6 +310,7 @@ internal fun typedLanguageCode(raw: String): String? {
     }.joinToString("-")
 }
 
+// "en-US" / "pt_BR" -> "en" / "pt"; blank or junk -> "en".
 internal fun normalizeLanguageCode(raw: String): String {
     val primary = raw.trim().substringBefore('-').substringBefore('_').lowercase()
     return primary.takeIf { it.length in 2..3 && it.all { c -> c in 'a'..'z' } } ?: "en"

@@ -2242,7 +2242,6 @@ class CustomSourceEditorScreen(
     private fun splitSelectorList(text: String): List<String>? =
         text.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { null }
 
-    @Suppress("LongParameterList")
     // The card the shared list/title/cover inputs edit: popular's, or the first enabled listing's when
     // popular is off, so editing a latest-only source changes latest.
     private fun formCard(config: CustomSourceConfig?): eu.kanade.tachiyomi.source.custom.MangaListSelectors? {
@@ -2255,6 +2254,7 @@ class CustomSourceEditorScreen(
         }
     }
 
+    @Suppress("LongParameterList")
     private fun buildConfig(
         existing: CustomSourceConfig?,
         name: String,
