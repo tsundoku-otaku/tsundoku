@@ -100,6 +100,7 @@ class DownloadCache(
 
     @Volatile
     private var generation = 0
+    private var rootGeneration = 0
     private val initJob: Job
 
     private val _isInitializing = MutableStateFlow(false)
@@ -113,6 +114,7 @@ class DownloadCache(
     private val scanDispatcher = Dispatchers.IO.limitedParallelism(8)
 
     private val rootDownloadsDirMutex = Mutex()
+    private val removalCounts = HashMap<Long, Int>()
     private var rootDownloadsDir = RootDirectory(storageManager.getDownloadsDirectory(), scanComplete = false)
 
     init {
@@ -137,7 +139,10 @@ class DownloadCache(
                         // are kept but the next access still scans.
                         if (diskCache.scanComplete != true) {
                             synchronized(this@DownloadCache) {
-                                if (generation == startGeneration) rootDownloadsDir = diskCache
+                                if (generation == startGeneration) {
+                                    rootDownloadsDir = diskCache
+                                    rootGeneration = startGeneration
+                                }
                             }
                             return@withLock
                         }
@@ -311,6 +316,7 @@ class DownloadCache(
      */
     suspend fun removeChapter(chapter: Chapter, manga: Manga) {
         rootDownloadsDirMutex.withLock {
+            markRemoval(manga.source)
             val sourceDir = rootDownloadsDir.sourceDirs[manga.source] ?: return
             val mangaDir = sourceDir.mangaDirs[provider.getMangaDirName(manga.title)] ?: return
             provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url).forEach {
@@ -331,6 +337,7 @@ class DownloadCache(
      */
     suspend fun removeChapters(chapters: List<Chapter>, manga: Manga) {
         rootDownloadsDirMutex.withLock {
+            markRemoval(manga.source)
             val sourceDir = rootDownloadsDir.sourceDirs[manga.source] ?: return
             val mangaDir = sourceDir.mangaDirs[provider.getMangaDirName(manga.title)] ?: return
             chapters.forEach { chapter ->
@@ -361,6 +368,7 @@ class DownloadCache(
         if (mangas.isEmpty()) return
         rootDownloadsDirMutex.withLock {
             mangas.forEach { manga ->
+                markRemoval(manga.source)
                 val sourceDir = rootDownloadsDir.sourceDirs[manga.source] ?: return@forEach
                 val mangaDirName = provider.getMangaDirName(manga.title)
                 if (sourceDir.mangaDirs.containsKey(mangaDirName)) {
@@ -381,6 +389,7 @@ class DownloadCache(
      */
     suspend fun renameManga(manga: Manga, mangaUniFile: UniFile, newTitle: String) {
         rootDownloadsDirMutex.withLock {
+            markRemoval(manga.source)
             val sourceDir = rootDownloadsDir.sourceDirs[manga.source] ?: return
             val oldMangaDirName = provider.getMangaDirName(manga.title)
             var oldChapterDirs: MutableSet<String>? = null
@@ -409,19 +418,25 @@ class DownloadCache(
 
     suspend fun removeSource(source: Source) {
         rootDownloadsDirMutex.withLock {
+            markRemoval(source.id)
             rootDownloadsDir.sourceDirs -= source.id
         }
 
         notifyChanges()
     }
 
+    private fun markRemoval(sourceId: Long) {
+        removalCounts[sourceId] = (removalCounts[sourceId] ?: 0) + 1
+    }
+
     fun invalidateCache() {
         val jobToCancel = synchronized(this) {
             generation++
             lastRenew = 0L
+            updateDiskCacheJob?.cancel()
+            diskCacheFile.delete()
             renewalJob.also { renewalJob = null }
         }
-        diskCacheFile.delete()
         scope.launchIO {
             jobToCancel?.cancelAndJoin()
             renewCache()
@@ -494,6 +509,7 @@ class DownloadCache(
         synchronized(this) {
             if (generation != startGeneration) return
             publish()
+            rootGeneration = startGeneration
             lastRenew = System.currentTimeMillis()
         }
     }
@@ -525,11 +541,13 @@ class DownloadCache(
         } else {
             currentSources()
         }
+        var removalsAtStart = emptyMap<Long, Int?>()
         val (root, newSources, newSourceDirs) = rootDownloadsDirMutex.withLock {
             val root = rootDownloadsDir
             // A source can already have an entry that addChapter made for one download; that isn't a scan.
             val newSources = sources.filter { it.id !in root.checkedSourceIds && !(it is StubSource && it.isInvalid) }
             if (newSources.isEmpty()) return
+            removalsAtStart = newSources.associate { it.id to removalCounts[it.id] }
             val sourceMap = newSources.associate { provider.getSourceDirName(it).lowercase() to it.id }
 
             val otherSourceUris = root.sourceDirs.filterKeys { it !in sourceMap.values }
@@ -548,11 +566,13 @@ class DownloadCache(
                 .awaitAll()
         }
 
-        val found = rootDownloadsDirMutex.withLock {
+        val (found, retry) = rootDownloadsDirMutex.withLock {
             // A rescan replaced the root meanwhile and covers these sources itself.
             if (root !== rootDownloadsDir) return
             // Another call may have indexed some of them first.
-            val unchecked = newSources.filter { it.id !in root.checkedSourceIds }
+            val (unchecked, removedDuringScan) = newSources
+                .filter { it.id !in root.checkedSourceIds }
+                .partition { removalCounts[it.id] == removalsAtStart[it.id] }
             val uncheckedIds = unchecked.mapTo(HashSet()) { it.id }
             val scannedDirs = newSourceDirs.filterKeys { it in uncheckedIds }
             scannedDirs.forEach { (id, scanned) ->
@@ -560,10 +580,11 @@ class DownloadCache(
                 root.sourceDirs += id to if (partial == null) scanned else partial.mergedWith(scanned)
             }
             root.checkedSourceIds = root.checkedSourceIds + checkedIds(unchecked)
-            scannedDirs.isNotEmpty()
+            scannedDirs.isNotEmpty() to removedDuringScan.isNotEmpty()
         }
 
         if (found) notifyChanges()
+        if (retry) indexNewSources(waitForSources = false)
     }
 
     private fun findSourceDirs(
@@ -635,12 +656,16 @@ class DownloadCache(
         updateDiskCacheJob = scope.launchIO {
             delay(1.seconds)
             ensureActive()
-            val bytes = rootDownloadsDirMutex.withLock {
-                ProtoBuf.encodeToByteArray(rootDownloadsDir)
+            val (bytes, bytesGeneration) = rootDownloadsDirMutex.withLock {
+                ProtoBuf.encodeToByteArray(rootDownloadsDir) to rootGeneration
             }
             ensureActive()
             try {
-                diskCacheFile.writeBytes(bytes)
+                val tmpFile = File(diskCacheFile.path + ".tmp")
+                tmpFile.writeBytes(bytes)
+                synchronized(this@DownloadCache) {
+                    if (bytesGeneration == generation) tmpFile.renameTo(diskCacheFile) else tmpFile.delete()
+                }
             } catch (e: Throwable) {
                 logcat(
                     priority = LogPriority.ERROR,
