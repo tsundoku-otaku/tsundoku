@@ -10,10 +10,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -137,10 +139,9 @@ class ManageFilterPresets(
                     is Filter.Text -> JsonPrimitive(filter.state)
                     is Filter.Select<*> -> JsonPrimitive(filter.state)
                     is Filter.Sort -> JsonObject(
-                        mapOf(
-                            "index" to JsonPrimitive(filter.state?.index ?: 0),
-                            "ascending" to JsonPrimitive(filter.state?.ascending ?: true),
-                        ),
+                        filter.state?.let {
+                            mapOf("index" to JsonPrimitive(it.index), "ascending" to JsonPrimitive(it.ascending))
+                        }.orEmpty(),
                     )
                     is Filter.Group<*> -> JsonArray(
                         filter.state.mapIndexed { i, groupFilter ->
@@ -163,86 +164,161 @@ class ManageFilterPresets(
                             )
                         },
                     )
-                    is Filter.Header -> JsonNull
-                    is Filter.Separator -> JsonNull
                     else -> JsonNull
                 }
-                JsonObject(
-                    mapOf(
-                        "index" to JsonPrimitive(index),
-                        "name" to JsonPrimitive(filter.name),
-                        "state" to stateJson,
-                    ),
+                val entry = mutableMapOf(
+                    "index" to JsonPrimitive(index),
+                    "name" to JsonPrimitive(filter.name),
+                    "state" to stateJson,
                 )
+                if (filter is Filter.Select<*>) {
+                    selectOptionName(filter, filter.state)?.let { entry["value"] = JsonPrimitive(it) }
+                    entry["options"] = JsonPrimitive(filter.values.size)
+                }
+                JsonObject(entry)
             }
             return JsonArray(filterStates).toString()
         }
 
+        /**
+         * Restores saved state by filter name, so filters a source added, removed or reordered since
+         * the preset was saved are skipped or still matched instead of receiving another filter's state.
+         */
         fun applyPresetState(filters: FilterList, presetState: String) {
-            try {
-                val states = Json.parseToJsonElement(presetState).jsonArray
+            val states = try {
+                Json.parseToJsonElement(presetState).jsonArray
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR) { "FilterPresets: Failed to parse preset: ${e.message}" }
+                return
+            }
+            val slots = NameSlots(filters.map { it.name })
+            val unmatched = mutableListOf<JsonObject>()
+            states.forEach { element ->
+                try {
+                    val entry = element.jsonObject
+                    val state = entry["state"] ?: JsonNull
+                    val name = entry["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                    // Stateless entries still claim their slot so a same-named filter after them keeps its own.
+                    val slot = slots.next(name) { filters[it].holds(state) }
+                    if (slot == null) {
+                        unmatched += entry
+                    } else if (state !is JsonNull) {
+                        applyFilterState(filters[slot], entry, state)
+                    }
+                } catch (e: Exception) {
+                    logcat(LogPriority.WARN) { "FilterPresets: Skipped a filter: ${e.message}" }
+                }
+            }
+            // Same layout but a name that no longer matches (relabelled or localized): fall back to the
+            // saved position, as long as nothing else claimed it and the filter there is the same kind.
+            if (states.size != filters.size) return
+            unmatched.forEach { entry ->
+                try {
+                    val state = entry["state"] ?: JsonNull
+                    val index = entry["index"]?.asPrimitive()?.intOrNull ?: return@forEach
+                    if (index !in filters.indices || !filters[index].holds(state) || !slots.claim(index)) return@forEach
+                    if (state !is JsonNull) applyFilterState(filters[index], entry, state)
+                } catch (e: Exception) {
+                    logcat(LogPriority.WARN) { "FilterPresets: Skipped a filter: ${e.message}" }
+                }
+            }
+        }
 
-                states.forEach { stateElement ->
-                    val stateMap = stateElement.jsonObject
-                    val index = stateMap["index"]?.jsonPrimitive?.intOrNull ?: return@forEach
-                    if (index >= filters.size) return@forEach
-
-                    val filter = filters[index]
-                    val state = stateMap["state"]
-
-                    when (filter) {
-                        is Filter.CheckBox -> {
-                            state?.jsonPrimitive?.booleanOrNull?.let { filter.state = it }
+        private fun applyFilterState(filter: Filter<*>, entry: JsonObject, state: JsonElement) {
+            when (filter) {
+                is Filter.CheckBox -> state.asPrimitive()?.booleanOrNull?.let { filter.state = it }
+                is Filter.TriState -> state.asPrimitive()?.intOrNull?.takeIf { it in 0..2 }?.let { filter.state = it }
+                is Filter.Text -> state.asPrimitive()?.takeIf { it.isString }?.let { filter.state = it.content }
+                is Filter.Select<*> -> selectIndex(filter, entry, state)?.let { filter.state = it }
+                is Filter.Sort -> {
+                    val sort = state as? JsonObject ?: return
+                    if (sort.isEmpty()) {
+                        filter.state = null
+                        return
+                    }
+                    val index = sort["index"]?.asPrimitive()?.intOrNull ?: return
+                    if (index !in filter.values.indices) return
+                    val ascending = sort["ascending"]?.asPrimitive()?.booleanOrNull ?: true
+                    filter.state = Filter.Sort.Selection(index, ascending)
+                }
+                is Filter.Group<*> -> {
+                    val items = filter.state
+                    val slots = NameSlots(items.map { (it as? Filter<*>)?.name.orEmpty() })
+                    (state as? JsonArray)?.forEach { element ->
+                        val item = element as? JsonObject ?: return@forEach
+                        val name = item["name"]?.asPrimitive()?.contentOrNull ?: return@forEach
+                        val itemState = item["state"]?.asPrimitive()
+                        val slot = slots.next(name) { (items[it] as? Filter<*>).holdsGroupState(itemState) }
+                        when (val groupFilter = slot?.let { items[it] }) {
+                            is Filter.CheckBox -> itemState?.booleanOrNull?.let { groupFilter.state = it }
+                            is Filter.TriState ->
+                                itemState?.intOrNull?.takeIf { it in 0..2 }?.let { groupFilter.state = it }
+                            else -> Unit
                         }
-                        is Filter.TriState -> {
-                            state?.jsonPrimitive?.intOrNull?.let { filter.state = it }
-                        }
-                        is Filter.Text -> {
-                            state?.jsonPrimitive?.content?.let { filter.state = it }
-                        }
-                        is Filter.Select<*> -> {
-                            state?.jsonPrimitive?.intOrNull?.let { filter.state = it }
-                        }
-                        is Filter.Sort -> {
-                            val sortState = state?.jsonObject
-                            if (sortState != null) {
-                                val sortIndex = sortState["index"]?.jsonPrimitive?.intOrNull ?: 0
-                                val ascending = sortState["ascending"]?.jsonPrimitive?.booleanOrNull ?: true
-                                filter.state = Filter.Sort.Selection(
-                                    index = sortIndex,
-                                    ascending = ascending,
-                                )
-                            }
-                        }
-                        is Filter.Group<*> -> {
-                            val groupStates = state?.jsonArray ?: return@forEach
-                            groupStates.forEach { groupElement ->
-                                val groupState = groupElement.jsonObject
-                                val groupIndex = groupState["index"]?.jsonPrimitive?.intOrNull ?: return@forEach
-                                if (groupIndex >= filter.state.size) return@forEach
-
-                                val groupFilter = filter.state[groupIndex]
-                                val groupFilterState = groupState["state"]
-
-                                when (groupFilter) {
-                                    is Filter.CheckBox -> {
-                                        groupFilterState?.jsonPrimitive?.booleanOrNull?.let { groupFilter.state = it }
-                                    }
-                                    is Filter.TriState -> {
-                                        groupFilterState?.jsonPrimitive?.intOrNull?.let { groupFilter.state = it }
-                                    }
-                                    else -> Unit // Ignore other types
-                                }
-                            }
-                        }
-                        is Filter.Header -> Unit // No state to restore
-                        is Filter.Separator -> Unit // No state to restore
-                        else -> Unit
                     }
                 }
-            } catch (e: Exception) {
-                logcat(LogPriority.ERROR) { "FilterPresets: Failed to applyPresetState: ${e.message}" }
+                else -> Unit
             }
+        }
+
+        private fun selectOptionName(filter: Filter.Select<*>, index: Int): String? =
+            filter.values.getOrNull(index)?.toString()
+
+        private fun selectIndex(filter: Filter.Select<*>, entry: JsonObject, state: JsonElement): Int? {
+            val savedIndex = state.asPrimitive()?.intOrNull?.takeIf { it in filter.values.indices }
+            val savedName = entry["value"]?.asPrimitive()?.contentOrNull ?: return savedIndex
+            if (savedIndex != null && filter.values[savedIndex].toString() == savedName) return savedIndex
+            val byName = filter.values.indexOfFirst { it.toString() == savedName }
+            val sameOptionCount = entry["options"]?.asPrimitive()?.intOrNull == filter.values.size
+            return when {
+                byName >= 0 -> byName
+                // Options without their own toString() get a new name every launch.
+                IDENTITY_NAME.matches(savedName) -> savedIndex
+                // Same number of options under other labels (relabelled or localized).
+                sameOptionCount -> savedIndex
+                else -> null
+            }
+        }
+
+        // Only a state the filter can take claims it, so a same-named filter of another kind leaves
+        // the slot for the positional fallback.
+        private fun Filter<*>.holds(state: JsonElement): Boolean = when (this) {
+            is Filter.CheckBox -> state.asPrimitive().isBoolean()
+            is Filter.TriState, is Filter.Select<*> -> state.asPrimitive().isInt()
+            is Filter.Text -> state.asPrimitive()?.isString == true
+            is Filter.Sort -> state is JsonObject
+            is Filter.Group<*> -> state is JsonArray
+            else -> state is JsonNull
+        }
+
+        private fun Filter<*>?.holdsGroupState(state: JsonPrimitive?): Boolean = when (this) {
+            is Filter.CheckBox -> state.isBoolean()
+            is Filter.TriState -> state.isInt()
+            else -> state == null
+        }
+
+        private fun JsonPrimitive?.isBoolean() = this != null && !isString && booleanOrNull != null
+
+        private fun JsonPrimitive?.isInt() = this != null && !isString && intOrNull != null
+
+        private val IDENTITY_NAME = Regex("""[\w.$]+@[0-9a-f]+""")
+
+        private fun JsonElement.asPrimitive(): JsonPrimitive? = (this as? JsonPrimitive)?.takeIf { it !is JsonNull }
+
+        private class NameSlots(names: List<String>) {
+            private val slots = names.withIndex()
+                .groupBy({ it.value }, { it.index })
+                .mapValues { ArrayDeque(it.value) }
+
+            fun next(name: String, fits: (Int) -> Boolean): Int? {
+                val queue = slots[name] ?: return null
+                val index = queue.firstOrNull(fits) ?: return null
+                queue.remove(index)
+                return index
+            }
+
+            /** Takes [index] if no entry matched it yet. */
+            fun claim(index: Int): Boolean = slots.values.any { it.remove(index) }
         }
     }
 }
