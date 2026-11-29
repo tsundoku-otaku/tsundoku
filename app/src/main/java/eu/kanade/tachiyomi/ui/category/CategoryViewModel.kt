@@ -23,8 +23,8 @@ import tachiyomi.domain.category.interactor.SetCategoryContentType
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.manga.interactor.GetLibraryManga
-import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
@@ -39,7 +39,7 @@ class CategoryViewModel(
     private val setCategoryContentType: SetCategoryContentType = Injekt.get(),
     private val getLibraryManga: GetLibraryManga = Injekt.get(),
     private val categoryRepository: CategoryRepository = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
+    private val mangaRepository: MangaRepository = Injekt.get(),
     private val updateManga: UpdateManga = Injekt.get(),
     private val sourceManager: SourceManager = Injekt.get(),
 ) : StateViewModel<CategoryScreenState>(CategoryScreenState.Loading) {
@@ -136,11 +136,11 @@ class CategoryViewModel(
     // still read as manga: removed from a category turned novel-only, or kept in one turned manga-only.
     // A failed write throws, so the edit stops instead of acting on entries it couldn't correct.
     private suspend fun backfillNovelFlags(ids: List<Long>) {
-        val updates = ids.mapNotNull { id ->
-            getManga.await(id)
-                ?.takeIf { sourceManager.get(it.source)?.isNovelSource() == true }
-                ?.let { MangaUpdate(id = it.id, isNovel = true) }
-        }
+        val updates = mangaRepository.getMangasByIds(ids)
+            .groupBy { it.source }
+            .filterKeys { sourceManager.get(it)?.isNovelSource() == true }
+            .values.flatten()
+            .map { MangaUpdate(id = it.id, isNovel = true) }
         if (updates.isEmpty()) return
         check(updateManga.awaitAll(updates)) { "Could not mark ${updates.size} entries as novels" }
         // The library keeps its own copy; the novel views read the flag from it.
