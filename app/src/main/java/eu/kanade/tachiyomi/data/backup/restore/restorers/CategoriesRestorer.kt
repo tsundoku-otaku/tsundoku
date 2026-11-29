@@ -24,8 +24,6 @@ class CategoriesRestorer(
             val categories = backupCategories
                 .sortedBy { it.order }
                 .map {
-                    // Names are unique in the UI and the user's category keeps the type they set, so a
-                    // backup category it can't hold restores next to it under a typed name.
                     val name = dbCategoriesByName.restoreName(it.name, it.contentType)
                     dbCategoriesByName[name]?.restoreMatch(it.contentType)?.let { dbCategory -> return@map dbCategory }
                     val order = nextOrder++
@@ -45,7 +43,6 @@ class CategoriesRestorer(
     }
 }
 
-/** Name a backup category restores under when a same-name category of an incompatible type exists. */
 internal fun typedRestoreName(name: String, contentType: Int): String = when (contentType) {
     Category.CONTENT_TYPE_NOVEL -> "$name (Novel)"
     Category.CONTENT_TYPE_MANGA -> "$name (Manga)"
@@ -65,8 +62,7 @@ internal fun Map<String, List<Category>>.restoreName(name: String, contentType: 
         .first { candidate -> get(candidate).orEmpty().let { it.isEmpty() || it.restoreMatch(contentType) != null } }
 }
 
-// The category CategoriesRestorer mapped the backup category to (same name, else typed name) wins over
-// a same-name category that only fits the entry's type.
+// Legacy backups restore novels with is_novel false, so only a novel flag can veto the mapped category
 internal fun List<Category>.restoreTarget(typedName: List<Category>, contentType: Int, isNovel: Boolean): Category? {
     val mapped = restoreMatch(contentType) ?: typedName.restoreMatch(contentType)
     mapped?.takeIf { !isNovel || it.accepts(true) }?.let { return it }

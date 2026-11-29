@@ -109,7 +109,6 @@ class CategoryViewModel(
             if (contentType != category.contentType) {
                 val mismatched = try {
                     if (contentType != Category.CONTENT_TYPE_ALL) {
-                        // Entries flagged as manga are the ones a stale flag can hide a novel in.
                         backfillNovelFlags(
                             setCategoryContentType.getMismatchedMangaIds(category.id, Category.CONTENT_TYPE_NOVEL),
                         )
@@ -123,7 +122,6 @@ class CategoryViewModel(
                     return@launch
                 }
                 if (mismatched.isNotEmpty()) {
-                    // Nothing is saved until the removal is confirmed, so Cancel discards the whole edit.
                     showDialog(CategoryDialog.ConfirmContentType(category, name, contentType, mismatched.size))
                     return@launch
                 }
@@ -132,9 +130,7 @@ class CategoryViewModel(
         }
     }
 
-    // The novel flag is only backfilled when the library loads, so a novel whose source loaded later can
-    // still read as manga: removed from a category turned novel-only, or kept in one turned manga-only.
-    // A failed write throws, so the edit stops instead of acting on entries it couldn't correct.
+    // is_novel is only backfilled on library load, so a novel whose source loaded late can still read as manga
     private suspend fun backfillNovelFlags(ids: List<Long>) {
         val updates = mangaRepository.getMangasByIds(ids)
             .groupBy { it.source }
@@ -143,7 +139,6 @@ class CategoryViewModel(
             .map { MangaUpdate(id = it.id, isNovel = true) }
         if (updates.isEmpty()) return
         check(updateManga.awaitAll(updates)) { "Could not mark ${updates.size} entries as novels" }
-        // The library keeps its own copy; the novel views read the flag from it.
         getLibraryManga.applyBatchMangaDetailUpdates(updates.associate { it.id to { m -> m.copy(isNovel = true) } })
     }
 
@@ -154,7 +149,6 @@ class CategoryViewModel(
     private suspend fun saveEdit(category: Category, name: String, contentType: Int) {
         val newName = name.takeIf { it != category.name }
         if (contentType != category.contentType) {
-            // One write, so a failure can't leave the name changed without the type.
             changeContentType(category, contentType, newName)
         } else if (newName != null && renameCategory.await(category, newName) is RenameCategory.Result.InternalError) {
             _events.send(CategoryEvent.InternalError)
