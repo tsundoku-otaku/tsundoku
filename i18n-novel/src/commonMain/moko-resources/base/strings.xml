@@ -492,6 +492,8 @@
     <string name="novel_sample_input">Sample Input</string>
     <string name="novel_pattern_empty">Pattern is empty</string>
     <string name="novel_invalid_regex">Invalid regex</string>
+    <string name="novel_regex_timed_out">Pattern took too long and was stopped</string>
+    <string name="novel_regex_disabled">This pattern timed out earlier and stays off until you change it or its options</string>
     <string name="novel_run_test">Run Test</string>
     <string name="novel_output_format">Output: %s</string>
     <string name="novel_error_format">Error: %s</string>
@@ -956,7 +958,10 @@
     <string name="pref_show_manga_source_name">Show source name in manga details</string>
     <string name="pref_show_manga_source_name_summary">Display source name under status on manga details screen</string>
     <string name="pref_experimental_library_pagination">Experimental: paginate library (reduce memory)</string>
-    <string name="pref_experimental_library_pagination_summary">Load each category a page at a time (default 300, newest first) and load more as you scroll, instead of holding the whole library in memory. Sorting, filtering and search apply to the entries loaded so far. Restart after changing.</string>
+    <string name="pref_experimental_library_pagination_summary">Load each category a page at a time straight from the database and load more as you scroll, instead of holding the whole library in memory. Sorting by source, tracker score, downloads or random, regex or multi-term searches, and download, tracker, novel or tag filters still load that category whole. Restart after changing.</string>
+    <string name="library_paging_bypassed">This sort or search loads the whole category</string>
+    <string name="library_paging_bypassed_filter">These filters load the whole category</string>
+    <string name="library_paging_building_indexes">Preparing the library for paging. This happens once and can take a few minutes on a large library.</string>
     <string name="pref_experimental_library_page_size">Experimental: library page size</string>
     <string name="pref_experimental_library_page_size_summary">Entries loaded per category per page when pagination is on. Lower means less memory but more loads while scrolling. Currently %1$d. Restart after changing.</string>
     <string name="pref_category_mass_import">Mass import</string>
@@ -1043,4 +1048,17 @@
     <string name="error_cant_edit_error_page">Can\'t edit an error page</string>
     <string name="error_cant_edit_while_loading">Can\'t edit while the chapter is loading</string>
     <string name="error_cant_edit_no_chapter">Nothing to edit in this chapter</string>
+    <string name="filter_preset_save_title">Save filter preset</string>
+    <string name="filter_preset_name">Preset name</string>
+    <string name="filter_preset_set_default">Set as default preset</string>
+    <string name="filter_preset_include_search_text">Also include current search text</string>
+    <string name="filter_presets_title">Filter presets</string>
+    <string name="filter_preset_auto_apply">Auto-apply default preset when opening source</string>
+    <string name="filter_preset_save_current">Save current filters as preset</string>
+    <string name="filter_preset_none">No saved presets</string>
+    <string name="filter_preset_default">Default preset</string>
+    <string name="filter_preset_remove_default">Remove default</string>
+    <string name="filter_preset_delete">Delete preset</string>
+    <string name="filter_preset_search_text">Search: %1$s</string>
+    <string name="filter_preset_search_not_default">Includes search text, so it can\'t be the default</string>
 </resources>
