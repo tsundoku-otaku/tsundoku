@@ -16,7 +16,6 @@ import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.source.sourcePreferences
 import tachiyomi.core.common.preference.AndroidPreferenceStore
 import tachiyomi.core.common.preference.PreferenceStore
-import tachiyomi.core.common.preference.plusAssign
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.DownloadPreferences
@@ -59,6 +58,8 @@ class PreferenceRestorer(
         val categoriesByName = allCategories.associateBy { it.name }
         val backupCategoriesById = backupCategories?.associateBy { it.id.toString() }.orEmpty()
         val prefs = preferenceStore.getAll()
+        val restoredValues = mutableMapOf<String, Any?>()
+
         toRestore.forEach { (key, value) ->
             try {
                 when (value) {
@@ -71,27 +72,27 @@ class PreferenceRestorer(
                                 value.value
                             }
 
-                            newValue?.let { preferenceStore.getInt(key).set(it) }
+                            newValue?.let { restoredValues[key] = it }
                         }
                     }
                     is LongPreferenceValue -> {
                         if (prefs[key] is Long?) {
-                            preferenceStore.getLong(key).set(value.value)
+                            restoredValues[key] = value.value
                         }
                     }
                     is FloatPreferenceValue -> {
                         if (prefs[key] is Float?) {
-                            preferenceStore.getFloat(key).set(value.value)
+                            restoredValues[key] = value.value
                         }
                     }
                     is StringPreferenceValue -> {
                         if (prefs[key] is String?) {
-                            preferenceStore.getString(key).set(value.value)
+                            restoredValues[key] = value.value
                         }
                     }
                     is BooleanPreferenceValue -> {
                         if (prefs[key] is Boolean?) {
-                            preferenceStore.getBoolean(key).set(value.value)
+                            restoredValues[key] = value.value
                         }
                     }
                     is StringSetPreferenceValue -> {
@@ -99,11 +100,12 @@ class PreferenceRestorer(
                             val restored = restoreCategoriesPreference(
                                 key,
                                 value.value,
-                                preferenceStore,
+                                prefs,
                                 backupCategoriesById,
                                 categoriesByName,
+                                restoredValues,
                             )
-                            if (!restored) preferenceStore.getStringSet(key).set(value.value)
+                            if (!restored) restoredValues[key] = value.value
                         }
                     }
                 }
@@ -111,14 +113,40 @@ class PreferenceRestorer(
                 Log.e("PreferenceRestorer", "Failed to restore preference <$key>", e)
             }
         }
+
+        when (preferenceStore) {
+            is AndroidPreferenceStore -> preferenceStore.edit {
+                restoredValues.forEach { (key, value) ->
+                    when (value) {
+                        is Int -> putInt(key, value)
+                        is Long -> putLong(key, value)
+                        is Float -> putFloat(key, value)
+                        is String -> putString(key, value)
+                        is Boolean -> putBoolean(key, value)
+                        is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
+                    }
+                }
+            }
+            else -> restoredValues.forEach { (key, value) ->
+                when (value) {
+                    is Int -> preferenceStore.getInt(key).set(value)
+                    is Long -> preferenceStore.getLong(key).set(value)
+                    is Float -> preferenceStore.getFloat(key).set(value)
+                    is String -> preferenceStore.getString(key).set(value)
+                    is Boolean -> preferenceStore.getBoolean(key).set(value)
+                    is Set<*> -> preferenceStore.getStringSet(key).set(value.filterIsInstance<String>().toSet())
+                }
+            }
+        }
     }
 
     private fun restoreCategoriesPreference(
         key: String,
         value: Set<String>,
-        preferenceStore: PreferenceStore,
+        prefs: Map<String, *>,
         backupCategoriesById: Map<String, BackupCategory>,
         categoriesByName: Map<String, Category>,
+        restoredValues: MutableMap<String, Any?>,
     ): Boolean {
         val categoryPreferences = LibraryPreferences.categoryPreferenceKeys + DownloadPreferences.categoryPreferenceKeys
         if (key !in categoryPreferences) return false
@@ -130,7 +158,8 @@ class PreferenceRestorer(
         }
 
         if (ids.isNotEmpty()) {
-            preferenceStore.getStringSet(key) += ids
+            val currentValue = (restoredValues[key] ?: prefs[key]) as? Set<*> ?: emptySet<String>()
+            restoredValues[key] = currentValue.filterIsInstance<String>().toSet() + ids
         }
         return true
     }

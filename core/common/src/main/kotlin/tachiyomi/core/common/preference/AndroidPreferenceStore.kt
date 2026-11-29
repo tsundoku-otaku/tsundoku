@@ -2,6 +2,7 @@ package tachiyomi.core.common.preference
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
@@ -96,6 +97,10 @@ class AndroidPreferenceStore(
 
     override fun getAll(): Map<String, *> {
         return sharedPreferences.all ?: emptyMap<String, Any>()
+    }
+
+    fun edit(action: SharedPreferences.Editor.() -> Unit) {
+        sharedPreferences.edit(action = action)
     }
 }
 
