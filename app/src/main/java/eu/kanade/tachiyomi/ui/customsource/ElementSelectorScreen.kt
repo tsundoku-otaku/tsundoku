@@ -2467,6 +2467,7 @@ internal val ELEMENT_SELECTOR_JS = """
         let el, item;
         try { el = document.querySelector(sel); item = el ? el.closest(listSel) : null; } catch (e) { return sel; }
         if (!el || !item) return sel;
+        if (el === item) return ':root';
         let path = [];
         for (let cur = el; cur && cur !== item; cur = cur.parentElement) path.unshift(segmentFor(cur));
         const rel = path.join(' > ');
@@ -2509,7 +2510,10 @@ internal val ELEMENT_SELECTOR_JS = """
             return '';
         }
         // jsoup reads a leading '>' as a child of the item, the DOM needs :scope.
-        function inItem(scope, sel) { return scope.querySelector(sel.trim().startsWith('>') ? ':scope ' + sel : sel); }
+        function inItem(scope, sel) {
+            if (scope.nodeType === 1 && sel.trim() === ':root') return scope;
+            return scope.querySelector(sel.trim().startsWith('>') ? ':scope ' + sel : sel);
+        }
         function txtIn(scope, sel) {
             if (!sel) return '';
             try { let e = inItem(scope, sel); return e ? (e.innerText || '').trim() : ''; } catch (x) { return ''; }
