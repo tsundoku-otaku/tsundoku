@@ -111,6 +111,17 @@ class ThemeUtilsTest {
     }
 
     @Test
+    fun `getErrorColor keeps the themed shade when readable`() {
+        assertEquals(0xFFB3261E.toInt(), ThemeUtils.getErrorColor(0xFFFFFFFF.toInt()))
+        assertEquals(0xFFFF6B6B.toInt(), ThemeUtils.getErrorColor(0xFF121212.toInt()))
+    }
+
+    @Test
+    fun `getErrorColor falls back to readable text on low contrast backgrounds`() {
+        assertEquals(0xFF000000.toInt(), ThemeUtils.getErrorColor(0xFF808080.toInt()))
+    }
+
+    @Test
     fun `colorToCss keeps hex for opaque colors and uses rgba otherwise`() {
         assertEquals("#123456", ThemeUtils.colorToCss(0xFF123456.toInt()))
         assertEquals("rgba(18,52,86,0.502)", ThemeUtils.colorToCss(0x80123456.toInt()))

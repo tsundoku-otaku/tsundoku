@@ -58,9 +58,15 @@ object ThemeUtils {
 
     internal const val MIN_READABLE_CONTRAST = 3.0
 
-    fun getErrorColor(background: Int): Int = if (isLight(background)) 0xFFB3261E.toInt() else 0xFFFF6B6B.toInt()
+    fun getErrorColor(background: Int): Int {
+        val error = if (isLight(background)) 0xFFB3261E.toInt() else 0xFFFF6B6B.toInt()
+        return if (contrastRatio(error, background) >= MIN_READABLE_CONTRAST) error else readableTextOn(background)
+    }
 
-    fun getMutedColor(background: Int, text: Int): Int = ColorUtils.blendARGB(background, text, 0.6f)
+    fun getMutedColor(background: Int, text: Int): Int {
+        val muted = ColorUtils.blendARGB(background, text, 0.6f)
+        return if (contrastRatio(muted, background) >= MIN_READABLE_CONTRAST) muted else text
+    }
 
     internal fun colorToCss(color: Int): String {
         val alpha = (color ushr 24) and 0xFF
