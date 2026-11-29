@@ -226,6 +226,25 @@ class MassImportTokenizeLineTest {
             listOf("https://a.example.com/x", "https://a.example.com/y"),
             MassImport.urlTokens("Read https://a.example.com/x! Or https://a.example.com/y?"),
         )
+        assertEquals(listOf("https://a.example.com/x"), MassImport.urlTokens("Visit \"https://a.example.com/x.\""))
+    }
+
+    @Test
+    fun `sentence punctuation is kept in a quoted field`() {
+        assertEquals(
+            listOf("https://example.com/book?title=Hello!", "Title"),
+            MassImport.tokenizeLine("\"https://example.com/book?title=Hello!\",\"Title\""),
+        )
+        assertEquals(
+            listOf("https://example.com/book?title=Hello!"),
+            MassImport.urlTokens("Title,'https://example.com/book?title=Hello!'"),
+        )
+    }
+
+    @Test
+    fun `many commas inside parentheses stay in the url`() {
+        val url = "https://example.com/wiki/A_(" + "b,".repeat(5000) + "c)"
+        assertEquals(listOf(url), MassImport.urlTokens(url))
     }
 
     @Test

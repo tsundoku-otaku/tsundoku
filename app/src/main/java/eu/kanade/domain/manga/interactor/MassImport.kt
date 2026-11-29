@@ -163,7 +163,8 @@ class MassImport(
             last = 0
             for (i in starts.indices) {
                 if (keepFields) addFields(line, last, starts[i], tokens)
-                val url = cleanUrl(line, starts[i], ends[i], line.getOrNull(starts[i] - 1) == '\'', prose)
+                val trimProse = prose && !isQuotedField(line, starts[i], ends[i])
+                val url = cleanUrl(line, starts[i], ends[i], line.getOrNull(starts[i] - 1) == '\'', trimProse)
                 if (keepFields || isHttpUrl(url)) tokens += url
                 last = ends[i]
             }
@@ -174,11 +175,20 @@ class MassImport(
         private fun urlEnd(line: String, start: Int): Int {
             val bodyStart = start + schemeLength(line, start)
             val quote = line.getOrNull(start - 1)?.takeIf { it == '"' || it == '\'' }
+            var parenDepth: Int? = 0
             for (i in bodyStart until line.length) {
                 val c = line[i]
                 if (isBreak(c) || c in URL_TERMINATORS || (c == quote && closesQuote(line, i + 1))) return i
-                if (quote == null && c in LIST_SEPARATORS && separatorEndsUrl(line, c, i + 1, start)) return i
+                if (quote == null && c in LIST_SEPARATORS && separatorEndsUrl(line, c, i + 1, start, parenDepth)) {
+                    return i
+                }
                 if (i > bodyStart && schemeLength(line, i) > 0 && !isEmbeddedScheme(line, bodyStart, i)) return i
+                parenDepth = when (c) {
+                    '?', '#' -> null
+                    '(' -> parenDepth?.plus(1)
+                    ')' -> parenDepth?.let { maxOf(it - 1, 0) }
+                    else -> parenDepth
+                }
             }
             return line.length
         }
@@ -199,12 +209,13 @@ class MassImport(
             separator: Char,
             next: Int,
             urlStart: Int,
+            parenDepth: Int?,
         ): Boolean {
             val n = line.getOrNull(next) ?: return true
             if (isBreak(n) || n in URL_TERMINATORS || n == '\'' || schemeLength(line, next) > 0) return true
             if (n == '_' || n == '%') return false
             if (precedingSeparator(line, urlStart) == separator) return true
-            if (separator == ',') pathParenDepth(line, urlStart, next - 1)?.let { return it == 0 }
+            if (separator == ',' && parenDepth != null) return parenDepth == 0
             if (separator == '|' || n.isDigit()) return false
             for (j in next until line.length) {
                 val c = line[j]
@@ -214,16 +225,11 @@ class MassImport(
             return separator == ';' || n.isUpperCase()
         }
 
-        private fun pathParenDepth(line: String, urlStart: Int, at: Int): Int? {
-            var depth = 0
-            for (i in urlStart + schemeLength(line, urlStart) until at) {
-                when (line[i]) {
-                    '?', '#' -> return null
-                    '(' -> depth++
-                    ')' -> if (depth > 0) depth--
-                }
-            }
-            return depth
+        private fun isQuotedField(line: String, start: Int, end: Int): Boolean {
+            val quote = line.getOrNull(start - 1) ?: return false
+            if ((quote != '"' && quote != '\'') || line.getOrNull(end) != quote) return false
+            val before = line.getOrNull(start - 2) ?: return true
+            return !isBreak(before)
         }
 
         private fun precedingSeparator(line: String, urlStart: Int): Char? =
