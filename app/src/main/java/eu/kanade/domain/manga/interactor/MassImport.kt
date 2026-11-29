@@ -213,6 +213,7 @@ class MassImport(
             if (isBreak(n) || n in URL_TERMINATORS || n == '\'' || schemeLength(line, next) > 0) return true
             if (n == '_' || n == '%') return false
             if (precedingSeparator(line, urlStart) == separator) return true
+            if (separator == ',') pathParenDepth(line, urlStart, next - 1)?.let { return it == 0 }
             if (separator == '|' || n.isDigit()) return false
             for (j in next until line.length) {
                 val c = line[j]
@@ -220,6 +221,18 @@ class MassImport(
                 if (isBreak(c) || c in URL_TERMINATORS || c in LIST_SEPARATORS || c == '#') break
             }
             return separator == ';' || n.isUpperCase()
+        }
+
+        private fun pathParenDepth(line: String, urlStart: Int, at: Int): Int? {
+            var depth = 0
+            for (i in urlStart + schemeLength(line, urlStart) until at) {
+                when (line[i]) {
+                    '?', '#' -> return null
+                    '(' -> depth++
+                    ')' -> if (depth > 0) depth--
+                }
+            }
+            return depth
         }
 
         // Only a separator glued to the URL marks a delimited row; a quoted URL ends at its quote
@@ -237,6 +250,13 @@ class MassImport(
                 val c = CLOSERS.indexOf(line[i])
                 if (c >= 0) closes[c]++
             }
+            var apostrophes = 0
+            for (i in bodyStart until end) if (line[i] == '\'') apostrophes++
+            val emphasis = line.getOrNull(start - 1)?.takeIf { it == '*' || it == '_' }
+            var emphasisLeft = 0
+            while (emphasis != null && start - 1 - emphasisLeft >= 0 && line[start - 1 - emphasisLeft] == emphasis) {
+                emphasisLeft++
+            }
             var e = end
             while (e > bodyStart) {
                 val ch = line[e - 1]
@@ -246,13 +266,20 @@ class MassImport(
                     ch in LIST_SEPARATORS -> {}
                     o >= 0 -> opens[o]--
                     prose && ch in SENTENCE_PUNCTUATION -> {}
-                    singleQuoted && ch == '\'' -> {}
+                    ch in SENTENCE_PUNCTUATION && e - 2 >= bodyStart && unbalanced(line[e - 2], opens, closes) -> {}
+                    ch == emphasis && emphasisLeft > 0 -> emphasisLeft--
+                    ch == '\'' && (singleQuoted || apostrophes % 2 == 1) -> apostrophes--
                     k >= 0 && closes[k] > opens[k] -> closes[k]--
                     else -> break
                 }
                 e--
             }
             return line.substring(start, bodyStart).lowercase() + line.substring(bodyStart, e)
+        }
+
+        private fun unbalanced(ch: Char, opens: IntArray, closes: IntArray): Boolean {
+            val k = CLOSERS.indexOf(ch)
+            return k >= 0 && closes[k] > opens[k]
         }
 
         private fun hasWordChar(line: String, from: Int, to: Int): Boolean {

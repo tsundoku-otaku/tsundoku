@@ -407,7 +407,11 @@ class MassImportTokenizeLineTest {
     fun `commas in a path are kept unless a column follows`() {
         assertEquals(
             listOf("https://example.com/novel/a,b"),
-            MassImport.urlTokens("https://example.com/novel/a,b"),
+            MassImport.urlTokens("\"https://example.com/novel/a,b\""),
+        )
+        assertEquals(
+            listOf("https://example.com/wiki/A_(B,C)", "https://example.com/wiki/Hello,_World"),
+            MassImport.urlTokens("https://example.com/wiki/A_(B,C) https://example.com/wiki/Hello,_World"),
         )
         assertEquals(
             listOf("https://example.com/novel/a"),
@@ -457,5 +461,43 @@ class MassImportTokenizeLineTest {
             listOf("https://example.com/wiki/A,B"),
             MassImport.urlTokens("\"https://example.com/wiki/A,B\",next"),
         )
+    }
+
+    @Test
+    fun `csv row with url first ends at the next column`() {
+        assertEquals(
+            listOf("https://example.com/n/x", "12", "Title"),
+            MassImport.tokenizeLine("https://example.com/n/x,12,Title"),
+        )
+        assertEquals(
+            listOf("https://example.com/n/x", "title"),
+            MassImport.tokenizeLine("https://example.com/n/x,title"),
+        )
+        assertEquals(
+            listOf("https://example.com/novel/a"),
+            MassImport.urlTokens("https://example.com/novel/a,b"),
+        )
+    }
+
+    @Test
+    fun `markdown emphasis around a url is stripped`() {
+        assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("**https://example.com/x**"))
+        assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("__https://example.com/x__"))
+        assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("*https://example.com/x*"))
+        assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("_https://example.com/x_"))
+        assertEquals(listOf("https://example.com/x_"), MassImport.urlTokens("https://example.com/x_"))
+    }
+
+    @Test
+    fun `stray trailing apostrophe is stripped`() {
+        assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("https://example.com/x',"))
+        assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("https://example.com/x'"))
+    }
+
+    @Test
+    fun `unbalanced closer before punctuation is stripped on a url alone`() {
+        assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("https://example.com/x)."))
+        assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("https://example.com/x),"))
+        assertEquals(listOf("https://example.com/wiki/A_(B)."), MassImport.urlTokens("https://example.com/wiki/A_(B)."))
     }
 }
