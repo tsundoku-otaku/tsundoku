@@ -338,9 +338,9 @@ class MangaRestorer(
         val mangaCategoriesToUpdate = categories.mapNotNull { backupCategoryOrder ->
             backupCategoriesByOrder[backupCategoryOrder]?.let { backupCategory ->
                 // Same order as CategoriesRestorer: the typed name only exists for a same-name clash
-                val typedName = typedRestoreName(backupCategory.name, backupCategory.contentType)
+                val restoredName = dbCategoriesByName.restoreName(backupCategory.name, backupCategory.contentType)
                 val dbCategory = dbCategoriesByName[backupCategory.name].orEmpty().restoreTarget(
-                    dbCategoriesByName[typedName].orEmpty(),
+                    dbCategoriesByName[restoredName].orEmpty(),
                     backupCategory.contentType,
                     manga.isNovel,
                 )

@@ -49,8 +49,8 @@ class CategoryRestoreMatchTest {
     fun `restore target never puts an entry in a category of the other type`() {
         val manga = listOf(category(1, Category.CONTENT_TYPE_MANGA))
 
-        assertNull(manga.restoreTarget(Category.CONTENT_TYPE_ALL, isNovel = true))
-        assertEquals(1L, manga.restoreTarget(Category.CONTENT_TYPE_ALL, isNovel = false)?.id)
+        assertNull(manga.restoreTarget(emptyList(), Category.CONTENT_TYPE_ALL, isNovel = true))
+        assertEquals(1L, manga.restoreTarget(emptyList(), Category.CONTENT_TYPE_ALL, isNovel = false)?.id)
     }
 
     @Test
@@ -60,14 +60,14 @@ class CategoryRestoreMatchTest {
             category(2, Category.CONTENT_TYPE_NOVEL),
         )
 
-        assertEquals(2L, categories.restoreTarget(Category.CONTENT_TYPE_MANGA, isNovel = true)?.id)
+        assertEquals(2L, categories.restoreTarget(emptyList(), Category.CONTENT_TYPE_MANGA, isNovel = true)?.id)
     }
 
     @Test
     fun `an entry not flagged as a novel keeps the category its backup names`() {
         val categories = listOf(category(1, Category.CONTENT_TYPE_NOVEL))
 
-        assertEquals(1L, categories.restoreTarget(Category.CONTENT_TYPE_NOVEL, isNovel = false)?.id)
+        assertEquals(1L, categories.restoreTarget(emptyList(), Category.CONTENT_TYPE_NOVEL, isNovel = false)?.id)
     }
 
     @Test
@@ -78,7 +78,33 @@ class CategoryRestoreMatchTest {
             category(2, Category.CONTENT_TYPE_NOVEL).copy(name = "Reading (Novel)"),
         )
         assertNull(categories.take(1).restoreMatch(Category.CONTENT_TYPE_NOVEL))
-        assertEquals(2L, categories.restoreTarget(Category.CONTENT_TYPE_NOVEL, isNovel = true)?.id)
+        assertEquals(2L, categories.restoreTarget(emptyList(), Category.CONTENT_TYPE_NOVEL, isNovel = true)?.id)
+    }
+
+    @Test
+    fun `restore name skips typed names taken by an incompatible type`() {
+        val byName = listOf(
+            category(1, Category.CONTENT_TYPE_MANGA),
+            category(2, Category.CONTENT_TYPE_MANGA).copy(name = "Reading (Novel)"),
+        ).groupBy { it.name }
+
+        assertEquals("Reading (Novel) 2", byName.restoreName("Reading", Category.CONTENT_TYPE_NOVEL))
+        assertEquals("Reading", byName.restoreName("Reading", Category.CONTENT_TYPE_MANGA))
+        assertEquals("Other", byName.restoreName("Other", Category.CONTENT_TYPE_NOVEL))
+    }
+
+    @Test
+    fun `restore name reuses a compatible typed category`() {
+        val byName = listOf(
+            category(1, Category.CONTENT_TYPE_MANGA),
+            category(2, Category.CONTENT_TYPE_MANGA).copy(name = "Reading (Novel)"),
+            category(3, Category.CONTENT_TYPE_NOVEL).copy(name = "Reading (Novel) 2"),
+        ).groupBy { it.name }
+
+        assertEquals("Reading (Novel) 2", byName.restoreName("Reading", Category.CONTENT_TYPE_NOVEL))
+        val sameName = byName["Reading"].orEmpty()
+        val restored = byName["Reading (Novel) 2"].orEmpty()
+        assertEquals(3L, sameName.restoreTarget(restored, Category.CONTENT_TYPE_NOVEL, isNovel = false)?.id)
     }
 
     @Test
