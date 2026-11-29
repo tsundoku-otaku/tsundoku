@@ -50,7 +50,6 @@ class MassImport(
         private const val URL_TERMINATORS = "\"<>`"
         private const val LIST_SEPARATORS = ",;|"
 
-        // Smart quotes and CJK clause punctuation are never part of a pasted URL.
         private const val UNICODE_TERMINATORS =
             "“”„‘’‚«»‹›「」『』、。！＂＇，：；？"
         private const val SENTENCE_PUNCTUATION = ".:!?"
@@ -64,14 +63,8 @@ class MassImport(
         private val ARCHIVE_SEGMENT =
             Regex("\\d{1,14}(?:[a-z]{2}_)?|\\*|newest|oldest|timegate|timemap", RegexOption.IGNORE_CASE)
 
-        // URLs plus the leftover non-URL fields, in line order.
         fun tokenizeLine(line: String): List<String> = scan(line, keepFields = true)
 
-        /**
-         * Whether a favorite stored as [storedUrl] is the entry at [path] (both in the source's stored
-         * form). Equal path + query, or one ends with the other on a segment boundary for sources
-         * that store a shorter or longer form.
-         */
         fun storedUrlMatches(path: String, storedUrl: String): Boolean {
             val (requestPath, requestQuery) = matchKey(path)
             val (storedPath, storedQuery) = matchKey(storedUrl)
@@ -119,12 +112,9 @@ class MassImport(
             else -> 0
         }
 
-        // An apostrophe inside a single-quoted URL (Author's_story) is part of it; the wrapper quote is
-        // followed by the end, a break or punctuation.
         private fun closesQuote(line: String, next: Int): Boolean {
             val c = line.getOrNull(next) ?: return true
             if (isBreak(c) || c in URL_TERMINATORS || c in LIST_SEPARATORS || c in ")]}") return true
-            // 'https://example.com/x'. ends a sentence
             return c in ".!?:" && line.getOrNull(next + 1).let { it == null || isBreak(it) }
         }
 
@@ -146,8 +136,7 @@ class MassImport(
             var previousEnd = -1
             while (from < line.length) {
                 val start = SCHEME_START.find(line, from)?.range?.first ?: break
-                // A scheme glued to a word ("hhttps://") is a typo, not a URL; one right where the
-                // previous URL ended is two URLs pasted back to back.
+                // "hhttps://" is a typo, but a scheme right where the previous URL ended is two glued URLs.
                 if (start > 0 && start != previousEnd && line[start - 1].isLetterOrDigit()) {
                     from = start + schemeLength(line, start)
                     continue
@@ -161,8 +150,7 @@ class MassImport(
                 from = end
             }
 
-            // Sentence punctuation is only trimmed when the URL sits in prose; a URL alone on its
-            // line or among other URLs keeps it.
+            // A URL alone on its line or among other URLs keeps its sentence punctuation.
             var last = 0
             var prose = false
             for (i in starts.indices) {
@@ -189,15 +177,13 @@ class MassImport(
             for (i in bodyStart until line.length) {
                 val c = line[i]
                 if (isBreak(c) || c in URL_TERMINATORS || (c == quote && closesQuote(line, i + 1))) return i
-                // Inside quotes only the closing quote ends the URL.
                 if (quote == null && c in LIST_SEPARATORS && separatorEndsUrl(line, c, i + 1, start)) return i
                 if (i > bodyStart && schemeLength(line, i) > 0 && !isEmbeddedScheme(line, bodyStart, i)) return i
             }
             return line.length
         }
 
-        // A scheme after a slash only belongs to the URL right after the host (archive.ph/https://...)
-        // or after an archive segment; otherwise it starts a second URL pasted onto a path ending in '/'.
+        // Only archive links embed a scheme after a slash (archive.ph/https://..., web/2020/https://...).
         private fun isEmbeddedScheme(line: String, bodyStart: Int, at: Int): Boolean {
             val prev = line[at - 1]
             if (prev in EMBEDDED_SCHEME_PREFIX) return true
@@ -207,10 +193,7 @@ class MassImport(
             return ARCHIVE_SEGMENT.matches(line.subSequence(segmentStart, at - 1))
         }
 
-        // Paths and query values can hold separators, so only a clear field boundary ends the URL:
-        // the same separator right before the URL (a delimited row), or a comma or semicolon before
-        // a field with no further parameter that is capitalized (comma) or any word (semicolon).
-        // A separator is always kept before '_' or '%' (wiki-style titles).
+        // Paths and query values can hold separators, so only a clear field boundary ends the URL.
         private fun separatorEndsUrl(
             line: String,
             separator: Char,
@@ -243,8 +226,6 @@ class MassImport(
             return depth
         }
 
-        // Only a separator glued to the URL marks a delimited row; a quoted URL ends at its quote
-        // and ", " is a hand-written list.
         private fun precedingSeparator(line: String, urlStart: Int): Char? =
             line.getOrNull(urlStart - 1)?.takeIf { it in LIST_SEPARATORS }
 
@@ -338,10 +319,6 @@ class MassImport(
         return networkToLocalManga(sManga.toDomainManga(source.id, source.isNovelSource()))
     }
 
-    /**
-     * Ids of [favorites] (id, stored url, source id) that a URL points at: only favorites of the one
-     * source import would pick for the URL, compared by whole path + query in the source's stored form.
-     */
     fun favoriteMatcher(favorites: Map<Long, List<Pair<Long, String>>>): (String) -> List<Long> {
         val all = getAllSources()
         val byHost = HashMap<String, MutableList<Int>>()
@@ -355,8 +332,7 @@ class MassImport(
         return matcher@{ url ->
             val urlHost = hostOf(url)
             if (urlHost.isNullOrEmpty()) return@matcher emptyList()
-            // Bulk remove and move write to the library, so a source on a parent or child host only
-            // counts when import would pick it; sources on the exact host always do.
+            // A source on a parent or child host only counts when import would pick it.
             val parentHosts = hostSuffixes(urlHost).drop(1)
             val nearby = (byHostSuffix[urlHost].orEmpty() + parentHosts.flatMap { byHost[it].orEmpty() })
                 .distinct()

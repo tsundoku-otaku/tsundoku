@@ -216,8 +216,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 try {
                     // Streaming count for the progress denominator; materializing would OOM.
                     // Same tokenizer as the flow below so the denominator matches what is walked.
-                    // A url list already holds one token per line; tokenizing it again could split a URL
-                    // that was quoted in the original input.
+                    // Re-tokenizing a url list could split a URL that was quoted in the original input.
                     val preTokenized = urlsFilePath != null
                     val totalCount = file.bufferedReader().useLines { lines ->
                         lines.sumOf { raw -> fileTokens(raw, preTokenized).size }
@@ -370,8 +369,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             return ImportResult(added = 0, skipped = 0, errored = totalCount)
         }
 
-        // Clear logs only on a fresh start; a resume must append to the failures recorded before the
-        // pause, not wipe them. Degenerate aborts above keep prior logs intact.
+        // A resume appends to the failures recorded before the pause.
         if (batchId.isNotEmpty() && !isResume) {
             MassImportStore.clearErrors(context, batchId)
             MassImportStore.clearSkipped(context, batchId)
@@ -1290,7 +1288,6 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         // System stop (time-limit / process kill), not a user pause: shows up Paused-but-resumable
         // on app start (never auto-resumed).
         val interrupted: Boolean = false,
-        // The stored list holds one URL token per line.
         val tokenized: Boolean = true,
         val progressInTokens: Boolean = false,
     )
@@ -1413,7 +1410,6 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         private fun fileTokens(line: String, preTokenized: Boolean): List<String> =
             if (preTokenized) listOfNotNull(line.trim().takeIf { it.isNotEmpty() }) else MassImport.urlTokens(line)
 
-        // False when the write failed.
         private suspend fun saveMetaInOrder(context: Context, batch: Batch): Boolean {
             val meta = batch.toMeta()
             return metaPersistScope.async { MassImportStore.saveMeta(context, meta) }.await()
@@ -2018,9 +2014,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         ?.toBatch(emptyList())
                     ?: return@launch abortResume("no batch state")
                 val cacheFile = File(appContext.cacheDir, "mass_import_$batchId.txt")
-                // Stream store -> cache file; the url list can be huge. Batches staged by an older
-                // tokenizer stored raw lines and counted non-URL columns in progress, so their lines
-                // are re-tokenized once and progress is mapped onto the URL tokens.
+                // Stream store -> cache file; the url list can be huge.
                 var storedLines = 0
                 var tokenCount = 0
                 var mappedProgress = 0
@@ -2049,9 +2043,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 }
                 var progress = batch.progress.coerceIn(0, tokenCount)
                 if (!batch.tokenized) {
-                    // The meta is saved, marked as converted, before the list is rewritten, so a resume
-                    // stopped in between doesn't convert the progress again. The total check covers batches
-                    // an earlier build converted without the mark.
+                    // The total check covers batches an earlier build converted without setting progressInTokens.
                     val metaInTokens = batch.progressInTokens ||
                         (tokenCount != storedLines && batch.total == tokenCount)
                     progress = when {
@@ -2059,8 +2051,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         batch.progress >= storedLines -> tokenCount
                         else -> mappedProgress
                     }
-                    // Applied to the live batch, so a pause landing meanwhile keeps its status. Old batches
-                    // counted skipped non-URL columns too; the tallies can't exceed the progress.
+                    // Applied to the live batch so a pause landing meanwhile keeps its status.
                     fun migrated(b: Batch) = b.copy(
                         progress = progress,
                         total = tokenCount,
@@ -2069,8 +2060,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     )
                     _sharedQueue.update { list -> list.map { b -> if (b.id == batchId) migrated(b) else b } }
                     val updated = _sharedQueue.value.find { it.id == batchId } ?: migrated(batch)
-                    // Queued behind any earlier meta save, and finished before the list changes; without the
-                    // converted progress on disk a rewritten list would resume at the wrong place.
+                    // Without the converted progress on disk a rewritten list would resume at the wrong place.
                     if (!saveMetaInOrder(appContext, updated)) {
                         runCatching { cacheFile.delete() }
                         return@launch abortResume("could not save converted progress")

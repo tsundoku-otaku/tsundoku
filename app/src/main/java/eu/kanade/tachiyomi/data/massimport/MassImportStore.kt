@@ -81,8 +81,7 @@ object MassImportStore {
     // Older builds wrote skipped urls to a `.csv`; still read/cleaned for old batches.
     private fun legacySkippedName(batchId: String) = "$URLS_PREFIX$batchId$SKIPPED_INFIX$LOG_SUFFIX"
 
-    // Written beside the old file and swapped in, so the old one stays readable until the new one is
-    // complete; readers fall back to the new file if a crash lands between the delete and the rename.
+    // Readers fall back to the .new file if a crash lands between the delete and the rename.
     private fun overwrite(dir: UniFile, name: String, content: String) {
         val newName = "$name$NEW_SUFFIX"
         dir.findFile(newName)?.delete()
@@ -144,7 +143,6 @@ object MassImportStore {
         }
         var count = 0
         val name = urlsName(batchId)
-        // Written aside and swapped in, so a failed rewrite keeps the existing list.
         val tmpName = "$name.tmp"
         val backupName = urlsBackupName(batchId)
         synchronized(ioLock) {
@@ -158,7 +156,6 @@ object MassImportStore {
                         count++
                     }
                 }
-                // The old list is moved aside, not deleted, until the new one is in place.
                 val previous = dir.findFile(name)
                 if (previous != null) {
                     dir.findFile(backupName)?.delete()
@@ -179,7 +176,6 @@ object MassImportStore {
         return count
     }
 
-    /** False when the meta couldn't be written. */
     fun saveMeta(@Suppress("UNUSED_PARAMETER") context: Context, meta: PersistedMeta): Boolean {
         if (meta.id.isEmpty()) return false
         val dir = dir() ?: return false
