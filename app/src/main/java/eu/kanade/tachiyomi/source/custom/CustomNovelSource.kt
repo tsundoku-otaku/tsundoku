@@ -1340,7 +1340,7 @@ class CustomNovelSource(
         val override = sourceBaseUrlOverride ?: effectiveRebaseUrl
         return SChapter.create().also { sourceChapter ->
             sourceChapter.copyFrom(chapter)
-            sourceChapter.url = if (isOnOtherHost(chapter.url)) {
+            sourceChapter.url = if (isOnOtherHost(chapter.url, override)) {
                 chapter.url
             } else {
                 toBaseSourceUrl(chapter.url, override) ?: chapter.url
@@ -1348,9 +1348,9 @@ class CustomNovelSource(
         }
     }
 
-    private fun isOnOtherHost(url: String?): Boolean {
+    private fun isOnOtherHost(url: String?, sourceBaseUrlOverride: String? = null): Boolean {
         val host = normalizeCustomUrl(url)?.toHttpUrlOrNull()?.host?.removePrefix("www.") ?: return false
-        return listOfNotNull(baseUrl, effectiveRebaseUrl).none {
+        return listOfNotNull(baseUrl, sourceBaseUrlOverride ?: effectiveRebaseUrl).none {
             it.toHttpUrlOrNull()?.host?.removePrefix("www.").equals(host, ignoreCase = true)
         }
     }
