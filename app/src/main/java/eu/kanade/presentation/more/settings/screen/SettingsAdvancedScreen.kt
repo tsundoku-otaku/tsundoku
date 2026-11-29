@@ -1006,6 +1006,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     val massImport = Injekt.get<MassImport>()
                                     val favorites = mangaRepo.getFavoriteIdUrlAndSource()
                                         .groupBy({ it.third }, { it.first to it.second })
+                                    val matchFavorites = massImport.favoriteMatcher(favorites)
                                     val allMatchedIds = mutableSetOf<Long>()
 
                                     fun processChunk(urlChunk: List<String>) {
@@ -1014,7 +1015,7 @@ object SettingsAdvancedScreen : SearchableSettings {
 
                                             for (url in urlChunk) {
                                                 try {
-                                                    toUnfavorite.addAll(massImport.matchFavorites(url, favorites))
+                                                    toUnfavorite.addAll(matchFavorites(url))
                                                 } catch (e: Exception) {
                                                     logcat(LogPriority.ERROR, e) { "Error processing URL: $url" }
                                                     errorCount++

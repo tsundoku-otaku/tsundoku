@@ -3,6 +3,8 @@ package eu.kanade.domain.manga.interactor
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.massimport.DeeplinkResolver
 import eu.kanade.tachiyomi.data.massimport.PackageManagerDeeplinkResolver
+import eu.kanade.tachiyomi.extension.ExtensionManager
+import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.isNovelSource
@@ -31,6 +33,12 @@ class MassImport(
     private val mangaRepository: MangaRepository = Injekt.get(),
     private val sourcePreferences: SourcePreferences = Injekt.get(),
     private val deeplinkResolverFactory: () -> DeeplinkResolver = { PackageManagerDeeplinkResolver() },
+    private val uninstalledSourceBaseUrls: () -> Map<Long, String> = {
+        Injekt.get<ExtensionManager>().availableExtensionsFlow.value
+            .flatMap { it.sources }
+            .associate { it.id to it.baseUrl } +
+            Injekt.get<JsPluginManager>().availablePlugins.value.associate { it.sourceId() to it.site }
+    },
 ) {
     private val missingSourceHostLogCache = ConcurrentHashMap<String, Boolean>()
 
@@ -331,25 +339,65 @@ class MassImport(
     }
 
     /**
-     * Ids of [favorites] (id, stored url, source id) that [url] points at: only favorites of the one
+     * Ids of [favorites] (id, stored url, source id) that a URL points at: only favorites of the one
      * source import would pick for the URL, compared by whole path + query in the source's stored form.
      */
-    fun matchFavorites(url: String, favorites: Map<Long, List<Pair<Long, String>>>): List<Long> {
-        // Bulk remove and move write to the library, so a source on a parent or child host only
-        // counts when import would pick it; sources on the exact host always do.
+    fun favoriteMatcher(favorites: Map<Long, List<Pair<Long, String>>>): (String) -> List<Long> {
         val all = getAllSources()
-        val urlHost = hostOf(url)
-        val sources = findMatchingSources(url, all).filter { baseHostOf(it) == urlHost } +
-            listOfNotNull(findMatchingSource(url, all))
-        return sources.distinctBy { it.id }.flatMap { source ->
-            val candidates = favorites[source.id] ?: return@flatMap emptyList()
-            val path = extractPathFromUrl(url, getSourceBaseUrl(source), source)
-            candidates.filter { (_, stored) -> storedUrlMatches(path, stored) }.map { it.first }
+        val byHost = HashMap<String, MutableList<Int>>()
+        val byHostSuffix = HashMap<String, MutableList<Int>>()
+        all.forEachIndexed { index, source ->
+            val host = baseHostOf(getSourceBaseUrl(source)) ?: return@forEachIndexed
+            byHost.getOrPut(host) { mutableListOf() } += index
+            for (suffix in hostSuffixes(host)) byHostSuffix.getOrPut(suffix) { mutableListOf() } += index
+        }
+        val uninstalledByHost = uninstalledFavoritesByHost(favorites)
+        return matcher@{ url ->
+            val urlHost = hostOf(url)
+            if (urlHost.isNullOrEmpty()) return@matcher emptyList()
+            // Bulk remove and move write to the library, so a source on a parent or child host only
+            // counts when import would pick it; sources on the exact host always do.
+            val parentHosts = hostSuffixes(urlHost).drop(1)
+            val nearby = (byHostSuffix[urlHost].orEmpty() + parentHosts.flatMap { byHost[it].orEmpty() })
+                .distinct()
+                .sorted()
+                .map { all[it] }
+            val exactHost = byHost[urlHost].orEmpty().map { all[it] }
+            val sources = findMatchingSources(url, exactHost) + listOfNotNull(findMatchingSource(url, nearby))
+            val installed = sources.distinctBy { it.id }.flatMap { source ->
+                val candidates = favorites[source.id] ?: return@flatMap emptyList()
+                val path = extractPathFromUrl(url, getSourceBaseUrl(source), source)
+                candidates.filter { (_, stored) -> storedUrlMatches(path, stored) }.map { it.first }
+            }
+            val uninstalled = uninstalledByHost[urlHost]?.let { candidates ->
+                val path = extractPathFromUrl(url, "")
+                candidates.filter { (_, stored) -> storedUrlMatches(path, stored) }.map { it.first }
+            }.orEmpty()
+            (installed + uninstalled).distinct()
         }
     }
 
-    private fun baseHostOf(source: CatalogueSource): String? = runCatching {
-        val rawBase = getSourceBaseUrl(source)
+    private fun uninstalledFavoritesByHost(
+        favorites: Map<Long, List<Pair<Long, String>>>,
+    ): Map<String, List<Pair<Long, String>>> {
+        val uninstalled = favorites.filterKeys { sourceManager.get(it) == null }
+        if (uninstalled.isEmpty()) return emptyMap()
+        val baseUrls = uninstalledSourceBaseUrls()
+        val byHost = HashMap<String, MutableList<Pair<Long, String>>>()
+        for ((sourceId, candidates) in uninstalled) {
+            val baseHost = baseUrls[sourceId]?.let { baseHostOf(it) }
+            for (favorite in candidates) {
+                val host = hostOf(favorite.second.trim()) ?: baseHost ?: continue
+                byHost.getOrPut(host) { mutableListOf() } += favorite
+            }
+        }
+        return byHost
+    }
+
+    private fun hostSuffixes(host: String): List<String> =
+        generateSequence(host) { it.substringAfter('.', "").ifEmpty { null } }.toList()
+
+    private fun baseHostOf(rawBase: String): String? = runCatching {
         URI(if (rawBase.startsWith("http")) rawBase else "https://$rawBase").host?.lowercase()?.removePrefix("www.")
     }.getOrNull()
 
