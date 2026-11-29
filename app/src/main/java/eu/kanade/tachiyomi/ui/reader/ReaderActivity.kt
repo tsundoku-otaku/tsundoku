@@ -1263,19 +1263,19 @@ class ReaderActivity : BaseActivity() {
                         else -> {}
                     }
                 },
-                onTtsStartFromViewport = {
+                onTtsStartFromViewport = { point ->
                     val viewer = state.viewer
                     when (viewer) {
                         is NovelViewer -> {
                             startBackgroundTtsIfEnabled()
-                            viewer.startTtsFromViewport()
+                            if (point != null) viewer.startTtsAt(point.x, point.y) else viewer.startTtsFromViewport()
                             isTtsActive = true
                             isTtsPaused = false
                             syncBackgroundTtsState()
                         }
                         is NovelWebViewViewer -> {
                             startBackgroundTtsIfEnabled()
-                            viewer.startTtsFromViewport()
+                            if (point != null) viewer.startTtsAt(point.x, point.y) else viewer.startTtsFromViewport()
                             isTtsActive = true
                             isTtsPaused = false
                             syncBackgroundTtsState()
