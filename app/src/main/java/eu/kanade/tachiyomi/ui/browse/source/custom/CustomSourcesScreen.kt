@@ -2311,16 +2311,19 @@ class CustomSourceEditorScreen(
         val cardLink = formCard(existing)?.link ?: cardTitle
         // A separately captured latest/search card is kept, one that mirrored popular follows the edits.
         val oldPopular = formCard(existing)
-        fun keepOwn(own: String?, oldShared: String?, edited: String?): String? =
-            if (own != null && own != oldShared) own else edited
+        fun keepOwn(
+            own: eu.kanade.tachiyomi.source.custom.MangaListSelectors?,
+            field: (eu.kanade.tachiyomi.source.custom.MangaListSelectors) -> String?,
+            edited: String?,
+        ): String? = if (own != null && field(own) != oldPopular?.let(field)) field(own) else edited
         fun sectionSelectors(
             own: eu.kanade.tachiyomi.source.custom.MangaListSelectors?,
             nextPage: String?,
         ) = eu.kanade.tachiyomi.source.custom.MangaListSelectors(
-            list = keepOwn(own?.list?.ifBlank { null }, oldPopular?.list, popularListSelector) ?: "",
-            link = keepOwn(own?.link, oldPopular?.link, cardLink),
-            title = keepOwn(own?.title, oldPopular?.title, cardTitle),
-            cover = keepOwn(own?.cover, oldPopular?.cover, cardCover),
+            list = keepOwn(own?.takeIf { it.list.isNotBlank() }, { it.list }, popularListSelector) ?: "",
+            link = keepOwn(own, { it.link }, cardLink),
+            title = keepOwn(own, { it.title }, cardTitle),
+            cover = keepOwn(own, { it.cover }, cardCover),
             nextPage = nextPage,
         )
         val selectors = eu.kanade.tachiyomi.source.custom.SourceSelectors(
