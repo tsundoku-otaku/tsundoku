@@ -249,7 +249,7 @@ fun ElementPickerDialog(
                         finish(selector)
                     } else {
                         wv.evaluateJavascript(script) { result ->
-                            // A JS error yields null; keep the raw pick rather than clearing the field.
+                            // A JS error yields null, so keep the raw pick.
                             if (result == null || result == "null") return@evaluateJavascript finish(selector)
                             val decoded = decodeJsString(result)
                             finish(if (scope is PickerScope.ListItem) decoded.ifBlank { selector } else decoded)
@@ -266,14 +266,10 @@ fun ElementPickerDialog(
     }
 }
 
-/** How a picked element is turned into the selector the field stores. */
 sealed interface PickerScope {
-    /** Document-level selector (details page, content, pagination links). */
     data object Document : PickerScope
 
-    /** The repeating item of a list (novel cards, chapter rows). */
     data object ListItem : PickerScope
 
-    /** A field resolved inside each item of [listSelector] (card title/cover, chapter link/name/date). */
     data class InsideItem(val listSelector: String) : PickerScope
 }

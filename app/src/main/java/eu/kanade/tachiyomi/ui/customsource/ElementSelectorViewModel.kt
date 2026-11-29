@@ -59,7 +59,6 @@ class ElementSelectorViewModel(
     val selectionsByStep = mutableStateMapOf<SelectorWizardStep, SnapshotStateList<SelectedElement>>()
     val detectedListState = mutableStateMapOf<SelectorWizardStep, String>()
 
-    // <html lang> of the first page loaded, used when the setup page left the language blank.
     val detectedLanguageState = mutableStateOf("")
 
     data class State(
@@ -131,7 +130,6 @@ class ElementSelectorViewModel(
             null
         }
 
-        // No captured search URL means no search, not a guessed one.
         val hasSearch = features.hasSearch && selectorConfig.searchUrl.isNotBlank()
         val searchUrl = if (hasSearch) selectorConfig.searchUrl else ""
         val searchPagedUrl = if (hasSearch && features.searchPagination) {
@@ -295,7 +293,6 @@ class ElementSelectorViewModel(
     }
 }
 
-// Typed codes keep their region in the form extensions use: "pt_br" -> "pt-BR". Null when blank.
 internal fun typedLanguageCode(raw: String): String? {
     val parts = raw.trim().replace('_', '-').split('-').filter { it.isNotEmpty() }
     if (parts.isEmpty()) return null
@@ -310,7 +307,6 @@ internal fun typedLanguageCode(raw: String): String? {
     }.joinToString("-")
 }
 
-// "en-US" / "pt_BR" -> "en" / "pt"; blank or junk -> "en".
 internal fun normalizeLanguageCode(raw: String): String {
     val primary = raw.trim().substringBefore('-').substringBefore('_').lowercase()
     return primary.takeIf { it.length in 2..3 && it.all { c -> c in 'a'..'z' } } ?: "en"

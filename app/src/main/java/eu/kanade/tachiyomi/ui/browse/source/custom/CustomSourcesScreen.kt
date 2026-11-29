@@ -1065,7 +1065,6 @@ class CustomSourceEditorScreen(
         var reverseChapters by remember { mutableStateOf(initialConfig?.reverseChapters ?: false) }
         var postSearch by remember { mutableStateOf(initialConfig?.postSearch ?: false) }
         var isNovel by remember {
-            // An edited source based on an extension takes that extension's type while it is installed
             val baseIsNovel = basedOnIsNovel ?: initialConfig?.basedOnSourceId
                 ?.let { Injekt.get<SourceManager>().get(it)?.isNovelSource() }
             mutableStateOf(baseIsNovel ?: initialConfig?.isNovel ?: true)
@@ -1212,8 +1211,6 @@ class CustomSourceEditorScreen(
                 eu.kanade.tachiyomi.ui.customsource.PickerScope.Document,
             )
         }
-        // The listing whose selectors the shared inputs edit: for a saved source the card formCard loaded
-        // them from, which buildConfig also keeps as the baseline; for a new one the first enabled listing.
         val loadedListingUrl = initialConfig?.let { c ->
             when {
                 c.popularUrl.isNotBlank() -> popularUrl
@@ -1431,7 +1428,6 @@ class CustomSourceEditorScreen(
                     androidx.compose.material3.Checkbox(
                         checked = isNovel,
                         onCheckedChange = { isNovel = it },
-                        // A delegated source is whatever its base is; the reader path depends on it.
                         enabled = selectedBasedOnSourceId == null,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -2242,8 +2238,6 @@ class CustomSourceEditorScreen(
     private fun splitSelectorList(text: String): List<String>? =
         text.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { null }
 
-    // The card the shared list/title/cover inputs edit: popular's, or the first enabled listing's when
-    // popular is off, so editing a latest-only source changes latest.
     private fun formCard(config: CustomSourceConfig?): eu.kanade.tachiyomi.source.custom.MangaListSelectors? {
         val c = config ?: return null
         return when {
@@ -2315,9 +2309,7 @@ class CustomSourceEditorScreen(
         // No dedicated link input: keep the one the config already has (wizard-picked or imported),
         // and fall back to the title selector the way the wizard does for a fresh source.
         val cardLink = formCard(existing)?.link ?: cardTitle
-        // The form only edits the popular card. A latest/search card captured separately (wizard
-        // latest step, or imported JSON) differs from the stored popular one and is kept as is;
-        // one that mirrored popular follows the edited popular values.
+        // A separately captured latest/search card is kept, one that mirrored popular follows the edits.
         val oldPopular = formCard(existing)
         fun keepOwn(own: String?, oldShared: String?, edited: String?): String? =
             if (own != null && own != oldShared) own else edited

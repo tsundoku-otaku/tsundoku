@@ -214,8 +214,6 @@ private fun findFieldRecursively(target: Any, fieldName: String): java.lang.refl
     return null
 }
 
-// Swaps the source's OkHttpClient. Handles a plain backing field (`val client = ...`) and a lazy
-// delegate (`val client by lazy`). A getter-only client (HttpSource's default) has no storage to swap.
 private fun replaceSourceClient(target: HttpSource, client: OkHttpClient): Boolean {
     findFieldRecursively(target, "client\$delegate")?.let { field ->
         runCatching {
@@ -233,11 +231,9 @@ private fun replaceSourceClient(target: HttpSource, client: OkHttpClient): Boole
     return target.client === client
 }
 
-// Extensions build request URLs as baseUrl + stored path, so a stored absolute URL ends up glued on
-// ("https://site.com/https://cdn.example/..."). The embedded URL is the one meant.
+// Extensions glue a stored absolute URL onto baseUrl ("https://site.com/https://cdn.example/...").
 internal fun embeddedAbsoluteUrl(url: okhttp3.HttpUrl): okhttp3.HttpUrl? {
     val value = url.toString()
-    // A URL in the fragment is never sent, so only the part before it is searched.
     val end = value.indexOf('#').let { if (it < 0) value.length else it }
     val idx = listOf("https://", "http://", "https%3A//", "http%3A//")
         .map { value.indexOf(it, 8, ignoreCase = true) }
@@ -249,8 +245,6 @@ internal fun embeddedAbsoluteUrl(url: okhttp3.HttpUrl): okhttp3.HttpUrl? {
     return value.substring(idx).replace("%3A//", "://", ignoreCase = true).toHttpUrlOrNull()
 }
 
-// Host plus port, with a scheme's default port matching the other scheme's default, so an http link on an
-// https base still counts while a different explicit port does not.
 private fun sameOrigin(url: okhttp3.HttpUrl, base: okhttp3.HttpUrl): Boolean {
     if (!url.host.equals(base.host, ignoreCase = true)) return false
     if (url.port == base.port) return true
@@ -284,7 +278,6 @@ private fun createBaseUrlRewriteClient(
         // The extension builds Referer/Origin from its own baseUrl.
         for (name in listOf("Referer", "Origin")) {
             val value = request.header(name)?.toHttpUrlOrNull() ?: continue
-            // Origin carries no path; Referer keeps its own path and query.
             val rewritten = rewriteToCustomBase(value, sourceBase, customBase) ?: continue
             builder.header(name, if (name == "Origin") rewritten.toString().trimEnd('/') else rewritten.toString())
         }
@@ -296,14 +289,12 @@ private fun createBaseUrlRewriteClient(
         .build()
 }
 
-// Null when the extension's requests can't be redirected to the custom base URL.
 private fun patchHttpSourceForCustomBaseUrl(source: HttpSource, customBaseUrl: String): HttpSource? {
     val sourceBaseUrl = source.baseUrl.trimEnd('/')
     val targetBaseUrl = customBaseUrl.trimEnd('/')
     if (targetBaseUrl.isBlank() || sourceBaseUrl.equals(targetBaseUrl, ignoreCase = true)) return source
 
-    // Never patch the shared SourceManager instance: the rewrite would leak onto the extension's
-    // own requests and onto every other custom source based on it.
+    // Patching the shared instance would leak the rewrite onto every other user of the extension.
     val target = source.freshCopyOrNull() ?: run {
         source.logcat(LogPriority.WARN) { "${source.name}: no standalone instance to redirect to $targetBaseUrl" }
         return null
@@ -538,9 +529,6 @@ class CustomNovelSource(
      * When basedOnSourceId is set, we delegate all fetching/parsing to the base
      * extension source but substitute our own baseUrl in requests.
      * Supports HttpSource (APK extensions), JsSource (JS plugins), and any CatalogueSource.
-     *
-     * Resolved on every access rather than once: the extension may not be loaded yet at the first
-     * call, and an extension update replaces its instance.
      */
     private val baseSource: CatalogueSource?
         get() = currentBase()?.source
@@ -574,10 +562,8 @@ class CustomNovelSource(
         }
     }
 
-    // For metadata/URL mapping, where a missing base must not throw.
     private fun baseSourceOrNull(): CatalogueSource? = runCatching { baseSource }.getOrNull()
 
-    /** Searches through the extension it is based on while that is installed, else needs a captured search URL. */
     internal fun canSearch(): Boolean {
         if (config.searchUrl.isNotBlank()) return true
         return try {
@@ -587,8 +573,7 @@ class CustomNovelSource(
         }
     }
 
-    // The delegate and the base URL it was resolved with, taken together once per call: an extension
-    // update can swap the shared resolvedBase while the call is suspended.
+    // Read once per call since an extension update can swap resolvedBase while the call is suspended.
     private fun delegate(): Pair<CatalogueSource, String>? {
         val resolved = currentBase() ?: return null
         return resolved.source to (resolved.originalBaseUrl ?: baseUrl.trimEnd('/'))
@@ -632,7 +617,6 @@ class CustomNovelSource(
         delegate()?.let { (source, rebaseUrl) ->
             return rebaseMangasPage(source.getSearchManga(page, query, filters), rebaseUrl)
         }
-        // A source saved without a captured search URL has no search.
         if (config.searchUrl.isBlank()) return MangasPage(emptyList(), false)
         return super.getSearchManga(page, query, filters)
     }
@@ -745,9 +729,7 @@ class CustomNovelSource(
 
         // If the first page introduces no chapter the library lacks (and not a forced refresh),
         // keep the existing list. We only short-circuit this "no new chapters" case since the
-        // result replaces the stored list and must otherwise be the full set. Only valid when
-        // page 1 holds the newest chapters; an ascending list (reverseChapters) starts with the
-        // oldest, which are always known.
+        // result replaces the stored list and must otherwise be the full set.
         val knownUrls = context?.takeIf { !it.forceRefresh && !config.reverseChapters }
             ?.existingChapters?.mapNotNull { it.url.ifBlank { null } }?.toSet().orEmpty()
 
@@ -778,7 +760,6 @@ class CustomNovelSource(
                 }
                 // A page that added no new chapters means we've run past the end.
                 if (fresh.isEmpty()) break
-                // The page after the last allowed one is only fetched to see whether the list ends there.
                 if (page > MAX_CHAPTER_PAGES) throw chapterPageLimitException()
                 page++
             }
@@ -816,8 +797,7 @@ class CustomNovelSource(
                 ) {
                     return context!!.existingChapters
                 }
-                // An empty page, or the previous page served again (a "next" link past the end), ends the
-                // list. Other pages of repeats (pinned chapters) can still lead to new ones.
+                // Pages of only repeats (pinned chapters) can still lead to new ones.
                 val pageUrls = parsed.map { it.url }
                 if (!firstPage && fresh.isEmpty() && (pageUrls.isEmpty() || pageUrls == previousPage)) break
                 previousPage = pageUrls
@@ -826,8 +806,6 @@ class CustomNovelSource(
                 } else {
                     resolveNextPageUrl(doc, selectors.nextPage, url, visited)
                 }?.takeIf { it != url }
-                // The page after the last allowed one is only fetched to see whether the list ends there:
-                // new chapters on it, or a next page still to follow, mean the list was cut short.
                 if (guard > MAX_CHAPTER_PAGES) {
                     if (fresh.isNotEmpty() || (next != null && next !in visited)) throw chapterPageLimitException()
                     break
@@ -838,8 +816,7 @@ class CustomNovelSource(
         return if (config.reverseChapters) all.reversed() else all
     }
 
-    // Past the last page many sites answer 404; that ends the list instead of failing it. Only page 1
-    // must succeed.
+    // Many sites answer 404 past the last page.
     private suspend fun fetchChapterListPage(url: String, firstPage: Boolean): Document? {
         if (firstPage) return client.newCall(GET(url, headers)).awaitSuccess().asJsoup()
         val response = client.newCall(GET(url, headers)).await()
@@ -854,7 +831,7 @@ class CustomNovelSource(
         return response.asJsoup()
     }
 
-    // A partial list would replace the stored one and drop every chapter past the cut, so fail.
+    // A partial list would replace the stored one and drop every chapter past the cut.
     private fun chapterPageLimitException() =
         IllegalStateException("Chapter list has more than $MAX_CHAPTER_PAGES pages")
 
@@ -1051,14 +1028,11 @@ class CustomNovelSource(
     }
 
     override suspend fun fetchPageText(page: Page): String {
-        // A custom content selector overrides delegation, so the base source isn't needed then.
+        // A custom content selector overrides delegation.
         val bs = if (config.selectors.content.primary.isBlank()) baseSource else null
         if (bs != null && bs.isNovelSource()) {
-            // Extensions build the content URL as baseUrl + page.url (the path their own getPageList
-            // returned), so hand them the same path getPageList delegation uses. An absolute URL
-            // here was glued onto their baseUrl ("https://site.comhttps://site.com/...").
+            // Extensions build the content URL as baseUrl + page.url.
             if (bs is HttpSource) {
-                // Content the extension placed on another host keeps its absolute URL.
                 return bs.fetchPageText(if (isOnOtherHost(page.url)) page else toBaseSourcePage(page))
             }
             val absoluteUrl = buildAbsoluteUrl(page.url)
