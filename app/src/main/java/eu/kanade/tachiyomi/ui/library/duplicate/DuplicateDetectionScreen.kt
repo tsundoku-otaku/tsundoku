@@ -366,7 +366,11 @@ class DuplicateDetectionScreen : Screen {
                 if (state.listingMode && state.listingTruncated) {
                     item(key = "listing_truncated") {
                         Text(
-                            text = stringResource(MR.strings.duplicate_listing_truncated, state.listingTotalMatches),
+                            text = stringResource(
+                                MR.strings.duplicate_listing_truncated,
+                                DuplicateDetectionViewModel.LISTING_MAX,
+                                state.listingTotalMatches,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -967,6 +971,28 @@ class DuplicateDetectionScreen : Screen {
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             )
+                        }
+
+                        if (state.scanGroupsTruncated && !state.canIncludeHiddenTail) {
+                            item(key = "hidden_entries_excluded") {
+                                Text(
+                                    text = stringResource(MR.strings.duplicate_hidden_entries_excluded),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+
+                        if (state.hiddenTailCapped) {
+                            item(key = "hidden_tail_capped") {
+                                Text(
+                                    text = stringResource(MR.strings.duplicate_hidden_tail_capped),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            }
                         }
 
                         items(

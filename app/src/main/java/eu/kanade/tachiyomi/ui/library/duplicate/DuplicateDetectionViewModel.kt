@@ -152,6 +152,7 @@ class DuplicateDetectionViewModel(
         val truncatedGroupExtraItems: Map<String, List<SelItem>> = emptyMap(),
         /** (scanned, total) while the precise tag recheck is running over a large candidate set. */
         val precheckProgress: Pair<Int, Int>? = null,
+        val hiddenTailCapped: Boolean = false,
     ) {
 
         /**
@@ -451,6 +452,7 @@ class DuplicateDetectionViewModel(
                     precheckProgress = null,
                     scanGroupsTruncated = false,
                     scanTotalGroups = 0,
+                    hiddenTailCapped = false,
                 )
             }
             try {
@@ -461,6 +463,7 @@ class DuplicateDetectionViewModel(
                 var selectionGroups = emptyList<List<SelItem>>()
                 var allGroupIds: Map<String, List<Long>> = emptyMap()
                 var listingHiddenMetrics: List<MangaSelectionMetric> = emptyList()
+                var hiddenTailCapped = false
                 val groups = if (state.value.listingMode) {
                     val restriction = resolveListingCategoryRestriction(state.value)
                     val rawMetrics = mangaRepository.getFavoriteSelectionMetrics(restriction.dbCategoryIds)
@@ -630,6 +633,7 @@ class DuplicateDetectionViewModel(
                     if (cappedHiddenIdsByGroup.size < hiddenIdsByGroup.size ||
                         perGroupCapped.any { (k, v) -> v.size < hiddenIdsByGroup[k]?.size ?: 0 }
                     ) {
+                        hiddenTailCapped = true
                         logcat(LogPriority.WARN) {
                             "loadDuplicates: hidden tail exceeds caps ($HIDDEN_TAIL_METRICS_MAX/group, " +
                                 "$HIDDEN_TAIL_TOTAL_MAX total), some entries won't be selectable"
@@ -667,6 +671,7 @@ class DuplicateDetectionViewModel(
                         mangaCategoryIdSets = mangaCategoryIdSets,
                         novelSourceIds = novelSourceIds,
                         sourceTypeMap = sourceTypeMap,
+                        hiddenTailCapped = hiddenTailCapped,
                         mangaDownloadCounts = downloadCounts,
                         mangaReadCounts = readCounts,
                         pinnedSourceIds = pinnedSourceIds,
@@ -1229,7 +1234,7 @@ class DuplicateDetectionViewModel(
     }
 
     companion object {
-        private const val LISTING_MAX = 2000
+        const val LISTING_MAX = 2000
         private const val LISTING_HIDDEN_METRICS_MAX = 20_000
         private const val UNCATEGORIZED_ID = 0L
         private const val TAG_PRECISE_RECHECK_MAX = 200_000
