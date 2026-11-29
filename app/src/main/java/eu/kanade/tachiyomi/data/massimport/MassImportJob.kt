@@ -2314,8 +2314,13 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                                                     if (idx >= offset || token in errored) emit(token)
                                                     idx++
                                                 }
-                                            } else {
+                                            } else if (batch.tokenized) {
                                                 if (idx >= offset || t in errored) emit(t)
+                                                idx++
+                                            } else {
+                                                for (token in MassImport.urlTokens(t)) {
+                                                    if (idx >= offset || token in errored) emit(token)
+                                                }
                                                 idx++
                                             }
                                         }
@@ -2353,8 +2358,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     fetchChapters = batch.fetchChapters,
                     excludedHosts = batch.excludedHosts,
                     preferredSourceId = batch.preferredSourceId,
-                    // An old batch's stored lines are still raw, unless they were split into tokens above.
-                    preTokenized = batch.tokenized || (includeRemaining && batch.progressInTokens),
+                    preTokenized = true,
                 )
                 onQueued?.invoke(wrote)
             }
