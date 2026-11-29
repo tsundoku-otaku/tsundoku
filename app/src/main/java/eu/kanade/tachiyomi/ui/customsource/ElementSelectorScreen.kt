@@ -2198,7 +2198,7 @@ internal val ELEMENT_SELECTOR_JS = """
         // Disambiguate with nth-of-type only when still ambiguous.
         if (element.parentNode) {
             let sameTag = Array.from(element.parentNode.children).filter(e => e.nodeName === element.nodeName);
-            if (sameTag.length > 1 && classes.length === 0) {
+            if (sameTag.length > 1 && sameTag.filter(e => e.matches(tag)).length > 1) {
                 tag += ':nth-of-type(' + (sameTag.indexOf(element) + 1) + ')';
             }
         }
