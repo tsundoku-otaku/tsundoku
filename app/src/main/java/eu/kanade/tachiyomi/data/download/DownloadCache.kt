@@ -127,16 +127,12 @@ class DownloadCache(
                         val stored = diskCacheFile.inputStream().use {
                             ProtoBuf.decodeFromByteArray<RootDirectory>(it.readBytes())
                         }
-                        // Caches written before checked ids were stored only list scanned sources. The
-                        // converted cache is marked complete, so a partial entry added later and saved
-                        // again isn't taken for a scanned one on the next start.
+                        // Legacy caches only list fully scanned sources
                         val diskCache = if (stored.scanComplete == null) {
                             RootDirectory(stored.dir, stored.sourceDirs, stored.sourceDirs.keys, scanComplete = true)
                         } else {
                             stored
                         }
-                        // Saved before any full scan finished, e.g. right after a download: the entries
-                        // are kept but the next access still scans.
                         if (diskCache.scanComplete != true) {
                             synchronized(this@DownloadCache) {
                                 if (generation == startGeneration) {
@@ -159,8 +155,7 @@ class DownloadCache(
             .onEach { invalidateCache() }
             .launchIn(scope)
 
-        // Late sources (JS, custom) only get their own folders scanned
-        // A stub that gains its name only changes the stub table, not the source list.
+        // A stub gaining its name only changes the stub table
         merge(
             sourceManager.sources
                 .map { sources -> sources.filterIsInstance<CatalogueSource>().mapTo(HashSet()) { it.id } }
@@ -461,7 +456,7 @@ class DownloadCache(
 
         val launchGeneration = generation
         renewalJob = scope.launchIO {
-            // The disk index is older than this scan and would replace it if read afterwards
+            // Reading the disk index afterwards would replace this scan
             initJob.join()
             if (lastRenew + renewInterval >= System.currentTimeMillis()) return@launchIO
             val startGeneration = generation
@@ -492,7 +487,6 @@ class DownloadCache(
             it.invokeOnCompletion(onCancelling = true) { exception ->
                 if (exception != null && exception !is CancellationException) {
                     logcat(LogPriority.ERROR, exception) { "DownloadCache: failed to create cache" }
-                    // A failure throttles retries only while no invalidation asked for a new scan.
                     synchronized(this@DownloadCache) {
                         if (generation == launchGeneration) lastRenew = System.currentTimeMillis()
                     }
@@ -503,8 +497,6 @@ class DownloadCache(
         return true
     }
 
-    // Checked against the generation in the monitor invalidateCache bumps it in, so a scan that an
-    // invalidation outdated can't publish its result or mark the cache fresh.
     private inline fun publishIfCurrent(startGeneration: Int, publish: () -> Unit) {
         synchronized(this) {
             if (generation != startGeneration) return
@@ -514,7 +506,7 @@ class DownloadCache(
         }
     }
 
-    // A stub without a name has no folder name of its own, so its real source still needs a scan.
+    // A nameless stub has no folder name, so its real source still needs a scan
     private fun checkedIds(sources: List<Source>): Set<Long> =
         sources.filterNot { it is StubSource && it.isInvalid }.mapTo(HashSet()) { it.id }
 
@@ -533,7 +525,6 @@ class DownloadCache(
     private suspend fun indexNewSources(waitForSources: Boolean) {
         initJob.join()
         renewalJob?.join()
-        // Nothing indexed yet, the full scan will pick every source up
         if (lastRenew == 0L) return
 
         val sources = if (waitForSources) {
@@ -544,7 +535,7 @@ class DownloadCache(
         var removalsAtStart = emptyMap<Long, Int?>()
         val (root, newSources, newSourceDirs) = rootDownloadsDirMutex.withLock {
             val root = rootDownloadsDir
-            // A source can already have an entry that addChapter made for one download; that isn't a scan.
+            // An entry from addChapter alone is not a scan
             val newSources = sources.filter { it.id !in root.checkedSourceIds && !(it is StubSource && it.isInvalid) }
             if (newSources.isEmpty()) return
             removalsAtStart = newSources.associate { it.id to removalCounts[it.id] }
@@ -559,7 +550,6 @@ class DownloadCache(
             )
         }
 
-        // Scanned without the lock, so downloads finishing meanwhile aren't held up by the disk walk.
         coroutineScope {
             newSourceDirs.values
                 .map { sourceDir -> async { scanSourceDir(sourceDir) } }
@@ -567,9 +557,7 @@ class DownloadCache(
         }
 
         val (found, retry) = rootDownloadsDirMutex.withLock {
-            // A rescan replaced the root meanwhile and covers these sources itself.
             if (root !== rootDownloadsDir) return
-            // Another call may have indexed some of them first.
             val (unchecked, removedDuringScan) = newSources
                 .filter { it.id !in root.checkedSourceIds }
                 .partition { removalCounts[it.id] == removalsAtStart[it.id] }
@@ -685,9 +673,9 @@ private class RootDirectory(
     @Serializable(with = UniFileAsStringSerializer::class)
     val dir: UniFile?,
     var sourceDirs: Map<Long, SourceDirectory> = mapOf(),
-    // Sources whose folder was looked for, found or not; a source missing here still gets scanned.
+    // Sources whose folder was looked for, found or not
     var checkedSourceIds: Set<Long> = emptySet(),
-    // Null only in caches written before this was stored.
+    // Null in legacy caches
     val scanComplete: Boolean? = null,
 )
 
@@ -700,7 +688,6 @@ private class SourceDirectory(
     val dir: UniFile?,
     var mangaDirs: Map<String, MangaDirectory> = mapOf(),
 ) {
-    // Chapters added before the scan stay alongside the ones the scan found.
     fun mergedWith(scanned: SourceDirectory): SourceDirectory {
         val merged = scanned.mangaDirs.toMutableMap()
         mangaDirs.forEach { (name, partial) ->
