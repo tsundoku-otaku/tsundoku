@@ -12,7 +12,10 @@ import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.removeCovers
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +60,11 @@ class DuplicateDetectionViewModel(
     private val pinnedSourceIds: Set<Long> by lazy {
         sourcePreferences.pinnedSources.get().mapNotNull { it.toLongOrNull() }.toSet()
     }
+
+    private val scanGeneration = AtomicLong(0)
+
+    @Volatile
+    private var scanJob: Job? = null
 
     enum class ContentType {
         ALL,
@@ -433,10 +441,13 @@ class DuplicateDetectionViewModel(
     }
 
     fun loadDuplicates() {
-        viewModelScope.launch(Dispatchers.IO) {
+        val myGen = scanGeneration.incrementAndGet()
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch(Dispatchers.IO) {
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
             mutableState.update {
+                if (scanGeneration.get() != myGen) return@update it
                 it.copy(
                     isLoading = true,
                     hasStartedAnalysis = true,
@@ -508,7 +519,10 @@ class DuplicateDetectionViewModel(
                                 if (matchesTagFilter(genreMap[metric.id], snapshot)) precise.add(metric)
                             }
                             scanned += chunk.size
-                            mutableState.update { it.copy(precheckProgress = scanned to total) }
+                            mutableState.update {
+                                if (scanGeneration.get() != myGen) return@update it
+                                it.copy(precheckProgress = scanned to total)
+                            }
                         }
                         precise
                     } else {
@@ -662,6 +676,7 @@ class DuplicateDetectionViewModel(
                 }
 
                 mutableState.update {
+                    if (scanGeneration.get() != myGen) return@update it
                     it.copy(
                         duplicateGroups = groups,
                         mangaCategories = mangaCategoriesMap,
@@ -684,8 +699,11 @@ class DuplicateDetectionViewModel(
                     )
                 }
                 recomputeFiltered()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 mutableState.update {
+                    if (scanGeneration.get() != myGen) return@update it
                     it.copy(
                         duplicateGroups = emptyMap(),
                         filteredDuplicateGroups = emptyMap(),
@@ -1204,7 +1222,7 @@ class DuplicateDetectionViewModel(
                 LibraryClearJob.start(Injekt.get<android.app.Application>(), selectedIdList, clearOperations)
             }
 
-            mutableState.update { it.copy(selection = emptySet()) }
+            mutableState.update { it.copy(selection = it.selection - selectedIdList.toSet()) }
             loadDuplicates()
         }
     }
@@ -1224,7 +1242,7 @@ class DuplicateDetectionViewModel(
                 true
             }
             setMangaCategories.refreshLibrary()
-            mutableState.update { it.copy(selection = emptySet()) }
+            mutableState.update { it.copy(selection = it.selection - selectedIds.toSet()) }
             loadDuplicates()
             addOk && removeOk
         }
