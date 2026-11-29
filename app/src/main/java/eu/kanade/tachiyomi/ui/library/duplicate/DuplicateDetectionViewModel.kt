@@ -419,6 +419,7 @@ class DuplicateDetectionViewModel(
     // Category filters bound the listing materialization, so a change must reload; duplicate mode has
     // everything in memory already and only needs to recompute.
     private fun refreshAfterCategoryChange() {
+        if (!state.value.hasStartedAnalysis) return
         if (state.value.listingMode) loadDuplicates() else recomputeFiltered()
     }
 
@@ -788,7 +789,7 @@ class DuplicateDetectionViewModel(
     fun setMatchMode(mode: DuplicateMatchMode) {
         if (mode != state.value.matchMode) {
             mutableState.update { it.copy(matchMode = mode, selection = emptySet()) }
-            loadDuplicates()
+            if (state.value.hasStartedAnalysis) loadDuplicates()
         }
     }
 
@@ -800,13 +801,13 @@ class DuplicateDetectionViewModel(
     fun setListingMode(enabled: Boolean) {
         if (enabled == state.value.listingMode) return
         mutableState.update { it.copy(listingMode = enabled, selection = emptySet()) }
-        loadDuplicates()
+        if (state.value.hasStartedAnalysis) loadDuplicates()
     }
 
     fun setBlankTitleFilter(filter: BlankTitleFilter) {
         if (filter == state.value.blankTitleFilter) return
         mutableState.update { it.copy(blankTitleFilter = filter, selection = emptySet()) }
-        loadDuplicates()
+        if (state.value.hasStartedAnalysis) loadDuplicates()
     }
 
     fun toggleCategoryFilter(categoryId: Long) {
@@ -853,6 +854,7 @@ class DuplicateDetectionViewModel(
                 selection = emptySet(),
             )
         }
+        if (!state.value.hasStartedAnalysis) return
         // Library filters bound the listing materialization and selectionGroups the same way
         // category filters do, so a change must reload rather than just recompute in-memory.
         if (state.value.listingMode) loadDuplicates() else recomputeFiltered()
