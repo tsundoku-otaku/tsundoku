@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.custom
 
+import android.app.Application
+import eu.kanade.tachiyomi.extension.ExtensionManager
+import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.POST
@@ -314,11 +317,21 @@ private fun patchHttpSourceForCustomBaseUrl(source: HttpSource, customBaseUrl: S
     return target
 }
 
-// Null for SourceFactory-built sources with no no-arg constructor; caller falls back to shared.
-private fun HttpSource.freshCopyOrNull(): HttpSource? = try {
-    javaClass.getDeclaredConstructor()
-        .apply { isAccessible = true }
-        .newInstance() as? HttpSource
+private fun HttpSource.freshCopyOrNull(): HttpSource? {
+    val copy = try {
+        javaClass.getDeclaredConstructor()
+            .apply { isAccessible = true }
+            .newInstance() as? HttpSource
+    } catch (_: Throwable) {
+        null
+    }
+    return copy?.takeIf { it.id == id } ?: freshFactoryCopyOrNull()
+}
+
+private fun HttpSource.freshFactoryCopyOrNull(): HttpSource? = try {
+    Injekt.get<ExtensionManager>().getExtensionPackage(id)?.let { pkgName ->
+        ExtensionLoader.createSourceInstance(Injekt.get<Application>(), pkgName, id, javaClass.classLoader!!)
+    } as? HttpSource
 } catch (_: Throwable) {
     null
 }
