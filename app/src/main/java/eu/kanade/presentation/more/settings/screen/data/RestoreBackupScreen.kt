@@ -196,7 +196,18 @@ class RestoreBackupViewModel(
 
     init {
         viewModelScope.launchIO {
-            validate(uri.toUri())
+            val backupUri = uri.toUri()
+            try {
+                BackupFileValidator(context).validateHeader(backupUri)
+            } catch (e: Exception) {
+                setError(
+                    error = InvalidRestore(backupUri, e.message.toString()),
+                    canRestore = false,
+                )
+                return@launchIO
+            }
+
+            validate(backupUri)
         }
     }
 
