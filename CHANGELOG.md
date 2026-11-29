@@ -32,6 +32,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - WebView TTS prefetches the next chapter with the screen off [@mrissaoussama](https://github.com/mrissaoussama) [#450](https://github.com/tsundoku-otaku/tsundoku/pull/450)
 - Slow regex replacement rules no longer freeze chapter loading [@mrissaoussama](https://github.com/mrissaoussama) [#452](https://github.com/tsundoku-otaku/tsundoku/pull/452)
 - Cancelled local novel page no longer stays stuck loading [@mrissaoussama](https://github.com/mrissaoussama) [#453](https://github.com/tsundoku-otaku/tsundoku/pull/453)
+- Forced retranslate resumes from its partial result [@mrissaoussama](https://github.com/mrissaoussama) [#456](https://github.com/tsundoku-otaku/tsundoku/pull/456)
 
 ### Other
 - Add link to Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#442](https://github.com/tsundoku-otaku/tsundoku/pull/442)
