@@ -1451,8 +1451,6 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
-    // With the menu hidden the bars sit over the reader: the novel page in fullscreen, otherwise the
-    // inset area around the viewer.
     private fun updateSystemBarIcons(menuVisible: Boolean) {
         val viewer = viewModel.state.value.viewer
         val isNovel = viewer is NovelViewer || viewer is NovelWebViewViewer
@@ -1663,8 +1661,7 @@ class ReaderActivity : BaseActivity() {
         ) {
             val wantsWebView = readerPreferences.novelRenderingMode.get() == "webview"
             val matches = if (wantsWebView) prevViewer is NovelWebViewViewer else prevViewer is NovelViewer
-            // After a recreate (system theme switch) the retained viewer was destroyed with the old
-            // activity and its view isn't in this activity's container, so it must be rebuilt.
+            // After a recreate the retained viewer's view belongs to the old activity, so it is rebuilt.
             if (matches && prevViewer.getView().parent === binding.viewerContainer) {
                 setOrientation(viewModel.getMangaOrientation())
                 return

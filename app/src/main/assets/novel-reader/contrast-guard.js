@@ -1,10 +1,9 @@
-// With source CSS priority on, the site's colors win over the reader theme. If the result is
-// unreadable (e.g. dark site text on a dark reader theme), fall back to the theme colors.
+// Falls back to readable colors for text that source CSS priority left unreadable.
 //
 // Replaces:
-//   __GUARD_ID__ - DOM id of the <style> element holding the fallback
-//   __BG__       - reader background hex
-//   __TEXT__     - reader text hex
+//   __GUARD_ID__     - DOM id of the <style> element holding the fallback
+//   __BG__           - reader background hex
+//   __TEXT__         - reader text hex
 //   __MIN_CONTRAST__ - lowest contrast ratio treated as readable
 
 (function () {
@@ -31,15 +30,12 @@
         return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16), 1];
     }
 
-    // A partly transparent text color shows mixed with what is behind it.
     function blend(fg, bg) {
         var a = fg.length < 4 ? 1 : fg[3];
         if (a >= 1) return fg;
         return [0, 1, 2].map(function (k) { return fg[k] * a + bg[k] * (1 - a); }).concat([1]);
     }
 
-    // The background text is actually drawn on: a site's own box counts, not just the page. A partly
-    // transparent box is blended over what is behind it, ending on the reader background.
     function effectiveBackground(el) {
         var layers = [];
         for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
@@ -57,8 +53,6 @@
         return out;
     }
 
-    // Only text that is unreadable where it is drawn gets the fallback, each on its own, so a readable
-    // block (light text on a site's dark box) keeps its colors next to an unreadable one.
     function readableColor(bg) {
         var text = hex('__TEXT__');
         if (contrast(text, bg) >= __MIN_CONTRAST__) return '__TEXT__';
@@ -70,17 +64,14 @@
         }
         return false;
     }
-    // Every run starts from the site's own colors: an inserted chapter can change the background of
-    // text that was checked before, so everything is rechecked.
+    // An inserted chapter can change the background of text checked before, so every run starts over.
     Array.prototype.forEach.call(document.querySelectorAll('[data-tsundoku-contrast]'), function (el) {
         var saved = el.getAttribute('data-tsundoku-contrast');
         if (saved) el.style.setProperty('color', saved, 'important');
         el.removeAttribute('data-tsundoku-contrast');
         el.style.removeProperty('--td-contrast-color');
     });
-    // A stylesheet rule rather than an inline color, so the TTS highlight can still set its own. It is in
-    // place before the scan, so text inside a corrected block is checked against the corrected color. The
-    // :not(#id) parts only raise specificity above the site's own !important rules.
+    // The :not(#id) parts only raise specificity above the site's own !important rules.
     var style = document.createElement('style');
     style.id = '__GUARD_ID__';
     style.textContent =

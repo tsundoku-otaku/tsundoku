@@ -10,7 +10,6 @@ object ThemeUtils {
         val cssVariables: String,
         val jsObject: String,
     ) {
-        // Re-applies the tokens to an already-loaded document, which only got them at build time.
         val updateJs: String
             get() {
                 val vars = CSS_VAR_REGEX.findAll(cssVariables).joinToString("") {
@@ -41,7 +40,6 @@ object ThemeUtils {
         return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
     }
 
-    // App accent for links, falling back to the text color when it would be hard to read on the reader bg.
     fun getLinkColor(activity: Activity, background: Int, text: Int): Int {
         val accent = resolveColorAttribute(
             activity.theme,
@@ -55,16 +53,13 @@ object ThemeUtils {
     private const val LIGHT_TEXT = 0xFFE0E0E0.toInt()
     private const val DARK_TEXT = 0xFF000000.toInt()
 
-    // Whichever of the two reader text colors has more contrast, so mid-tone backgrounds don't get the weaker one.
     internal fun readableTextOn(background: Int): Int =
         if (contrastRatio(LIGHT_TEXT, background) > contrastRatio(DARK_TEXT, background)) LIGHT_TEXT else DARK_TEXT
 
-    // Below this an explicit font color is treated as unreadable on the background and ignored.
     internal const val MIN_READABLE_CONTRAST = 3.0
 
     fun getErrorColor(background: Int): Int = if (isLight(background)) 0xFFB3261E.toInt() else 0xFFFF6B6B.toInt()
 
-    // Secondary text (headers, separators, hints) as the reader text faded toward its background.
     fun getMutedColor(background: Int, text: Int): Int = ColorUtils.blendARGB(background, text, 0.6f)
 
     internal fun colorToCss(color: Int): String {

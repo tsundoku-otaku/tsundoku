@@ -356,8 +356,7 @@ internal fun ColumnScope.NovelAppearanceTab(viewModel: ReaderSettingsViewModel, 
         novelThemes.forEach { (labelRes, value) ->
             FilterChip(
                 selected = theme == value,
-                // The custom font color is kept; getThemeColors falls back to the theme's text color
-                // when it isn't readable on the new background.
+                // The font color is kept since getThemeColors ignores it when unreadable.
                 onClick = {
                     if (value == "custom" && backgroundColor == 0) {
                         showBgColorPicker = true

@@ -86,10 +86,7 @@ internal class NovelWebViewStyler(
 
         val (fontInheritOverride, headingSizeRules) = fontOverrideCss(sourceCssPriority, useOriginalFonts)
 
-        // Source/inline backgrounds on content blocks would leave light boxes on a dark theme. With
-        // source CSS priority on, the site's look is wanted, so only the contrast guard steps in.
-        // Inline text keeps its background, as do spoilers, which hide text by matching it, and the
-        // TTS highlight, whose own rule is less specific than this one.
+        // Spoilers hide text by matching its background, and the TTS highlight rule is less specific.
         val descendantBackgroundReset = if (sourceCssPriority) {
             ""
         } else {
@@ -238,7 +235,6 @@ internal class NovelWebViewStyler(
 
     fun injectContrastGuard() {
         if (!preferences.novelSourceCssPriority.get()) {
-            // The guard marks the elements it fixed and sets aside their inline !important colors; both go back.
             evaluateJs(
                 "(function(){var g=document.getElementById('$STYLE_ID_CONTRAST_GUARD');if(g)g.remove();" +
                     "document.querySelectorAll('[data-tsundoku-contrast]').forEach(function(e){" +
