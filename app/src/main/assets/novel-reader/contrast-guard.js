@@ -5,6 +5,7 @@
 //   __GUARD_ID__ - DOM id of the <style> element holding the fallback
 //   __BG__       - reader background hex
 //   __TEXT__     - reader text hex
+//   __MIN_CONTRAST__ - lowest contrast ratio treated as readable
 
 (function () {
     if (!document.body) return;
@@ -60,7 +61,7 @@
     // block (light text on a site's dark box) keeps its colors next to an unreadable one.
     function readableColor(bg) {
         var text = hex('__TEXT__');
-        if (contrast(text, bg) >= 3) return '__TEXT__';
+        if (contrast(text, bg) >= __MIN_CONTRAST__) return '__TEXT__';
         return contrast([0, 0, 0, 1], bg) >= contrast([255, 255, 255, 1], bg) ? '#000000' : '#ffffff';
     }
     function hasOwnText(el) {
@@ -92,7 +93,7 @@
         // Spoilers hide text by matching its color to the background on purpose.
         if (el.closest('[class*="spoiler" i]')) return;
         var bg = effectiveBackground(el);
-        if (contrast(blend(parse(getComputedStyle(el).color), bg), bg) >= 3) return;
+        if (contrast(blend(parse(getComputedStyle(el).color), bg), bg) >= __MIN_CONTRAST__) return;
         // An inline !important color would beat any stylesheet rule, so it is set aside until the next run.
         var inline = el.style.getPropertyPriority('color') === 'important' ? el.style.getPropertyValue('color') : '';
         if (inline) el.style.removeProperty('color');

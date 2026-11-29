@@ -1294,10 +1294,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
         styler.applyScrollbarSettings()
 
-        val theme = preferences.novelTheme.get()
-        val backgroundColor = preferences.novelBackgroundColor.get()
-        val (themeBgColor, _) = getThemeColors(theme)
-        val finalBgColor = if (theme == "custom" && backgroundColor != 0) backgroundColor else themeBgColor
+        val (finalBgColor, _) = getThemeColors(preferences.novelTheme.get())
         webView.setBackgroundColor(finalBgColor)
         container.setBackgroundColor(finalBgColor)
 

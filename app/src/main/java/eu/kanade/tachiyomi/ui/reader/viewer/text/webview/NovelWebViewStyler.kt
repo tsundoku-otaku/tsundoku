@@ -258,6 +258,7 @@ internal class NovelWebViewStyler(
                     "GUARD_ID" to STYLE_ID_CONTRAST_GUARD,
                     "BG" to ThemeUtils.colorToHex(bg),
                     "TEXT" to ThemeUtils.colorToHex(text),
+                    "MIN_CONTRAST" to ThemeUtils.MIN_READABLE_CONTRAST.toString(),
                 ),
             ),
         )

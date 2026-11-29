@@ -49,7 +49,7 @@ object ThemeUtils {
             com.google.android.material.R.attr.colorPrimary,
             text.toLong(),
         )
-        return if (contrastRatio(accent, background) >= 3.0) accent else text
+        return if (contrastRatio(accent, background) >= MIN_READABLE_CONTRAST) accent else text
     }
 
     private const val LIGHT_TEXT = 0xFFE0E0E0.toInt()
@@ -60,7 +60,7 @@ object ThemeUtils {
         if (contrastRatio(LIGHT_TEXT, background) > contrastRatio(DARK_TEXT, background)) LIGHT_TEXT else DARK_TEXT
 
     // Below this an explicit font color is treated as unreadable on the background and ignored.
-    private const val MIN_FONT_CONTRAST = 2.0
+    internal const val MIN_READABLE_CONTRAST = 3.0
 
     fun getErrorColor(background: Int): Int = if (isLight(background)) 0xFFB3261E.toInt() else 0xFFFF6B6B.toInt()
 
@@ -89,7 +89,7 @@ object ThemeUtils {
             }
             else -> 0xFFFFFFFF.toInt() to 0xFF000000.toInt()
         }
-        val text = if (fontColor != 0 && contrastRatio(fontColor, bg) >= MIN_FONT_CONTRAST) fontColor else themeText
+        val text = if (fontColor != 0 && contrastRatio(fontColor, bg) >= MIN_READABLE_CONTRAST) fontColor else themeText
         return bg to text
     }
 
