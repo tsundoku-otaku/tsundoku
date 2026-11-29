@@ -342,7 +342,7 @@ class CustomSourceManager(
 
         // Search
         val hasSearch = source.canSearch()
-        if (section == SourceTestSection.SEARCH && !hasSearch) {
+        if (section == SourceTestSection.SEARCH && !hasSearch && config.basedOnSourceId == null) {
             results["search"] = TestStepResult(success = false, message = "No search URL configured")
         } else if ((all && hasSearch) || section == SourceTestSection.SEARCH) {
             try {
