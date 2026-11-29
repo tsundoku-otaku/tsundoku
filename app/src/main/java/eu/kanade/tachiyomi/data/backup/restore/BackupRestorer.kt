@@ -17,8 +17,10 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -56,6 +58,7 @@ class BackupRestorer(
 
     companion object {
         private const val NOTIFY_INTERVAL = 25
+        private const val MANGA_BATCH_SIZE = 50
     }
 
     private var restoreAmount = 0
@@ -200,28 +203,94 @@ class BackupRestorer(
         options: RestoreOptions,
     ) = launch {
         val reader = BackupProtoReader(context)
+        val mangaBatch = mutableListOf<BackupManga>()
+
+        suspend fun flushMangaBatch() {
+            if (mangaBatch.isEmpty()) return
+
+            restoreMangaBatch(mangaBatch.toList(), backupCategories, options)
+            mangaBatch.clear()
+        }
+
         reader.read(uri) { fieldNumber, data ->
             if (fieldNumber != 1) return@read
             ensureActive()
 
-            val backupManga = parser.decodeFromByteArray(
-                BackupManga.serializer(),
-                BackupProtoMigration.migrateManga(data),
+            mangaBatch.add(
+                parser.decodeFromByteArray(
+                    BackupManga.serializer(),
+                    BackupProtoMigration.migrateManga(data),
+                ),
             )
-            if ((!backupManga.isNovel && options.includeManga) || (backupManga.isNovel && options.includeNovels)) {
-                try {
-                    restoredMangaIds.add(mangaRestorer.restore(backupManga, backupCategories))
-                } catch (e: Exception) {
-                    val sourceName = sourceMapping[backupManga.source] ?: backupManga.source.toString()
-                    errors.add(Date() to "${backupManga.title} [$sourceName]: ${e.message}")
-                }
-            }
 
-            val progress = restoreProgress.incrementAndFetch()
-            if (progress % NOTIFY_INTERVAL == 0 || progress == restoreAmount) {
-                notifier.showRestoreProgress(backupManga.title, progress, restoreAmount, isSync)
+            if (mangaBatch.size >= MANGA_BATCH_SIZE) {
+                flushMangaBatch()
             }
         }
+
+        flushMangaBatch()
+    }
+
+    private suspend fun restoreMangaBatch(
+        backupMangas: List<BackupManga>,
+        backupCategories: List<BackupCategory>,
+        options: RestoreOptions,
+    ) {
+        val restoredIds = mutableListOf<Long>()
+        var rolledBack = false
+
+        try {
+            database.transaction {
+                afterRollback { rolledBack = true }
+                backupMangas.forEach { backupManga ->
+                    currentCoroutineContext().ensureActive()
+                    restoreManga(backupManga, backupCategories, options)?.let(restoredIds::add)
+                }
+            }
+            if (rolledBack) throw IllegalStateException("Batch manga restore was rolled back")
+
+            restoredMangaIds.addAll(restoredIds)
+            backupMangas.forEachIndexed { index, backupManga ->
+                val progress = restoreProgress.incrementAndFetch()
+                if (progress % NOTIFY_INTERVAL == 0 || index == backupMangas.lastIndex) {
+                    notifier.showRestoreProgress(backupManga.title, progress, restoreAmount, isSync)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Batch manga restore failed, retrying entry by entry" }
+
+            backupMangas.forEachIndexed { index, backupManga ->
+                currentCoroutineContext().ensureActive()
+
+                try {
+                    restoreManga(backupManga, backupCategories, options)?.let(restoredMangaIds::add)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (entryError: Exception) {
+                    val sourceName = sourceMapping[backupManga.source] ?: backupManga.source.toString()
+                    errors.add(Date() to "${backupManga.title} [$sourceName]: ${entryError.message}")
+                }
+
+                val progress = restoreProgress.incrementAndFetch()
+                if (progress % NOTIFY_INTERVAL == 0 || index == backupMangas.lastIndex) {
+                    notifier.showRestoreProgress(backupManga.title, progress, restoreAmount, isSync)
+                }
+            }
+        }
+    }
+
+    private suspend fun restoreManga(
+        backupManga: BackupManga,
+        backupCategories: List<BackupCategory>,
+        options: RestoreOptions,
+    ): Long? {
+        if ((!backupManga.isNovel && options.includeManga) || (backupManga.isNovel && options.includeNovels)) {
+            return mangaRestorer.restore(backupManga, backupCategories)
+        }
+
+        return null
     }
 
     private data class BackupSummary(
