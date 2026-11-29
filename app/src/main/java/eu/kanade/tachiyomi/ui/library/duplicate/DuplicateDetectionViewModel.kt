@@ -102,6 +102,8 @@ class DuplicateDetectionViewModel(
         val chapterCount: Int,
         val readCount: Int,
         val downloadCount: Int = 0,
+        val title: String = "",
+        val categoryIds: Set<Long> = emptySet(),
     )
 
     data class State(
@@ -155,23 +157,13 @@ class DuplicateDetectionViewModel(
     ) {
 
         /**
-         * Safe to include a truncated group's hidden tail (in selection/select-all) only when no
-         * filter needs per-manga data (genre/category/download/etc.) to decide whether it matches,
-         * since full rows were never fetched for it. Single source of truth shared by the
-         * selection logic and the "Showing X of Y" UI hint so they can't silently desync.
-         *
-         * These mirror the top-level gates [computeFilteredGroups] applies before any per-manga
-         * check (search, content type, category filters, and the `applyLibraryFilters` flag that
-         * gates every sub-filter in [matchesLibraryFilters]): if that function grows a new
-         * top-level gate, add it here too, or a filtered selection could silently include ids that
-         * were never checked against it.
+         * Whether a truncated group's hidden tail is hydrated and selectable. [SelItem] carries enough
+         * to re-check search, content type and category per item, but not the genre/status/isLocal
+         * data [matchesLibraryFilters] needs, so library filters still exclude the tail entirely.
+         * Single source of truth shared by the selection logic and the "Showing X of Y" UI hint.
          */
         val canIncludeHiddenTail: Boolean
-            get() = searchQuery.isBlank() &&
-                contentType == ContentType.ALL &&
-                selectedCategoryFilters.isEmpty() &&
-                excludedCategoryFilters.isEmpty() &&
-                !applyLibraryFilters
+            get() = !applyLibraryFilters
 
         fun computeFilteredGroups(): Map<String, List<MangaWithChapterCount>> {
             val visibleGroups = duplicateGroups.filterKeys { it !in dismissedGroups }
@@ -569,21 +561,6 @@ class DuplicateDetectionViewModel(
                 val allMangaItems = groups.values.flatten()
                 val allMangaIds = allMangaItems.map { it.manga.id }.distinct()
 
-                val mangaCategoriesMap = getCategories.awaitForMangas(allMangaIds)
-                val mangaCategoryIdSets = categoryIdSets(allMangaIds, mangaCategoriesMap)
-
-                // Cover sources of the whole selection set, not just the displayed page, so content-type
-                // and source-priority selection are correct beyond the materialized rows.
-                val allSourceIds = (allMangaItems.map { it.manga.source } + selectionGroups.flatten().map { it.source })
-                    .distinct()
-                val novelSourceIds = allSourceIds.filter { sourceId ->
-                    sourceManager.getOrStub(sourceId).isNovelSource()
-                }.toSet()
-
-                val sourceTypeMap = allSourceIds.associateWith { sourceId ->
-                    classifySourceType(sourceId)
-                }
-
                 // Listing mode's selection set reaches past the materialized LISTING_MAX rows (see
                 // selectionItemGroups), so highest/lowest-download selection needs real counts for the
                 // hidden tail too, not just the materialized page.
@@ -599,9 +576,8 @@ class DuplicateDetectionViewModel(
                 val readCounts = allMangaItems.associate { it.manga.id to it.readCount.toInt() }
 
                 // Nothing in this hydration feeds anywhere unless the hidden tail is actually
-                // selectable (see canIncludeHiddenTail); skip the extra pass entirely otherwise,
-                // since a filtered/search view re-runs loadDuplicates on every toggle.
-                val truncatedGroupExtraItems = if (!state.value.canIncludeHiddenTail) {
+                // selectable (see canIncludeHiddenTail), so skip the extra pass entirely otherwise.
+                val truncatedGroupExtraItems: Map<String, List<SelItem>> = if (!state.value.canIncludeHiddenTail) {
                     emptyMap()
                 } else {
                     val materializedIds = allMangaItems.mapTo(HashSet()) { it.manga.id }
@@ -641,6 +617,10 @@ class DuplicateDetectionViewModel(
                         val hiddenDownloadCounts = downloadManager.getDownloadCounts(
                             metrics.map { Manga.create().copy(id = it.id, source = it.source, title = it.title) },
                         )
+                        val hiddenCategoryIdSets = categoryIdSets(
+                            allHiddenIds,
+                            getCategories.awaitForMangas(allHiddenIds),
+                        )
                         val metricsById = metrics.associateBy { it.id }
                         cappedHiddenIdsByGroup.mapValues { (_, ids) ->
                             ids.mapNotNull { id ->
@@ -651,11 +631,33 @@ class DuplicateDetectionViewModel(
                                         it.chapterCount,
                                         it.readCount,
                                         hiddenDownloadCounts[it.id] ?: 0,
+                                        it.title,
+                                        hiddenCategoryIdSets.getValue(it.id),
                                     )
                                 }
                             }
                         }
                     }
+                }
+                val hiddenTailItems = truncatedGroupExtraItems.values.flatten()
+
+                val mangaCategoriesMap = getCategories.awaitForMangas(allMangaIds)
+                val mangaCategoryIdSets = categoryIdSets(allMangaIds, mangaCategoriesMap) +
+                    hiddenTailItems.associate { it.id to it.categoryIds }
+
+                // Cover sources of the whole selection set, not just the displayed page, so content-type
+                // and source-priority selection are correct beyond the materialized rows.
+                val allSourceIds = (
+                    allMangaItems.map { it.manga.source } +
+                        selectionGroups.flatten().map { it.source } +
+                        hiddenTailItems.map { it.source }
+                    ).distinct()
+                val novelSourceIds = allSourceIds.filter { sourceId ->
+                    sourceManager.getOrStub(sourceId).isNovelSource()
+                }.toSet()
+
+                val sourceTypeMap = allSourceIds.associateWith { sourceId ->
+                    classifySourceType(sourceId)
                 }
 
                 mutableState.update {
@@ -764,7 +766,8 @@ class DuplicateDetectionViewModel(
                     )
                 }
                 if (canIncludeHiddenTail) {
-                    materialized + (state.truncatedGroupExtraItems[key] ?: emptyList())
+                    materialized +
+                        state.truncatedGroupExtraItems[key].orEmpty().filter { it.passesHiddenTailFilters(state) }
                 } else {
                     materialized
                 }
@@ -773,14 +776,41 @@ class DuplicateDetectionViewModel(
                 visible
             } else {
                 // Groups dropped entirely by the total-group cap have no materialized rows at all,
-                // so they never show up in filteredDuplicateGroups above; their hidden tail IS the
-                // whole group.
+                // so they never show up in duplicateGroups. Their hidden tail IS the whole group,
+                // and search was never checked against it.
+                val query = state.searchQuery.lowercase()
                 val whollyHidden = state.truncatedGroupExtraItems
-                    .filterKeys { it !in state.filteredDuplicateGroups && it !in state.dismissedGroups }
+                    .filterKeys { it !in state.duplicateGroups && it !in state.dismissedGroups }
+                    .filter { (key, items) ->
+                        state.searchQuery.isBlank() ||
+                            key.lowercase().contains(query) ||
+                            items.any { it.title.lowercase().contains(query) }
+                    }
+                    .mapValues { (_, items) -> items.filter { it.passesHiddenTailFilters(state) } }
                     .values
+                    .filter { it.size >= 2 }
                 visible + whollyHidden
             }
         }
+    }
+
+    private fun SelItem.passesHiddenTailFilters(state: State): Boolean {
+        val contentTypePasses = when (state.contentType) {
+            ContentType.ALL -> true
+            ContentType.MANGA -> source !in state.novelSourceIds
+            ContentType.NOVEL -> source in state.novelSourceIds
+        }
+        if (!contentTypePasses) return false
+
+        if (state.selectedCategoryFilters.isEmpty() && state.excludedCategoryFilters.isEmpty()) return true
+
+        val passesInclude = state.selectedCategoryFilters.isEmpty() || when (state.categoryIncludeMode) {
+            CategoryIncludeMode.ANY -> categoryIds.any { it in state.selectedCategoryFilters }
+            CategoryIncludeMode.ALL -> state.selectedCategoryFilters.all { it in categoryIds }
+        }
+        val passesExclude = state.excludedCategoryFilters.isEmpty() ||
+            categoryIds.none { it in state.excludedCategoryFilters }
+        return passesInclude && passesExclude
     }
 
     fun setMatchMode(mode: DuplicateMatchMode) {
@@ -844,6 +874,12 @@ class DuplicateDetectionViewModel(
     }
 
     fun setApplyLibraryFilters(enabled: Boolean) {
+        val previous = state.value
+        // A scan run with library filters on skipped the hidden-tail hydration.
+        val hiddenTailMissing = !enabled &&
+            previous.applyLibraryFilters &&
+            previous.truncatedGroupExtraItems.isEmpty() &&
+            previous.allGroupIds.any { (key, ids) -> ids.size > (previous.duplicateGroups[key]?.size ?: 0) }
         mutableState.update { state ->
             state.copy(
                 applyLibraryFilters = enabled,
@@ -853,7 +889,7 @@ class DuplicateDetectionViewModel(
         }
         // Library filters bound the listing materialization and selectionGroups the same way
         // category filters do, so a change must reload rather than just recompute in-memory.
-        if (state.value.listingMode) loadDuplicates() else recomputeFiltered()
+        if (state.value.listingMode || hiddenTailMissing) loadDuplicates() else recomputeFiltered()
     }
 
     private fun TriState.toDbInt(): Long = when (this) {
@@ -1019,7 +1055,9 @@ class DuplicateDetectionViewModel(
         val snapshot = state.value
         val group = snapshot.filteredDuplicateGroups[groupTitle] ?: return
         val hiddenTailIds = if (snapshot.canIncludeHiddenTail) {
-            snapshot.truncatedGroupExtraItems[groupTitle]?.map { it.id } ?: emptyList()
+            snapshot.truncatedGroupExtraItems[groupTitle].orEmpty()
+                .filter { it.passesHiddenTailFilters(snapshot) }
+                .map { it.id }
         } else {
             emptyList()
         }
