@@ -1340,7 +1340,11 @@ class CustomNovelSource(
         val override = sourceBaseUrlOverride ?: effectiveRebaseUrl
         return SChapter.create().also { sourceChapter ->
             sourceChapter.copyFrom(chapter)
-            sourceChapter.url = toBaseSourceUrl(chapter.url, override) ?: chapter.url
+            sourceChapter.url = if (isOnOtherHost(chapter.url)) {
+                chapter.url
+            } else {
+                toBaseSourceUrl(chapter.url, override) ?: chapter.url
+            }
         }
     }
 
