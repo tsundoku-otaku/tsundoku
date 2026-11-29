@@ -30,6 +30,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Filter presets restore by filter name when a source changes its filters [@mrissaoussama](https://github.com/mrissaoussama) [#463](https://github.com/tsundoku-otaku/tsundoku/pull/463)
 - WebView TTS not prefetching the next chapter while the screen is off [@mrissaoussama](https://github.com/mrissaoussama) [#450](https://github.com/tsundoku-otaku/tsundoku/pull/450)
 - WebView TTS prefetches the next chapter with the screen off [@mrissaoussama](https://github.com/mrissaoussama) [#450](https://github.com/tsundoku-otaku/tsundoku/pull/450)
+- Slow regex replacement rules no longer freeze chapter loading [@mrissaoussama](https://github.com/mrissaoussama) [#452](https://github.com/tsundoku-otaku/tsundoku/pull/452)
 
 ### Other
 - Add link to Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#442](https://github.com/tsundoku-otaku/tsundoku/pull/442)
