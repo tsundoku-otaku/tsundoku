@@ -2178,6 +2178,13 @@ internal val ELEMENT_SELECTOR_JS = """
     }
 
     // Build the shortest selector segment that is unique among siblings.
+    // jsoup matches class names case-insensitively
+    function hasClassesCI(e, nodeName, cls) {
+        if (e.nodeName !== nodeName) return false;
+        const own = Array.from(e.classList).map(x => x.toLowerCase());
+        return cls.every(c => own.includes(c.toLowerCase()));
+    }
+
     function segmentFor(element) {
         let tag = element.nodeName.toLowerCase();
         let classes = cleanClasses(element);
@@ -2186,7 +2193,7 @@ internal val ELEMENT_SELECTOR_JS = """
         if (element.parentNode) {
             for (let c of classes) {
                 let sel = tag + '.' + CSS.escape(c);
-                let matches = Array.from(element.parentNode.children).filter(e => e.matches(sel));
+                let matches = Array.from(element.parentNode.children).filter(e => hasClassesCI(e, element.nodeName, [c]));
                 if (matches.length === 1) return sel;
             }
         }
@@ -2198,7 +2205,7 @@ internal val ELEMENT_SELECTOR_JS = """
         // Disambiguate with nth-of-type only when still ambiguous.
         if (element.parentNode) {
             let sameTag = Array.from(element.parentNode.children).filter(e => e.nodeName === element.nodeName);
-            if (sameTag.length > 1 && sameTag.filter(e => e.matches(tag)).length > 1) {
+            if (sameTag.length > 1 && sameTag.filter(e => hasClassesCI(e, element.nodeName, classes.slice(0, 2))).length > 1) {
                 tag += ':nth-of-type(' + (sameTag.indexOf(element) + 1) + ')';
             }
         }
@@ -2472,7 +2479,14 @@ internal val ELEMENT_SELECTOR_JS = """
         for (let cur = el; cur && cur !== item; cur = cur.parentElement) path.unshift(segmentFor(cur));
         const rel = path.join(' > ');
         // A same-named element nested deeper but earlier would win a plain descendant match.
-        try { if (!item.matches(rel) && item.querySelector(rel) === el) return rel; } catch (e) { return rel; }
+        try {
+            const clone = item.cloneNode(true);
+            const nodes = [item, ...item.querySelectorAll('*')];
+            const cloned = [clone, ...clone.querySelectorAll('*')];
+            cloned.forEach(n => { const c = n.getAttribute('class'); if (c) n.setAttribute('class', c.toLowerCase()); });
+            const relLower = rel.toLowerCase();
+            if (!clone.matches(relLower) && clone.querySelector(relLower) === cloned[nodes.indexOf(el)]) return rel;
+        } catch (e) { return rel; }
         return '> ' + rel;
     };
 
