@@ -527,4 +527,50 @@ class MassImportTokenizeLineTest {
         assertEquals(listOf("https://example.com/x"), MassImport.urlTokens("https://example.com/x),"))
         assertEquals(listOf("https://example.com/wiki/A_(B)."), MassImport.urlTokens("https://example.com/wiki/A_(B)."))
     }
+
+    @Test
+    fun `http url needs a host`() {
+        assertEquals(false, MassImport.isHttpUrl("https://:443/x"))
+        assertEquals(true, MassImport.isHttpUrl("https://a.example.com:443/x"))
+        assertEquals(true, MassImport.isHttpUrl("http://[::1]/x"))
+    }
+
+    @Test
+    fun `closed quoted field stays one url`() {
+        assertEquals(
+            listOf("https://a.example.com/x?u=1,https://b.example.com/y"),
+            MassImport.urlTokens("\"https://a.example.com/x?u=1,https://b.example.com/y\",\"Title\""),
+        )
+        assertEquals(
+            listOf("https://example.com/book?tag=a,"),
+            MassImport.urlTokens("\"https://example.com/book?tag=a,\",\"Title\""),
+        )
+    }
+
+    @Test
+    fun `slash before a scheme only nests on archive hosts`() {
+        assertEquals(
+            listOf("https://a.example.com/", "https://b.example.com/y"),
+            MassImport.urlTokens("https://a.example.com/https://b.example.com/y"),
+        )
+        assertEquals(
+            listOf("https://a.example.com/2020/", "https://b.example.com/y"),
+            MassImport.urlTokens("https://a.example.com/2020/https://b.example.com/y"),
+        )
+    }
+
+    @Test
+    fun `parenthesized comma in a later csv column stays in the url`() {
+        assertEquals(
+            listOf("https://example.com/wiki/A_(B,C)"),
+            MassImport.urlTokens("Title,https://example.com/wiki/A_(B,C),Author"),
+        )
+    }
+
+    @Test
+    fun `two absolute urls need the same path`() {
+        assertEquals(false, MassImport.storedUrlMatches("https://example.com/serial/book", "https://example.com/book"))
+        assertEquals(true, MassImport.storedUrlMatches("https://example.com/book/", "https://example.com/book"))
+        assertEquals(true, MassImport.storedUrlMatches("https://example.com/serial/book", "/book"))
+    }
 }

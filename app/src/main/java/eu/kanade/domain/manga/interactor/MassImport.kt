@@ -63,22 +63,25 @@ class MassImport(
         // Path segments archive services put before the archived URL (web.archive.org/web/2020/...).
         private val ARCHIVE_SEGMENT =
             Regex("\\d{1,14}(?:[a-z]{2}_)?|\\*|newest|oldest|timegate|timemap", RegexOption.IGNORE_CASE)
+        private val ARCHIVE_HOST =
+            Regex("(?:[\\w-]+\\.)*archive\\.(?:org|ph|today|is|li|vn|fo|md)", RegexOption.IGNORE_CASE)
 
         fun tokenizeLine(line: String): List<String> = scan(line, keepFields = true)
 
         fun storedUrlMatches(path: String, storedUrl: String): Boolean {
-            val (requestPath, requestQuery) = matchKey(path)
-            val (storedPath, storedQuery) = matchKey(storedUrl)
+            val (requestPath, requestQuery, requestAbsolute) = matchKey(path)
+            val (storedPath, storedQuery, storedAbsolute) = matchKey(storedUrl)
             if (requestPath.isEmpty() && requestQuery.isEmpty()) return false
             if (storedPath.isEmpty() && storedQuery.isEmpty()) return false
             // A slash inside a query value must not make a path-boundary match.
             if (requestQuery != storedQuery) return false
             if (requestPath == storedPath) return true
+            if (requestAbsolute && storedAbsolute) return false
             if (requestPath.isEmpty() || storedPath.isEmpty()) return false
             return requestPath.endsWith("/$storedPath") || storedPath.endsWith("/$requestPath")
         }
 
-        private fun matchKey(url: String): Pair<String, String> {
+        private fun matchKey(url: String): Triple<String, String, Boolean> {
             val trimmed = url.trim()
             val parsed = runCatching {
                 val uri = URI(trimmed)
@@ -87,7 +90,7 @@ class MassImport(
             val (path, query) = parsed ?: trimmed.substringBefore('#').let {
                 it.substringBefore('?') to it.substringAfter('?', "")
             }
-            return path.trim('/') to query
+            return Triple(path.trim('/'), query, parsed != null)
         }
 
         fun urlTokens(line: String): List<String> = scan(line, keepFields = false)
@@ -96,7 +99,7 @@ class MassImport(
             val bodyStart = schemeLength(token, 0)
             if (bodyStart == 0 || bodyStart == token.length) return false
             val c = token[bodyStart]
-            return c != '/' && c != '?' && c != '#'
+            return c.isLetterOrDigit() || c == '['
         }
 
         // Null for plain text such as CSV columns, which is not worth listing as invalid.
@@ -164,8 +167,9 @@ class MassImport(
             last = 0
             for (i in starts.indices) {
                 if (keepFields) addFields(line, last, starts[i], tokens)
-                val trimProse = prose && !isQuotedField(line, starts[i], ends[i])
-                val url = cleanUrl(line, starts[i], ends[i], line.getOrNull(starts[i] - 1) == '\'', trimProse)
+                val quoted = isQuotedField(line, starts[i], ends[i])
+                val singleQuoted = line.getOrNull(starts[i] - 1) == '\''
+                val url = cleanUrl(line, starts[i], ends[i], singleQuoted, prose && !quoted, quoted)
                 if (keepFields || isHttpUrl(url)) tokens += url
                 last = ends[i]
             }
@@ -183,7 +187,13 @@ class MassImport(
                 if (quote == null && c in LIST_SEPARATORS && separatorEndsUrl(line, c, i + 1, start, parenDepth)) {
                     return i
                 }
-                if (i > bodyStart && schemeLength(line, i) > 0 && !isEmbeddedScheme(line, bodyStart, i)) return i
+                if (i > bodyStart &&
+                    schemeLength(line, i) > 0 &&
+                    !isEmbeddedScheme(line, bodyStart, i) &&
+                    (quote == null || line[i - 1] !in LIST_SEPARATORS)
+                ) {
+                    return i
+                }
                 parenDepth = when (c) {
                     '?', '#' -> null
                     '(' -> parenDepth?.plus(1)
@@ -199,6 +209,8 @@ class MassImport(
             val prev = line[at - 1]
             if (prev in EMBEDDED_SCHEME_PREFIX) return true
             if (prev != '/') return false
+            val hostEnd = line.indexOf('/', bodyStart).takeIf { it in bodyStart until at } ?: return false
+            if (!ARCHIVE_HOST.matches(line.subSequence(bodyStart, hostEnd))) return false
             val segmentStart = line.lastIndexOf('/', at - 2) + 1
             if (segmentStart <= bodyStart) return true
             return ARCHIVE_SEGMENT.matches(line.subSequence(segmentStart, at - 1))
@@ -215,7 +227,7 @@ class MassImport(
             val n = line.getOrNull(next) ?: return true
             if (isBreak(n) || n in URL_TERMINATORS || n == '\'' || schemeLength(line, next) > 0) return true
             if (n == '_' || n == '%') return false
-            if (precedingSeparator(line, urlStart) == separator) return true
+            if (precedingSeparator(line, urlStart) == separator) return parenDepth == null || parenDepth == 0
             if (separator == ',' && parenDepth != null) return parenDepth == 0
             if (separator == '|' || n.isDigit()) return false
             for (j in next until line.length) {
@@ -238,7 +250,14 @@ class MassImport(
         private fun precedingSeparator(line: String, urlStart: Int): Char? =
             line.getOrNull(urlStart - 1)?.takeIf { it in LIST_SEPARATORS }
 
-        private fun cleanUrl(line: String, start: Int, end: Int, singleQuoted: Boolean, prose: Boolean): String {
+        private fun cleanUrl(
+            line: String,
+            start: Int,
+            end: Int,
+            singleQuoted: Boolean,
+            prose: Boolean,
+            quoted: Boolean,
+        ): String {
             val bodyStart = start + schemeLength(line, start)
             val opens = IntArray(OPENERS.length)
             val closes = IntArray(CLOSERS.length)
@@ -261,7 +280,7 @@ class MassImport(
                 val k = CLOSERS.indexOf(ch)
                 val o = OPENERS.indexOf(ch)
                 when {
-                    ch in LIST_SEPARATORS -> {}
+                    ch in LIST_SEPARATORS && !quoted -> {}
                     o >= 0 -> opens[o]--
                     prose && ch in SENTENCE_PUNCTUATION -> {}
                     ch in SENTENCE_PUNCTUATION && e - 2 >= bodyStart && unbalanced(line[e - 2], opens, closes) -> {}
@@ -352,7 +371,9 @@ class MassImport(
             val installed = sources.distinctBy { it.id }.flatMap { source ->
                 val candidates = favorites[source.id] ?: return@flatMap emptyList()
                 val path = extractPathFromUrl(url, getSourceBaseUrl(source), source)
-                candidates.filter { (_, stored) -> storedUrlMatches(path, stored) }.map { it.first }
+                val rawQuery = runCatching { URI(url).rawQuery }.getOrNull()
+                val key = if (rawQuery.isNullOrEmpty()) path else path.substringBefore('?') + "?" + rawQuery
+                candidates.filter { (_, stored) -> storedUrlMatches(key, stored) }.map { it.first }
             }
             val uninstalled = uninstalledByHost[urlHost]?.let { candidates ->
                 candidates.filter { (_, stored) -> storedUrlMatches(url, stored) }.map { it.first }
@@ -403,7 +424,7 @@ class MassImport(
         if (matchingSources.isEmpty()) {
             val urlHost = hostOf(url)
             if (urlHost == null || missingSourceHostLogCache.putIfAbsent(urlHost, true) == null) {
-                logcat(LogPriority.WARN) { "MassImport: No source match for $url host=$urlHost" }
+                logcat(LogPriority.WARN) { "MassImport: No source match for host=$urlHost" }
             }
             return null
         }
