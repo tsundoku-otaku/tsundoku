@@ -944,6 +944,7 @@ class BrowseSourceViewModel(
                 delete = { target -> target.entry?.let(localSource::deleteNovelEntry) == true },
                 cleanUp = { target ->
                     val updated = updateManga.await(MangaUpdate(id = target.item.id, favorite = false))
+                    if (updated) getLibraryManga.removeFromLibrary(target.item.id)
                     target.item.removeCovers(coverCache)
                     updated
                 },

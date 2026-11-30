@@ -1,5 +1,13 @@
 package tachiyomi.source.local
 
+import android.content.Context
+import com.hippo.unifile.UniFile
+import dev.icerock.moko.resources.StringResource
+import eu.kanade.tachiyomi.source.model.FilterList
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -10,6 +18,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.source.local.image.LocalNovelCoverManager
+import tachiyomi.source.local.io.LocalNovelSourceFileSystem
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.addSingleton
 import kotlin.coroutines.cancellation.CancellationException
 
 class LocalNovelEntryResolverTest {
@@ -309,15 +322,42 @@ class LocalNovelEntryResolverTest {
         assertNull(entryFor("Story", dir("Story"), file("Story#2.epub")))
     }
 
-    @Test
-    fun `a shared row stays unresolved although a search would list only one of its entries`() {
-        val all = listOf(Entry("Story.epub", false), Entry("Story.epub#draft.epub", false))
-        val browsable = browsableLocalNovelEntries(all, { it.name }, { it.isDirectory }) { true }
-        val searchResults = browsable.filter { it.name.orEmpty().contains("draft") }
-        assertEquals(1, searchResults.size)
+    /** The real Local novels source over a base folder holding [files]. */
+    private fun localNovelSource(vararg files: UniFile): LocalNovelSource {
+        val context = mockk<Context>()
+        every { context.stringResource(any<StringResource>()) } returns ""
+        Injekt.addSingleton<Context>(context)
+        Injekt.addSingleton(
+            mockk<LocalNovelSourceFileSystem> { every { getFilesInBaseDirectory() } returns files.toList() },
+        )
+        Injekt.addSingleton(mockk<LocalNovelCoverManager> { every { find(any()) } returns null })
+        return LocalNovelSource()
+    }
 
-        val entries = browsable.map { file(it.name.orEmpty()) }
-        assertNull(targetsFor(listOf("Story.epub"), entries).single().entry)
+    private fun looseFile(fileName: String, modified: Long) = mockk<UniFile> {
+        every { name } returns fileName
+        every { isDirectory } returns false
+        every { lastModified() } returns modified
+    }
+
+    @Test
+    fun `a shared row stays unresolved although search and Latest list only one of its entries`(): Unit = runBlocking {
+        mockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
+        try {
+            val source = localNovelSource(
+                looseFile("Story.epub", modified = 0L),
+                looseFile("Story.epub#draft.epub", modified = System.currentTimeMillis()),
+            )
+            val draftOnly = listOf("Story.epub#draft.epub")
+            assertEquals(draftOnly, source.getSearchManga(1, "draft", FilterList()).mangas.map { it.url })
+            assertEquals(draftOnly, source.getLatestUpdates(1).mangas.map { it.url })
+
+            val targets = targetsFor(listOf("Story.epub"), source.getBrowsableEntryRefs())
+
+            assertNull(targets.single().entry)
+        } finally {
+            unmockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
+        }
     }
 
     @Test
