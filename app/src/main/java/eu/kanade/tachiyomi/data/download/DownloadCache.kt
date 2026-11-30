@@ -579,7 +579,7 @@ class DownloadCache(
         }
 
         val (found, retry) = rootDownloadsDirMutex.withLock {
-            if (root !== rootDownloadsDir) return false
+            if (root !== rootDownloadsDir) return true
             val (unchecked, changedDuringScan) = newSources
                 .filter { root.checkedSourceDirs[it.id] != dirKey(it) }
                 .partition {
