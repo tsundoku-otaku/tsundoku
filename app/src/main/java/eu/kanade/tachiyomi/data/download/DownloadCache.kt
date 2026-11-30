@@ -115,6 +115,8 @@ class DownloadCache(
 
     private val rootDownloadsDirMutex = Mutex()
     private val removalCounts = HashMap<Long, Int>()
+    private val additionCounts = HashMap<Long, Int>()
+    private val indexMutex = Mutex()
     private var rootDownloadsDir = RootDirectory(storageManager.getDownloadsDirectory(), scanComplete = false)
 
     init {
@@ -306,6 +308,7 @@ class DownloadCache(
 
             // Save the chapter directory
             mangaDir.chapterDirs += chapterDirName
+            additionCounts[manga.source] = (additionCounts[manga.source] ?: 0) + 1
         }
 
         notifyChanges()
@@ -532,10 +535,15 @@ class DownloadCache(
         }
     }
 
-    private suspend fun indexNewSources(waitForSources: Boolean) {
+    private suspend fun indexNewSources(waitForSources: Boolean) = indexMutex.withLock {
+        var wait = waitForSources
+        while (indexNewSourcesOnce(wait)) wait = false
+    }
+
+    private suspend fun indexNewSourcesOnce(waitForSources: Boolean): Boolean {
         initJob.join()
         renewalJob?.join()
-        if (lastRenew == 0L) return
+        if (lastRenew == 0L) return false
 
         val sources = if (waitForSources) {
             withTimeoutOrNull(30.seconds) { getSources() } ?: currentSources()
@@ -543,14 +551,16 @@ class DownloadCache(
             currentSources()
         }
         var removalsAtStart = emptyMap<Long, Int?>()
+        var additionsAtStart = emptyMap<Long, Int?>()
         val (root, newSources, newSourceDirs) = rootDownloadsDirMutex.withLock {
             val root = rootDownloadsDir
             // An entry from addChapter alone is not a scan
             val newSources = sources.filter {
                 root.checkedSourceDirs[it.id] != dirKey(it) && !(it is StubSource && it.isInvalid)
             }
-            if (newSources.isEmpty()) return
+            if (newSources.isEmpty()) return false
             removalsAtStart = newSources.associate { it.id to removalCounts[it.id] }
+            additionsAtStart = newSources.associate { it.id to additionCounts[it.id] }
             val sourceMap = newSources.associate { dirKey(it) to it.id }
 
             val otherSourceUris = root.sourceDirs.filterKeys { it !in sourceMap.values }
@@ -569,24 +579,28 @@ class DownloadCache(
         }
 
         val (found, retry) = rootDownloadsDirMutex.withLock {
-            if (root !== rootDownloadsDir) return
-            val (unchecked, removedDuringScan) = newSources
+            if (root !== rootDownloadsDir) return false
+            val (unchecked, changedDuringScan) = newSources
                 .filter { root.checkedSourceDirs[it.id] != dirKey(it) }
-                .partition { removalCounts[it.id] == removalsAtStart[it.id] }
+                .partition {
+                    removalCounts[it.id] == removalsAtStart[it.id] &&
+                        (it.id !in root.checkedSourceDirs || additionCounts[it.id] == additionsAtStart[it.id])
+                }
             val uncheckedIds = unchecked.mapTo(HashSet()) { it.id }
             val scannedDirs = newSourceDirs.filterKeys { it in uncheckedIds }
             val renamed = unchecked.filter { it.id in root.checkedSourceDirs }.mapTo(HashSet()) { it.id }
-            renamed.forEach { id -> if (id !in scannedDirs) root.sourceDirs -= id }
+            val dropped = renamed.filter { it !in scannedDirs && it in root.sourceDirs }
+            root.sourceDirs -= dropped.toSet()
             scannedDirs.forEach { (id, scanned) ->
                 val partial = root.sourceDirs[id]
                 root.sourceDirs += id to if (partial == null || id in renamed) scanned else partial.mergedWith(scanned)
             }
             root.checkedSourceDirs = root.checkedSourceDirs + checkedDirs(unchecked)
-            scannedDirs.isNotEmpty() to removedDuringScan.isNotEmpty()
+            (scannedDirs.isNotEmpty() || dropped.isNotEmpty()) to changedDuringScan.isNotEmpty()
         }
 
         if (found) notifyChanges()
-        if (retry) indexNewSources(waitForSources = false)
+        return retry
     }
 
     private fun findSourceDirs(
