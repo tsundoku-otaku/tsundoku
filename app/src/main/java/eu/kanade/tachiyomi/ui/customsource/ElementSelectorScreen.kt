@@ -2472,7 +2472,7 @@ internal val ELEMENT_SELECTOR_JS = """
         for (let cur = el; cur && cur !== item; cur = cur.parentElement) path.unshift(segmentFor(cur));
         const rel = path.join(' > ');
         // A same-named element nested deeper but earlier would win a plain descendant match.
-        try { if (item.querySelector(rel) === el) return rel; } catch (e) { return rel; }
+        try { if (!item.matches(rel) && item.querySelector(rel) === el) return rel; } catch (e) { return rel; }
         return '> ' + rel;
     };
 
