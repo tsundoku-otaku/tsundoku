@@ -546,11 +546,11 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
     fun getLocalSourceDir(): android.net.Uri? = fileSystem.getBaseDirectory()?.uri
 
     /**
-     * Deletes the folder or single file that [mangaUrl] resolves to in the base folder.
+     * Deletes the folder or single file in the base folder whose name is exactly [mangaUrl].
      * Returns false if no such entry exists or it could not be deleted.
      */
     fun deleteNovelEntry(mangaUrl: String): Boolean =
-        resolveNovelEntry(mangaUrl)?.delete() == true
+        findLocalNovelEntryByName(mangaUrl, fileSystem.getFilesInBaseDirectory()) { it.name }?.delete() == true
 
     fun findCoverUri(mangaUrl: String): String? =
         coverManager.find(mangaUrl)?.uri?.toString()

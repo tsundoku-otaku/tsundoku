@@ -16,6 +16,27 @@ class LocalNovelEntryResolverTest {
     private fun resolve(url: String, list: List<Entry> = entries) =
         resolveLocalNovelEntry(url, list, { it.name }, { it.isDirectory })
 
+    private fun resolveForDelete(url: String, list: List<Entry> = entries) =
+        findLocalNovelEntryByName(url, list) { it.name }
+
+    @Test
+    fun `deletion finds a novel folder and a single file by exact name`() {
+        assertEquals(folder, resolveForDelete("Folder Tale"))
+        assertEquals(epub, resolveForDelete("Lantern Harbor.epub"))
+    }
+
+    @Test
+    fun `deletion of a missing folder never falls back to a file with the same name`() {
+        val sameStem = Entry("Story.epub", isDirectory = false)
+        assertNull(resolveForDelete("Story", listOf(sameStem)))
+    }
+
+    @Test
+    fun `deletion requires the exact case`() {
+        assertNull(resolveForDelete("lantern harbor.epub"))
+        assertNull(resolveForDelete("folder tale"))
+    }
+
     @Test
     fun `resolves a novel folder by its exact name`() {
         assertEquals(folder, resolve("Folder Tale"))
@@ -54,6 +75,7 @@ class LocalNovelEntryResolverTest {
         val nested = listOf(Entry("..", true), Entry(".", true), Entry("", false), epub)
         listOf("..", ".", "", "../Lantern Harbor.epub", "Folder Tale/Chapter 01.epub", "a\\b", "/").forEach {
             assertNull(resolve(it, nested), "url '$it' must not resolve")
+            assertNull(resolveForDelete(it, nested), "url '$it' must not resolve for deletion")
         }
     }
 
