@@ -68,8 +68,9 @@ class MassImport(
 
         fun tokenizeLine(line: String): List<String> = scan(line, keepFields = true)
 
-        fun storedUrlMatches(path: String, storedUrl: String): Boolean {
-            val (requestPath, requestQuery, requestAbsolute) = matchKey(path)
+        fun storedUrlMatches(path: String, storedUrl: String, absoluteRequest: Boolean = false): Boolean {
+            val (requestPath, requestQuery, parsedAbsolute) = matchKey(path)
+            val requestAbsolute = absoluteRequest || parsedAbsolute
             val (storedPath, storedQuery, storedAbsolute) = matchKey(storedUrl)
             if (requestPath.isEmpty() && requestQuery.isEmpty()) return false
             if (storedPath.isEmpty() && storedQuery.isEmpty()) return false
@@ -373,7 +374,7 @@ class MassImport(
                 val path = extractPathFromUrl(url, getSourceBaseUrl(source), source)
                 val rawQuery = runCatching { URI(url).rawQuery }.getOrNull()
                 val key = if (rawQuery.isNullOrEmpty()) path else path.substringBefore('?') + "?" + rawQuery
-                candidates.filter { (_, stored) -> storedUrlMatches(key, stored) }.map { it.first }
+                candidates.filter { (_, stored) -> storedUrlMatches(key, stored, absoluteRequest = true) }.map { it.first }
             }
             val uninstalled = uninstalledByHost[urlHost]?.let { candidates ->
                 candidates.filter { (_, stored) -> storedUrlMatches(url, stored) }.map { it.first }
