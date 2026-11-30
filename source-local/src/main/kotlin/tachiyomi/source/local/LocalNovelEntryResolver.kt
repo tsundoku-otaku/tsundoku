@@ -37,18 +37,34 @@ private fun isPlainChildName(url: String): Boolean =
 class LocalNovelDeleteResult<T>(val deleted: List<T>, val failed: List<T>)
 
 /**
- * Deletes every item with [delete]. An item whose delete returns false or throws is reported in
- * [LocalNovelDeleteResult.failed] and the remaining items are still processed.
+ * Deletes every item with [delete] and, right after an item's own delete succeeds, runs [cleanUp] for it before
+ * the next item is deleted. [cleanUp] is skipped for an item whose delete fails.
+ *
+ * An item whose delete or cleanup returns false or throws is reported in [LocalNovelDeleteResult.failed] and the
+ * remaining items are still processed. [onCleanUpFailure] is told about each failed cleanup, with the exception
+ * if one was thrown.
  */
-inline fun <T> deleteLocalNovelEntries(items: Collection<T>, delete: (T) -> Boolean): LocalNovelDeleteResult<T> {
+inline fun <T> deleteLocalNovelEntries(
+    items: Collection<T>,
+    delete: (T) -> Boolean,
+    cleanUp: (T) -> Boolean,
+    onCleanUpFailure: (T, Exception?) -> Unit = { _, _ -> },
+): LocalNovelDeleteResult<T> {
     val deleted = mutableListOf<T>()
     val failed = mutableListOf<T>()
     items.forEach { item ->
-        val success = try {
+        val removed = try {
             delete(item)
         } catch (_: Exception) {
             false
         }
+        val success = removed &&
+            try {
+                cleanUp(item).also { cleaned -> if (!cleaned) onCleanUpFailure(item, null) }
+            } catch (e: Exception) {
+                onCleanUpFailure(item, e)
+                false
+            }
         if (success) deleted.add(item) else failed.add(item)
     }
     return LocalNovelDeleteResult(deleted, failed)

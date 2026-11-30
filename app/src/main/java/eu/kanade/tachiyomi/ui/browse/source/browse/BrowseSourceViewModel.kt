@@ -917,17 +917,21 @@ class BrowseSourceViewModel(
     fun deleteLocalNovels(mangas: Set<Manga>, onComplete: (deleted: Int, failed: Int) -> Unit = { _, _ -> }) {
         val localSource = source as? LocalNovelSource ?: return
         viewModelScope.launchIO {
-            val result = deleteLocalNovelEntries(mangas) { manga -> localSource.deleteNovelEntry(manga.url) }
-            result.deleted.forEach { manga ->
-                try {
-                    updateManga.await(MangaUpdate(id = manga.id, favorite = false))
+            val result = deleteLocalNovelEntries(
+                items = mangas,
+                delete = { manga -> localSource.deleteNovelEntry(manga.url) },
+                cleanUp = { manga ->
+                    val updated = updateManga.await(MangaUpdate(id = manga.id, favorite = false))
                     manga.removeCovers(coverCache)
-                } catch (e: Exception) {
+                    updated
+                },
+                onCleanUpFailure = { manga, e ->
                     logcat(LogPriority.WARN) {
-                        "Failed to update library entry for deleted novel ${manga.url}: ${e.message}"
+                        "Failed to update library entry for deleted novel ${manga.url}: " +
+                            (e?.message ?: "update was not applied")
                     }
-                }
-            }
+                },
+            )
             clearSelection()
             setDialog(null)
             refreshBrowseResults()

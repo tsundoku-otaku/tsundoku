@@ -86,21 +86,76 @@ class LocalNovelEntryResolverTest {
 
     @Test
     fun `delete reports successes and failures separately and keeps going`() {
-        val result = deleteLocalNovelEntries(listOf("a", "b", "c", "d")) {
-            when (it) {
-                "a" -> true
-                "b" -> false
-                "c" -> error("permission denied")
-                else -> true
-            }
-        }
+        val result = deleteLocalNovelEntries(
+            items = listOf("a", "b", "c", "d"),
+            delete = {
+                when (it) {
+                    "a" -> true
+                    "b" -> false
+                    "c" -> error("permission denied")
+                    else -> true
+                }
+            },
+            cleanUp = { true },
+        )
         assertEquals(listOf("a", "d"), result.deleted)
         assertEquals(listOf("b", "c"), result.failed)
     }
 
     @Test
+    fun `a cleanup that returns false or throws counts as a failure and keeps going`() {
+        val reported = mutableListOf<Pair<String, String?>>()
+        val result = deleteLocalNovelEntries(
+            items = listOf("a", "b", "c", "d"),
+            delete = { true },
+            cleanUp = {
+                when (it) {
+                    "b" -> false
+                    "c" -> error("database is locked")
+                    else -> true
+                }
+            },
+            onCleanUpFailure = { item, e -> reported.add(item to e?.message) },
+        )
+        assertEquals(listOf("a", "d"), result.deleted)
+        assertEquals(listOf("b", "c"), result.failed)
+        assertEquals(listOf("b" to null, "c" to "database is locked"), reported)
+    }
+
+    @Test
+    fun `cleanup does not run after a failed delete`() {
+        val cleaned = mutableListOf<String>()
+        val reported = mutableListOf<String>()
+        deleteLocalNovelEntries(
+            items = listOf("a", "b", "c"),
+            delete = {
+                when (it) {
+                    "a" -> false
+                    "b" -> error("permission denied")
+                    else -> true
+                }
+            },
+            cleanUp = { cleaned.add(it) },
+            onCleanUpFailure = { item, _ -> reported.add(item) },
+        )
+        assertEquals(listOf("c"), cleaned)
+        assertEquals(emptyList<String>(), reported)
+    }
+
+    @Test
+    fun `each item is cleaned up before the next item is deleted`() {
+        val steps = mutableListOf<String>()
+        deleteLocalNovelEntries(
+            items = listOf("a", "b"),
+            delete = { steps.add("delete $it") },
+            cleanUp = { steps.add("clean $it") },
+        )
+        assertEquals(listOf("delete a", "clean a", "delete b", "clean b"), steps)
+    }
+
+    @Test
     fun `delete of nothing succeeds with empty result`() {
-        val result = deleteLocalNovelEntries(emptyList<String>()) { true }
+        val result = deleteLocalNovelEntries(emptyList<String>(), delete = { true }, cleanUp = { true })
         assertEquals(0, result.deleted.size)
         assertEquals(0, result.failed.size)
     }
