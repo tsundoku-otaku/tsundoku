@@ -959,13 +959,15 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         )
         if (rawPath.isEmpty()) throw IllegalStateException("Could not extract a path from URL")
 
-        val normalizedPath = massImportInteractor.normalizeUrl(rawPath)
+        val normalizedPath = NovelPageFilter.collapseDuplicatePrefix(massImportInteractor.normalizeUrl(rawPath))
 
         var finalUrl = normalizedPath
         val resolvedManga = resolveDeeplinkManga(source, url, deeplinkResolver, FETCH_TIMEOUT_MS)
         val resolvedUrl = resolvedManga?.let { runCatching { it.url }.getOrNull() }
         if (!resolvedUrl.isNullOrEmpty()) {
             finalUrl = eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, resolvedUrl)
+        } else if (NovelPageFilter.isNotNovelPage(normalizedPath)) {
+            throw IllegalStateException("Not a novel page: $url")
         }
 
         val existingManga = getMangaByUrlAndSourceId.await(finalUrl, source.id)
