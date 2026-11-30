@@ -68,6 +68,18 @@ class SelectorUrlAlgorithmsTest {
     }
 
     @Test
+    fun `deriveSearchUrl prefers a whole parameter value over path text`() {
+        assertEquals(
+            "https://fiction.org/search?q={query}",
+            deriveSearchUrl("https://fiction.org/search?q=a", "https://fiction.org", "a"),
+        )
+        assertEquals(
+            "https://fiction.org/search/{query}/page/1",
+            deriveSearchUrl("https://fiction.org/search/a/page/1", "https://fiction.org", "a"),
+        )
+    }
+
+    @Test
     fun `deriveSearchUrl ignores the query inside the host`() {
         assertEquals(
             "https://novelsite.com/search?q={query}",

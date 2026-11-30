@@ -2617,11 +2617,19 @@ internal fun deriveSearchUrl(url: String, baseUrl: String, userQuery: String): S
     // The host can contain the search word too.
     val schemeEnd = url.indexOf("://").let { if (it < 0) 0 else it + 3 }
     val pathStart = url.indexOfAny(charArrayOf('/', '?', '#'), schemeEnd).let { if (it < 0) url.length else it }
+    fun template(idx: Int, length: Int) = url.substring(0, idx) + "{query}" + url.substring(idx + length)
+    for (candidate in candidates) {
+        val escaped = Regex.escape(candidate)
+        Regex("[?&][^=&#]*=($escaped)(?=[&#]|$)", RegexOption.IGNORE_CASE).find(url, pathStart)?.let {
+            return template(it.groups[1]!!.range.first, candidate.length)
+        }
+        Regex("/($escaped)(?=[/?#]|$)", RegexOption.IGNORE_CASE).find(url, pathStart)?.let {
+            return template(it.groups[1]!!.range.first, candidate.length)
+        }
+    }
     for (candidate in candidates) {
         val idx = url.indexOf(candidate, pathStart, ignoreCase = true)
-        if (idx >= 0) {
-            return url.substring(0, idx) + "{query}" + url.substring(idx + candidate.length)
-        }
+        if (idx >= 0) return template(idx, candidate.length)
     }
     return null
 }
