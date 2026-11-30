@@ -1,8 +1,16 @@
 package tachiyomi.source.local
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.coroutines.cancellation.CancellationException
 
 class LocalNovelEntryResolverTest {
 
@@ -85,7 +93,7 @@ class LocalNovelEntryResolverTest {
     }
 
     @Test
-    fun `delete reports successes and failures separately and keeps going`() {
+    fun `delete reports successes and failures separately and keeps going`(): Unit = runBlocking {
         val result = deleteLocalNovelEntries(
             items = listOf("a", "b", "c", "d"),
             delete = {
@@ -103,7 +111,7 @@ class LocalNovelEntryResolverTest {
     }
 
     @Test
-    fun `a cleanup that returns false or throws counts as a failure and keeps going`() {
+    fun `a cleanup that returns false or throws counts as a failure and keeps going`(): Unit = runBlocking {
         val reported = mutableListOf<Pair<String, String?>>()
         val result = deleteLocalNovelEntries(
             items = listOf("a", "b", "c", "d"),
@@ -123,7 +131,7 @@ class LocalNovelEntryResolverTest {
     }
 
     @Test
-    fun `cleanup does not run after a failed delete`() {
+    fun `cleanup does not run after a failed delete`(): Unit = runBlocking {
         val cleaned = mutableListOf<String>()
         val reported = mutableListOf<String>()
         deleteLocalNovelEntries(
@@ -143,7 +151,7 @@ class LocalNovelEntryResolverTest {
     }
 
     @Test
-    fun `each item is cleaned up before the next item is deleted`() {
+    fun `each item is cleaned up before the next item is deleted`(): Unit = runBlocking {
         val steps = mutableListOf<String>()
         deleteLocalNovelEntries(
             items = listOf("a", "b"),
@@ -153,8 +161,115 @@ class LocalNovelEntryResolverTest {
         assertEquals(listOf("delete a", "clean a", "delete b", "clean b"), steps)
     }
 
+    /** What a cancelled run did: the steps taken, the failures reported and what the call threw. */
+    private class CancelledRun(val steps: List<String>, val reported: List<String>, val thrown: Throwable?)
+
+    /**
+     * Runs a deletion of `a`, `b`, `c` in its own coroutine, which [beforeStart], [onDelete] or [onCleanUp] can cancel.
+     * Each cleanup suspends after [onCleanUp], as a database update does, and only records "cleaned" if it gets
+     * past that point.
+     */
+    private fun runCancelled(
+        beforeStart: (cancel: () -> Unit) -> Unit = {},
+        onDelete: (item: String, cancel: () -> Unit) -> Unit = { _, _ -> },
+        onCleanUp: (item: String, cancel: () -> Unit) -> Unit = { _, _ -> },
+    ): CancelledRun = runBlocking {
+        val steps = mutableListOf<String>()
+        val reported = mutableListOf<String>()
+        var thrown: Throwable? = null
+        coroutineScope {
+            launch {
+                val job = currentCoroutineContext().job
+                val cancel = { job.cancel() }
+                beforeStart(cancel)
+                try {
+                    deleteLocalNovelEntries(
+                        items = listOf("a", "b", "c"),
+                        delete = {
+                            steps.add("delete $it")
+                            onDelete(it, cancel)
+                            true
+                        },
+                        cleanUp = {
+                            onCleanUp(it, cancel)
+                            delay(1)
+                            steps.add("cleaned $it")
+                        },
+                        onCleanUpFailure = { item, _ -> reported.add(item) },
+                    )
+                    steps.add("returned")
+                } catch (e: Throwable) {
+                    thrown = e
+                    throw e
+                }
+            }
+        }
+        CancelledRun(steps, reported, thrown)
+    }
+
+    private fun assertStoppedByCancellation(run: CancelledRun, vararg steps: String) {
+        assertEquals(steps.toList(), run.steps)
+        assertEquals(emptyList<String>(), run.reported)
+        assertTrue(run.thrown is CancellationException, "expected a cancellation, got ${run.thrown}")
+    }
+
     @Test
-    fun `delete of nothing succeeds with empty result`() {
+    fun `nothing is deleted once already cancelled`() {
+        val run = runCancelled(beforeStart = { cancel -> cancel() })
+        assertStoppedByCancellation(run)
+    }
+
+    @Test
+    fun `cancelling during a delete still cleans up that item and deletes nothing further`() {
+        val run = runCancelled(onDelete = { item, cancel -> if (item == "b") cancel() })
+        assertStoppedByCancellation(run, "delete a", "cleaned a", "delete b", "cleaned b")
+    }
+
+    @Test
+    fun `cancelling during a cleanup lets it finish and deletes nothing further`() {
+        val run = runCancelled(onCleanUp = { item, cancel -> if (item == "a") cancel() })
+        assertStoppedByCancellation(run, "delete a", "cleaned a")
+    }
+
+    @Test
+    fun `cancelling during the last cleanup is still rethrown`() {
+        val run = runCancelled(onCleanUp = { item, cancel -> if (item == "c") cancel() })
+        assertStoppedByCancellation(
+            run,
+            "delete a",
+            "cleaned a",
+            "delete b",
+            "cleaned b",
+            "delete c",
+            "cleaned c",
+        )
+    }
+
+    @Test
+    fun `a cancellation thrown by delete or cleanup is rethrown, not counted as a failure`(): Unit = runBlocking {
+        val reported = mutableListOf<String>()
+        val deleted = mutableListOf<String>()
+        listOf("delete", "cleanup").forEach { failing ->
+            val thrown = runCatching {
+                deleteLocalNovelEntries(
+                    items = listOf("a", "b"),
+                    delete = {
+                        deleted.add(it)
+                        if (failing == "delete") throw CancellationException("stop")
+                        true
+                    },
+                    cleanUp = { throw CancellationException("stop") },
+                    onCleanUpFailure = { item, _ -> reported.add(item) },
+                )
+            }.exceptionOrNull()
+            assertTrue(thrown is CancellationException, "$failing: expected a cancellation, got $thrown")
+        }
+        assertEquals(listOf("a", "a"), deleted)
+        assertEquals(emptyList<String>(), reported)
+    }
+
+    @Test
+    fun `delete of nothing succeeds with empty result`(): Unit = runBlocking {
         val result = deleteLocalNovelEntries(emptyList<String>(), delete = { true }, cleanUp = { true })
         assertEquals(0, result.deleted.size)
         assertEquals(0, result.failed.size)
