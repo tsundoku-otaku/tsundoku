@@ -86,10 +86,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             0L
         }
 
-        var novelEntries = fileSystem.getFilesInBaseDirectory()
-            .filterNot { it.name.orEmpty().startsWith('.') }
-            .filter { it.isDirectory || isChapterSupported(it) }
-            .distinctBy { it.name.orEmpty() }
+        var novelEntries = getBrowsableEntries()
             .filter {
                 val displayTitle = if (it.isDirectory) it.name.orEmpty() else it.nameWithoutExtension.orEmpty()
                 if (lastModifiedLimit == 0L && query.isBlank()) {
@@ -545,12 +542,21 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     fun getLocalSourceDir(): android.net.Uri? = fileSystem.getBaseDirectory()?.uri
 
+    /** The entries listed for browsing, without any search or "Latest" filter. */
+    fun getBrowsableEntryRefs(): List<LocalNovelEntryRef> =
+        getBrowsableEntries().map { LocalNovelEntryRef(it.name.orEmpty(), it.isDirectory) }
+
     /**
-     * Deletes the folder or single file in the base folder whose name is exactly [mangaUrl].
-     * Returns false if no such entry exists or it could not be deleted.
+     * Deletes the folder or single file in the base folder whose name is exactly that of [entry] and whose kind
+     * is unchanged. Returns false if no such entry exists or it could not be deleted.
      */
-    fun deleteNovelEntry(mangaUrl: String): Boolean =
-        findLocalNovelEntryByName(mangaUrl, fileSystem.getFilesInBaseDirectory()) { it.name }?.delete() == true
+    fun deleteNovelEntry(entry: LocalNovelEntryRef): Boolean =
+        findLocalNovelEntryToDelete(
+            target = entry,
+            entries = fileSystem.getFilesInBaseDirectory(),
+            nameOf = { it.name },
+            isDirectory = { it.isDirectory },
+        )?.delete() == true
 
     fun findCoverUri(mangaUrl: String): String? =
         coverManager.find(mangaUrl)?.uri?.toString()
@@ -580,6 +586,14 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             "xhtml",
         )
     }
+
+    private fun getBrowsableEntries(): List<UniFile> =
+        browsableLocalNovelEntries(
+            entries = fileSystem.getFilesInBaseDirectory(),
+            nameOf = { it.name },
+            isDirectory = { it.isDirectory },
+            isSupportedFile = ::isChapterSupported,
+        )
 
     private fun resolveNovelEntry(url: String): UniFile? {
         return resolveLocalNovelEntry(

@@ -66,8 +66,10 @@ import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
+import tachiyomi.source.local.LocalNovelDeleteTarget
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.deleteLocalNovelEntries
+import tachiyomi.source.local.resolveLocalNovelDeleteTargets
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
@@ -731,7 +733,7 @@ class BrowseSourceViewModel(
         ) : Dialog
         data class Migrate(val target: Manga, val current: Manga) : Dialog
         data class BulkAddLocalNovels(val categories: List<Category>) : Dialog
-        data class ConfirmDeleteLocalNovels(val mangas: Set<Manga>) : Dialog
+        data class ConfirmDeleteLocalNovels(val targets: List<LocalNovelDeleteTarget<Manga>>) : Dialog
     }
 
     // Translation
@@ -914,20 +916,40 @@ class BrowseSourceViewModel(
         }
     }
 
-    fun deleteLocalNovels(mangas: Set<Manga>, onComplete: (deleted: Int, failed: Int) -> Unit = { _, _ -> }) {
+    /**
+     * Works out which folder or file each selected row stands for, then asks the user to confirm deleting those.
+     */
+    fun showDeleteLocalNovelsDialog() {
+        val localSource = source as? LocalNovelSource ?: return
+        val selection = state.value.selection
+        viewModelScope.launchIO {
+            val targets = resolveLocalNovelDeleteTargets(
+                items = selection,
+                urlOf = { it.url },
+                browsableEntries = localSource.getBrowsableEntryRefs(),
+                rewrite = ::normalizeUrlForLookup,
+            )
+            setDialog(Dialog.ConfirmDeleteLocalNovels(targets))
+        }
+    }
+
+    fun deleteLocalNovels(
+        targets: List<LocalNovelDeleteTarget<Manga>>,
+        onComplete: (deleted: Int, failed: Int) -> Unit = { _, _ -> },
+    ) {
         val localSource = source as? LocalNovelSource ?: return
         viewModelScope.launchIO {
             val result = deleteLocalNovelEntries(
-                items = mangas,
-                delete = { manga -> localSource.deleteNovelEntry(manga.url) },
-                cleanUp = { manga ->
-                    val updated = updateManga.await(MangaUpdate(id = manga.id, favorite = false))
-                    manga.removeCovers(coverCache)
+                items = targets,
+                delete = { target -> target.entry?.let(localSource::deleteNovelEntry) == true },
+                cleanUp = { target ->
+                    val updated = updateManga.await(MangaUpdate(id = target.item.id, favorite = false))
+                    target.item.removeCovers(coverCache)
                     updated
                 },
-                onCleanUpFailure = { manga, e ->
+                onCleanUpFailure = { target, e ->
                     logcat(LogPriority.WARN) {
-                        "Failed to update library entry for deleted novel ${manga.url}: " +
+                        "Failed to update library entry for deleted novel ${target.entry?.name}: " +
                             (e?.message ?: "update was not applied")
                     }
                 },

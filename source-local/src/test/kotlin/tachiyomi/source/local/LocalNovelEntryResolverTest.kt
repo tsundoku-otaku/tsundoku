@@ -268,6 +268,158 @@ class LocalNovelEntryResolverTest {
         assertEquals(emptyList<String>(), reported)
     }
 
+    /** Stands in for the rewrite the browse list applies to entry names: trim, drop a trailing "/", cut at "#". */
+    private val browseRewrite: (String) -> String = { it.trim().trimEnd('/').substringBefore('#') }
+
+    private fun file(name: String) = LocalNovelEntryRef(name, isDirectory = false)
+
+    private fun dir(name: String) = LocalNovelEntryRef(name, isDirectory = true)
+
+    private fun targetsFor(rowUrls: List<String>, entries: List<LocalNovelEntryRef>) =
+        resolveLocalNovelDeleteTargets(rowUrls, { it }, entries, browseRewrite)
+
+    private fun entryFor(rowUrl: String, vararg entries: LocalNovelEntryRef) =
+        targetsFor(listOf(rowUrl), entries.toList()).single().entry
+
+    @Test
+    fun `a row with an ordinary name stands for that entry`() {
+        val tale = dir("Folder Tale")
+        val harbor = file("Lantern Harbor.epub")
+        assertEquals(harbor, entryFor("Lantern Harbor.epub", tale, harbor))
+        assertEquals(tale, entryFor("Folder Tale", tale, harbor))
+    }
+
+    @Test
+    fun `a row for a lone name containing a hash stands for that file`() {
+        val numbered = file("Lantern Harbor #2.epub")
+        assertEquals(numbered, entryFor("Lantern Harbor ", numbered, file("Moss.epub")))
+    }
+
+    @Test
+    fun `a row for a lone name with edge spaces stands for that entry`() {
+        val leading = file(" Quartz Road.epub")
+        val trailing = dir("Moss Tale ")
+        assertEquals(leading, entryFor("Quartz Road.epub", leading, file("Moss.epub")))
+        assertEquals(trailing, entryFor("Moss Tale", trailing))
+    }
+
+    @Test
+    fun `a row shared by two entries stands for neither`() {
+        assertNull(entryFor("Story.epub", file("Story.epub"), file("Story.epub#draft.epub")))
+        assertNull(entryFor("Story", dir("Story"), file("Story#2.epub")))
+    }
+
+    @Test
+    fun `a shared row stays unresolved although a search would list only one of its entries`() {
+        val all = listOf(Entry("Story.epub", false), Entry("Story.epub#draft.epub", false))
+        val browsable = browsableLocalNovelEntries(all, { it.name }, { it.isDirectory }) { true }
+        val searchResults = browsable.filter { it.name.orEmpty().contains("draft") }
+        assertEquals(1, searchResults.size)
+
+        val entries = browsable.map { file(it.name.orEmpty()) }
+        assertNull(targetsFor(listOf("Story.epub"), entries).single().entry)
+    }
+
+    @Test
+    fun `a row that no entry is rewritten to stands for nothing`() {
+        assertNull(entryFor("Story", file("Story.epub"), file("Lantern Harbor.epub")))
+        assertNull(entryFor("Story"))
+    }
+
+    @Test
+    fun `each selected row is resolved on its own`() {
+        val targets = targetsFor(
+            rowUrls = listOf("Story.epub", "Moss.epub", "Gone.epub"),
+            entries = listOf(file("Story.epub"), file("Story.epub#draft.epub"), file("Moss.epub")),
+        )
+        assertEquals(listOf(null, file("Moss.epub"), null), targets.map { it.entry })
+        assertEquals(listOf("Story.epub", "Moss.epub", "Gone.epub"), targets.map { it.item })
+    }
+
+    @Test
+    fun `browsable entries leave out hidden entries and unsupported files but keep every folder`() {
+        val hidden = Entry(".Story.epub", isDirectory = false)
+        val hiddenFolder = Entry(".trash", isDirectory = true)
+        val unsupported = Entry("Story#notes.pdf", isDirectory = false)
+        val all = listOf(folder, hidden, hiddenFolder, unsupported, epub)
+        val browsable = browsableLocalNovelEntries(all, { it.name }, { it.isDirectory }) {
+            it.name.orEmpty().endsWith(".epub")
+        }
+        assertEquals(listOf(folder, epub), browsable)
+    }
+
+    /**
+     * Resolves the rows against [folder] as the Delete chip does, applies [whileConfirming] to the folder, then
+     * confirms. Returns the rows that could not be deleted.
+     */
+    private fun deleteRows(
+        rowUrls: List<String>,
+        folder: MutableList<LocalNovelEntryRef>,
+        whileConfirming: MutableList<LocalNovelEntryRef>.() -> Unit,
+    ): List<String> = runBlocking {
+        val targets = targetsFor(rowUrls, folder.toList())
+        folder.whileConfirming()
+        deleteLocalNovelEntries(
+            items = targets,
+            delete = { target ->
+                val found = target.entry?.let { entry ->
+                    findLocalNovelEntryToDelete(entry, folder, { it.name }, { it.isDirectory })
+                }
+                found != null && folder.remove(found)
+            },
+            cleanUp = { true },
+        ).failed.map { it.item }
+    }
+
+    @Test
+    fun `nothing else is deleted when one entry of a shared row vanishes during the confirmation`() {
+        val folder = mutableListOf(dir("Story"), file("Story#2.epub"))
+        val failed = deleteRows(listOf("Story"), folder) { remove(dir("Story")) }
+        assertEquals(listOf(file("Story#2.epub")), folder)
+        assertEquals(listOf("Story"), failed)
+    }
+
+    @Test
+    fun `nothing else is deleted when the resolved entry vanishes during the confirmation`() {
+        val folder = mutableListOf(file("Story#2.epub"))
+        val failed = deleteRows(listOf("Story"), folder) {
+            clear()
+            add(file("Story#3.epub"))
+        }
+        assertEquals(listOf(file("Story#3.epub")), folder)
+        assertEquals(listOf("Story"), failed)
+    }
+
+    @Test
+    fun `a folder replaced by a same-named file during the confirmation is not deleted`() {
+        val folder = mutableListOf(dir("Story"))
+        val failed = deleteRows(listOf("Story"), folder) {
+            clear()
+            add(file("Story"))
+        }
+        assertEquals(listOf(file("Story")), folder)
+        assertEquals(listOf("Story"), failed)
+    }
+
+    @Test
+    fun `a file replaced by a same-named folder during the confirmation is not deleted`() {
+        val folder = mutableListOf(file("Moss.epub"))
+        val failed = deleteRows(listOf("Moss.epub"), folder) {
+            clear()
+            add(dir("Moss.epub"))
+        }
+        assertEquals(listOf(dir("Moss.epub")), folder)
+        assertEquals(listOf("Moss.epub"), failed)
+    }
+
+    @Test
+    fun `confirming deletes exactly the resolved entry even if another now shares its row`() {
+        val folder = mutableListOf(file("Story#2.epub"))
+        val failed = deleteRows(listOf("Story"), folder) { add(0, dir("Story")) }
+        assertEquals(listOf(dir("Story")), folder)
+        assertEquals(emptyList<String>(), failed)
+    }
+
     @Test
     fun `delete of nothing succeeds with empty result`(): Unit = runBlocking {
         val result = deleteLocalNovelEntries(emptyList<String>(), delete = { true }, cleanUp = { true })
