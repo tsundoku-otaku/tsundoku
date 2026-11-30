@@ -129,7 +129,13 @@ class DownloadCache(
                         }
                         // Legacy caches only list fully scanned sources
                         val diskCache = if (stored.scanComplete == null) {
-                            RootDirectory(stored.dir, stored.sourceDirs, stored.sourceDirs.keys, scanComplete = true)
+                            RootDirectory(
+                                stored.dir,
+                                stored.sourceDirs,
+                                stored.sourceDirs.mapNotNull { (id, dir) -> dir.dir?.name?.let { id to it.lowercase() } }
+                                    .toMap(),
+                                scanComplete = true,
+                            )
                         } else {
                             stored
                         }
@@ -158,10 +164,10 @@ class DownloadCache(
         // A stub gaining its name only changes the stub table
         merge(
             sourceManager.sources
-                .map { sources -> sources.filterIsInstance<CatalogueSource>().mapTo(HashSet()) { it.id } }
+                .map { sources -> sources.filterIsInstance<CatalogueSource>().associate { it.id to dirKey(it) } }
                 .distinctUntilChanged(),
             stubSourceRepository.subscribeAll()
-                .map { stubs -> stubs.filterNot { it.isInvalid }.mapTo(HashSet()) { it.id } }
+                .map { stubs -> stubs.filterNot { it.isInvalid }.associate { it.id to dirKey(it) } }
                 .distinctUntilChanged(),
         )
             .debounce(1.seconds)
@@ -480,7 +486,7 @@ class DownloadCache(
                     .map { sourceDir -> async { scanSourceDir(sourceDir) } }
                     .awaitAll()
 
-                updatedRootDir.checkedSourceIds = checkedIds(sources)
+                updatedRootDir.checkedSourceDirs = checkedDirs(sources)
                 publishIfCurrent(startGeneration) { rootDownloadsDir = updatedRootDir }
             }
 
@@ -509,8 +515,10 @@ class DownloadCache(
     }
 
     // A nameless stub has no folder name, so its real source still needs a scan
-    private fun checkedIds(sources: List<Source>): Set<Long> =
-        sources.filterNot { it is StubSource && it.isInvalid }.mapTo(HashSet()) { it.id }
+    private fun checkedDirs(sources: List<Source>): Map<Long, String> =
+        sources.filterNot { it is StubSource && it.isInvalid }.associate { it.id to dirKey(it) }
+
+    private fun dirKey(source: Source): String = provider.getSourceDirName(source).lowercase()
 
     private suspend fun indexNewSourcesSafely(waitForSources: Boolean = true): Boolean {
         return try {
@@ -538,10 +546,12 @@ class DownloadCache(
         val (root, newSources, newSourceDirs) = rootDownloadsDirMutex.withLock {
             val root = rootDownloadsDir
             // An entry from addChapter alone is not a scan
-            val newSources = sources.filter { it.id !in root.checkedSourceIds && !(it is StubSource && it.isInvalid) }
+            val newSources = sources.filter {
+                root.checkedSourceDirs[it.id] != dirKey(it) && !(it is StubSource && it.isInvalid)
+            }
             if (newSources.isEmpty()) return
             removalsAtStart = newSources.associate { it.id to removalCounts[it.id] }
-            val sourceMap = newSources.associate { provider.getSourceDirName(it).lowercase() to it.id }
+            val sourceMap = newSources.associate { dirKey(it) to it.id }
 
             val otherSourceUris = root.sourceDirs.filterKeys { it !in sourceMap.values }
                 .values.mapNotNullTo(HashSet()) { it.dir?.uri }
@@ -561,15 +571,17 @@ class DownloadCache(
         val (found, retry) = rootDownloadsDirMutex.withLock {
             if (root !== rootDownloadsDir) return
             val (unchecked, removedDuringScan) = newSources
-                .filter { it.id !in root.checkedSourceIds }
+                .filter { root.checkedSourceDirs[it.id] != dirKey(it) }
                 .partition { removalCounts[it.id] == removalsAtStart[it.id] }
             val uncheckedIds = unchecked.mapTo(HashSet()) { it.id }
             val scannedDirs = newSourceDirs.filterKeys { it in uncheckedIds }
+            val renamed = unchecked.filter { it.id in root.checkedSourceDirs }.mapTo(HashSet()) { it.id }
+            renamed.forEach { id -> if (id !in scannedDirs) root.sourceDirs -= id }
             scannedDirs.forEach { (id, scanned) ->
                 val partial = root.sourceDirs[id]
-                root.sourceDirs += id to if (partial == null) scanned else partial.mergedWith(scanned)
+                root.sourceDirs += id to if (partial == null || id in renamed) scanned else partial.mergedWith(scanned)
             }
-            root.checkedSourceIds = root.checkedSourceIds + checkedIds(unchecked)
+            root.checkedSourceDirs = root.checkedSourceDirs + checkedDirs(unchecked)
             scannedDirs.isNotEmpty() to removedDuringScan.isNotEmpty()
         }
 
@@ -679,7 +691,7 @@ private class RootDirectory(
     val dir: UniFile?,
     var sourceDirs: Map<Long, SourceDirectory> = mapOf(),
     // Sources whose folder was looked for, found or not
-    var checkedSourceIds: Set<Long> = emptySet(),
+    var checkedSourceDirs: Map<Long, String> = emptyMap(),
     // Null in legacy caches
     val scanComplete: Boolean? = null,
 )
