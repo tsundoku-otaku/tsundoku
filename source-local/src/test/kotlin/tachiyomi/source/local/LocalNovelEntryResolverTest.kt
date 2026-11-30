@@ -15,6 +15,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -26,6 +27,57 @@ import uy.kohesive.injekt.api.addSingleton
 import kotlin.coroutines.cancellation.CancellationException
 
 class LocalNovelEntryResolverTest {
+
+    private companion object {
+        val baseFolder = mutableListOf<UniFile>()
+        val context = mockk<Context>()
+
+        init {
+            Injekt.addSingleton<Context>(context)
+            Injekt.addSingleton(
+                mockk<LocalNovelSourceFileSystem> {
+                    every { getFilesInBaseDirectory() } answers { baseFolder.toList() }
+                },
+            )
+            Injekt.addSingleton(mockk<LocalNovelCoverManager> { every { find(any()) } returns null })
+        }
+    }
+
+    private val deleteCalls = mutableListOf<UniFile>()
+
+    /** The real Local novels source over a base folder holding [children]. */
+    private fun localNovelSource(vararg children: UniFile): LocalNovelSource {
+        setBaseFolder(*children)
+        mockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
+        return try {
+            every { context.stringResource(any<StringResource>()) } returns ""
+            LocalNovelSource()
+        } finally {
+            unmockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
+        }
+    }
+
+    private fun setBaseFolder(vararg children: UniFile) {
+        baseFolder.clear()
+        baseFolder.addAll(children)
+    }
+
+    private fun child(
+        childName: String,
+        directory: Boolean = false,
+        modified: Long = 0L,
+        deletable: Boolean = true,
+    ): UniFile {
+        val child = mockk<UniFile>()
+        every { child.name } returns childName
+        every { child.isDirectory } returns directory
+        every { child.lastModified() } returns modified
+        every { child.delete() } answers {
+            deleteCalls.add(child)
+            deletable && baseFolder.remove(child)
+        }
+        return child
+    }
 
     private data class Entry(val name: String?, val isDirectory: Boolean)
 
@@ -41,21 +93,38 @@ class LocalNovelEntryResolverTest {
         findLocalNovelEntryByName(url, list) { it.name }
 
     @Test
-    fun `deletion finds a novel folder and a single file by exact name`() {
-        assertEquals(folder, resolveForDelete("Folder Tale"))
-        assertEquals(epub, resolveForDelete("Lantern Harbor.epub"))
-    }
+    fun `deletion removes exactly the listed folder or file`() {
+        val tale = child("Folder Tale", directory = true)
+        val harbor = child("Lantern Harbor.epub")
+        val moss = child("Moss and Ember.epub")
+        val source = localNovelSource(tale, harbor, moss)
+        val refs = source.getBrowsableEntryRefs().associateBy { it.name }
 
-    @Test
-    fun `deletion of a missing folder never falls back to a file with the same name`() {
-        val sameStem = Entry("Story.epub", isDirectory = false)
-        assertNull(resolveForDelete("Story", listOf(sameStem)))
+        assertTrue(source.deleteNovelEntry(refs.getValue("Folder Tale")))
+        assertTrue(source.deleteNovelEntry(refs.getValue("Lantern Harbor.epub")))
+
+        assertEquals(listOf(tale, harbor), deleteCalls)
     }
 
     @Test
     fun `deletion requires the exact case`() {
-        assertNull(resolveForDelete("lantern harbor.epub"))
-        assertNull(resolveForDelete("folder tale"))
+        val source = localNovelSource(child("Lantern Harbor.epub"), child("Folder Tale", directory = true))
+        val refs = source.getBrowsableEntryRefs()
+        setBaseFolder(child("lantern harbor.epub"), child("folder tale", directory = true))
+
+        refs.forEach { assertFalse(source.deleteNovelEntry(it), "'${it.name}' must not be deleted") }
+
+        assertEquals(emptyList<UniFile>(), deleteCalls)
+    }
+
+    @Test
+    fun `deletion reports an entry that could not be deleted`() {
+        val locked = child("Lantern Harbor.epub", deletable = false)
+        val source = localNovelSource(locked)
+
+        assertFalse(source.deleteNovelEntry(source.getBrowsableEntryRefs().single()))
+
+        assertEquals(listOf(locked), deleteCalls)
     }
 
     @Test
@@ -322,42 +391,19 @@ class LocalNovelEntryResolverTest {
         assertNull(entryFor("Story", dir("Story"), file("Story#2.epub")))
     }
 
-    /** The real Local novels source over a base folder holding [files]. */
-    private fun localNovelSource(vararg files: UniFile): LocalNovelSource {
-        val context = mockk<Context>()
-        every { context.stringResource(any<StringResource>()) } returns ""
-        Injekt.addSingleton<Context>(context)
-        Injekt.addSingleton(
-            mockk<LocalNovelSourceFileSystem> { every { getFilesInBaseDirectory() } returns files.toList() },
-        )
-        Injekt.addSingleton(mockk<LocalNovelCoverManager> { every { find(any()) } returns null })
-        return LocalNovelSource()
-    }
-
-    private fun looseFile(fileName: String, modified: Long) = mockk<UniFile> {
-        every { name } returns fileName
-        every { isDirectory } returns false
-        every { lastModified() } returns modified
-    }
-
     @Test
     fun `a shared row stays unresolved although search and Latest list only one of its entries`(): Unit = runBlocking {
-        mockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
-        try {
-            val source = localNovelSource(
-                looseFile("Story.epub", modified = 0L),
-                looseFile("Story.epub#draft.epub", modified = System.currentTimeMillis()),
-            )
-            val draftOnly = listOf("Story.epub#draft.epub")
-            assertEquals(draftOnly, source.getSearchManga(1, "draft", FilterList()).mangas.map { it.url })
-            assertEquals(draftOnly, source.getLatestUpdates(1).mangas.map { it.url })
+        val source = localNovelSource(
+            child("Story.epub"),
+            child("Story.epub#draft.epub", modified = System.currentTimeMillis()),
+        )
+        val draftOnly = listOf("Story.epub#draft.epub")
+        assertEquals(draftOnly, source.getSearchManga(1, "draft", FilterList()).mangas.map { it.url })
+        assertEquals(draftOnly, source.getLatestUpdates(1).mangas.map { it.url })
 
-            val targets = targetsFor(listOf("Story.epub"), source.getBrowsableEntryRefs())
+        val targets = targetsFor(listOf("Story.epub"), source.getBrowsableEntryRefs())
 
-            assertNull(targets.single().entry)
-        } finally {
-            unmockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
-        }
+        assertNull(targets.single().entry)
     }
 
     @Test
@@ -389,74 +435,88 @@ class LocalNovelEntryResolverTest {
     }
 
     /**
-     * Resolves the rows against [folder] as the Delete chip does, applies [whileConfirming] to the folder, then
-     * confirms. Returns the rows that could not be deleted.
+     * Resolves the rows against the listing of [source] as the Delete chip does, applies [whileConfirming] to the
+     * base folder, then confirms. Returns the rows that could not be deleted.
      */
     private fun deleteRows(
+        source: LocalNovelSource,
         rowUrls: List<String>,
-        folder: MutableList<LocalNovelEntryRef>,
-        whileConfirming: MutableList<LocalNovelEntryRef>.() -> Unit,
+        whileConfirming: () -> Unit,
     ): List<String> = runBlocking {
-        val targets = targetsFor(rowUrls, folder.toList())
-        folder.whileConfirming()
+        val targets = targetsFor(rowUrls, source.getBrowsableEntryRefs())
+        whileConfirming()
         deleteLocalNovelEntries(
             items = targets,
-            delete = { target ->
-                val found = target.entry?.let { entry ->
-                    findLocalNovelEntryToDelete(entry, folder, { it.name }, { it.isDirectory })
-                }
-                found != null && folder.remove(found)
-            },
+            delete = { target -> target.entry?.let(source::deleteNovelEntry) == true },
             cleanUp = { true },
         ).failed.map { it.item }
     }
 
     @Test
+    fun `a same-stem file is not deleted when the selected folder vanishes during the confirmation`() {
+        val story = child("Story", directory = true)
+        val sameStem = child("Story.epub")
+        val source = localNovelSource(story, sameStem)
+
+        val failed = deleteRows(source, listOf("Story")) { setBaseFolder(sameStem) }
+
+        assertEquals(emptyList<UniFile>(), deleteCalls)
+        assertEquals(listOf("Story"), failed)
+    }
+
+    @Test
     fun `nothing else is deleted when one entry of a shared row vanishes during the confirmation`() {
-        val folder = mutableListOf(dir("Story"), file("Story#2.epub"))
-        val failed = deleteRows(listOf("Story"), folder) { remove(dir("Story")) }
-        assertEquals(listOf(file("Story#2.epub")), folder)
+        val numbered = child("Story#2.epub")
+        val source = localNovelSource(child("Story", directory = true), numbered)
+
+        val failed = deleteRows(source, listOf("Story")) { setBaseFolder(numbered) }
+
+        assertEquals(emptyList<UniFile>(), deleteCalls)
         assertEquals(listOf("Story"), failed)
     }
 
     @Test
     fun `nothing else is deleted when the resolved entry vanishes during the confirmation`() {
-        val folder = mutableListOf(file("Story#2.epub"))
-        val failed = deleteRows(listOf("Story"), folder) {
-            clear()
-            add(file("Story#3.epub"))
-        }
-        assertEquals(listOf(file("Story#3.epub")), folder)
+        val source = localNovelSource(child("Story#2.epub"))
+
+        val failed = deleteRows(source, listOf("Story")) { setBaseFolder(child("Story#3.epub")) }
+
+        assertEquals(emptyList<UniFile>(), deleteCalls)
         assertEquals(listOf("Story"), failed)
     }
 
     @Test
     fun `a folder replaced by a same-named file during the confirmation is not deleted`() {
-        val folder = mutableListOf(dir("Story"))
-        val failed = deleteRows(listOf("Story"), folder) {
-            clear()
-            add(file("Story"))
-        }
-        assertEquals(listOf(file("Story")), folder)
+        val source = localNovelSource(child("Story", directory = true))
+
+        val failed = deleteRows(source, listOf("Story")) { setBaseFolder(child("Story")) }
+
+        assertEquals(emptyList<UniFile>(), deleteCalls)
         assertEquals(listOf("Story"), failed)
     }
 
     @Test
     fun `a file replaced by a same-named folder during the confirmation is not deleted`() {
-        val folder = mutableListOf(file("Moss.epub"))
-        val failed = deleteRows(listOf("Moss.epub"), folder) {
-            clear()
-            add(dir("Moss.epub"))
+        val source = localNovelSource(child("Moss.epub"))
+
+        val failed = deleteRows(source, listOf("Moss.epub")) {
+            setBaseFolder(child("Moss.epub", directory = true))
         }
-        assertEquals(listOf(dir("Moss.epub")), folder)
+
+        assertEquals(emptyList<UniFile>(), deleteCalls)
         assertEquals(listOf("Moss.epub"), failed)
     }
 
     @Test
     fun `confirming deletes exactly the resolved entry even if another now shares its row`() {
-        val folder = mutableListOf(file("Story#2.epub"))
-        val failed = deleteRows(listOf("Story"), folder) { add(0, dir("Story")) }
-        assertEquals(listOf(dir("Story")), folder)
+        val numbered = child("Story#2.epub")
+        val source = localNovelSource(numbered)
+
+        val failed = deleteRows(source, listOf("Story")) {
+            setBaseFolder(child("Story", directory = true), numbered)
+        }
+
+        assertEquals(listOf(numbered), deleteCalls)
         assertEquals(emptyList<String>(), failed)
     }
 
