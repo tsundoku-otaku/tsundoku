@@ -1218,15 +1218,21 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         preferences = preferences,
         localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
         host = object : TextViewNarration.Host {
-            override fun highlight(chapterId: Long, text: String, searchFrom: Int): Int {
-                val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return -1
-                if (!loaded.isLoaded || !loaded.isTextSet) return -1
-                val fullText = loaded.block.fullText ?: return -1
-                val match = findNarrationText(fullText, text, searchFrom) ?: findNarrationText(fullText, text, 0)
-                    ?: return -1
+            override fun locate(chapterId: Long, texts: List<String?>): List<IntRange?>? {
+                val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return null
+                if (!loaded.isLoaded || !loaded.isTextSet) return null
+                val fullText = loaded.block.fullText ?: return null
+                var from = 0
+                return texts.map { text ->
+                    text?.let { findNarrationText(fullText, it, from) }?.also { from = it.last + 1 }
+                }
+            }
+
+            override fun highlight(chapterId: Long, range: IntRange) {
+                val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return
+                if (!loaded.isLoaded || !loaded.isTextSet) return
                 clearTtsSpansInLoadedChapters()
-                highlightRange(loaded.block, match.first, match.last + 1)
-                return match.last + 1
+                highlightRange(loaded.block, range.first, range.last + 1)
             }
 
             override fun clearHighlight() = clearAllTtsHighlights()
@@ -1250,13 +1256,14 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         return loadedChapters.getOrNull(currentChapterIndex) ?: loadedChapters.firstOrNull()
     }
 
-    private fun startNarration(target: LoadedChapter? = currentNarrationTarget()) {
+    private fun startNarration(target: LoadedChapter? = currentNarrationTarget(), startOffset: Int? = null) {
         target ?: return
         currentChapterIndex = loadedChapters.indexOf(target).coerceAtLeast(0)
         narration.play(
             chapterId = target.chapter.chapter.id ?: return,
             chapterUrl = target.chapter.chapter.url,
             html = target.chapter.pages?.firstOrNull()?.text,
+            startOffset = startOffset,
         )
     }
 
@@ -1284,13 +1291,26 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     private fun useNarration(): Boolean = preferences.novelNarrationPreferred.get() && isNarrationAvailable()
 
-    /** Flips between narration and text to speech, ending any running session. Returns the new preference. */
+    /** Flips between narration and TTS, continuing a running session from its sentence. Returns the new preference. */
     fun toggleNarrationMode(): Boolean {
-        if (isTtsActive()) stopTts()
+        val location = when {
+            narration.sessionActive -> narration.currentLocation
+            isTtsActive() -> ttsController.ttsPlaybackChapterId?.let { id ->
+                ttsController.currentCharOffset()?.let { id to it }
+            }
+            else -> null
+        }
+        val wasActive = isTtsActive()
+        if (wasActive) stopTts()
         val preferred = !preferences.novelNarrationPreferred.get()
         preferences.novelNarrationPreferred.set(preferred)
+        if (wasActive) {
+            val loaded = location?.let { (id, _) -> loadedChapters.firstOrNull { it.chapter.chapter.id == id } }
+            if (location != null && loaded != null) startReadingAt(loaded, location.second) else startTts()
+        }
         return preferred
     }
+
     private fun loadNextChapterForTts(anchorChapterIndex: Int = currentChapterIndex) {
         logcat(LogPriority.DEBUG) {
             "TTS: Auto-loading next chapter ts=${System.currentTimeMillis()} ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex} ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
@@ -1691,11 +1711,19 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun startTtsFromPoint(point: Pair<Float, Int>?) {
+        syncCurrentChapterIndexWithCurrentPage()
+        val pointTarget = point?.let { (x, y) -> loadedChapters.firstNotNullOfOrNull { locateText(it, y, x) } }
+        val target = pointTarget?.first ?: loadedChapters.getOrNull(currentChapterIndex) ?: loadedChapters.firstOrNull()
+        val offset = pointTarget?.second ?: target?.let { locateText(it, scrollView.scrollY, null)?.second }
+        startReadingAt(target, offset, point)
+    }
+
+    private fun startReadingAt(target: LoadedChapter?, offset: Int?, point: Pair<Float, Int>? = null) {
         ttsStartGeneration++
         pendingTtsStart = null
         pendingTtsHandoffAfterPrefetch = false
         if (useNarration()) {
-            startNarration()
+            startNarration(target ?: currentNarrationTarget(), offset)
             return
         }
         ttsController.ensureInitialized()
@@ -1708,9 +1736,6 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         }
         ttsController.pendingStartRequest = null
         ttsController.isTtsAutoPlay = true
-        syncCurrentChapterIndexWithCurrentPage()
-        val pointTarget = point?.let { (x, y) -> loadedChapters.firstNotNullOfOrNull { locateText(it, y, x) } }
-        val target = pointTarget?.first ?: loadedChapters.getOrNull(currentChapterIndex) ?: loadedChapters.firstOrNull()
         val text = target?.block?.fullText
         if (target == null || text.isNullOrEmpty()) {
             // Chapter text not rendered yet; defer to onChapterTextSet rather than no-op.
@@ -1719,9 +1744,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         currentChapterIndex = loadedChapters.indexOf(target)
-        val offset = pointTarget?.second ?: locateText(target, scrollView.scrollY, null)?.second ?: 0
         logcat(LogPriority.DEBUG) { "TTS: Starting at offset $offset" }
-        ttsController.startCharOffset = offset
+        ttsController.startCharOffset = offset ?: 0
         ttsController.speak(text, chapterIndex = currentChapterIndex, chapterId = target.chapter.chapter.id)
     }
 

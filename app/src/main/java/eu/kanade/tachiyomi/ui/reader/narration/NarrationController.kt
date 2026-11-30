@@ -42,6 +42,7 @@ class NarrationController(
     private var pollJob: Job? = null
     private var loadJob: Job? = null
     private var playWhenLoaded = false
+    private var startParWhenLoaded: Int? = null
 
     var currentPar: Int = -1
         private set
@@ -75,7 +76,8 @@ class NarrationController(
         release()
         val timeline = NarrationTimeline(overlay.pars)
         if (timeline.pars.isEmpty()) return
-        val start = startPar.coerceIn(timeline.pars.indices)
+        startParWhenLoaded = startPar.coerceIn(timeline.pars.indices)
+        this.timeline = timeline
 
         loadJob = scope.launch {
             val items = try {
@@ -90,7 +92,8 @@ class NarrationController(
                 return@launch
             }
 
-            this@NarrationController.timeline = timeline
+            val start = startParWhenLoaded ?: 0
+            startParWhenLoaded = null
             val exo = ExoPlayer.Builder(context)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -144,8 +147,13 @@ class NarrationController(
     fun seekToPar(parIndex: Int) {
         val timeline = timeline ?: return
         val target = parIndex.coerceIn(timeline.pars.indices)
+        val loaded = player
+        if (loaded == null) {
+            startParWhenLoaded = target
+            return
+        }
         val (segment, position) = timeline.seekTarget(target)
-        player?.seekTo(segment, position)
+        loaded.seekTo(segment, position)
         publishPar(target)
     }
 
@@ -173,6 +181,7 @@ class NarrationController(
         }
         player = null
         timeline = null
+        startParWhenLoaded = null
         currentPar = -1
     }
 

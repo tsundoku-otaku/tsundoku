@@ -87,6 +87,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
+import org.json.JSONArray
 import org.json.JSONObject
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
@@ -121,11 +122,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             })()
         """
 
-        // Index of the first TTS paragraph on the current page that reaches below y, or the first visible one
-        // when y is null.
+        // Index of the first TTS paragraph (or id of the first overlay fragment when ids is given) on the
+        // current page that reaches below y, or the first visible one when y is null.
         const val READING_TARGET_JS = """
-            function(x, y) {
+            function(x, y, ids) {
                 var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
+                var targets = ids
+                    ? ids.map(function(id) { return document.getElementById(id); }).filter(Boolean)
+                    : paragraphs;
                 var vh = window.innerHeight || document.documentElement.clientHeight;
                 var vw = window.innerWidth || document.documentElement.clientWidth;
                 function hit(el) {
@@ -139,10 +143,38 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     }
                     return false;
                 }
+                for (var i = 0; i < targets.length; i++) {
+                    if (hit(targets[i])) return ids ? targets[i].id : i;
+                }
+                return ids ? null : 0;
+            }
+        """
+
+        const val FRAGMENT_TO_PARAGRAPH_JS = """
+            function(id) {
+                var anchor = document.getElementById(id);
+                if (!anchor) return 0;
+                var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
                 for (var i = 0; i < paragraphs.length; i++) {
-                    if (hit(paragraphs[i])) return i;
+                    var el = paragraphs[i];
+                    if (el === anchor || el.contains(anchor) || anchor.contains(el) ||
+                        (anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) return i;
                 }
                 return 0;
+            }
+        """
+
+        const val PARAGRAPH_TO_FRAGMENT_JS = """
+            function(index, ids) {
+                var el = $TTS_COLLECT_PARAGRAPHS_JS[index];
+                if (!el) return null;
+                for (var i = 0; i < ids.length; i++) {
+                    var f = document.getElementById(ids[i]);
+                    if (!f) continue;
+                    if (f === el || el.contains(f) || f.contains(el) ||
+                        (el.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING)) return ids[i];
+                }
+                return null;
             }
         """
 
@@ -435,8 +467,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         TtsController.StartRequest.NORMAL -> startTts()
                         TtsController.StartRequest.VIEWPORT -> {
                             val point = pendingTtsPoint
+                            val paragraph = pendingTtsParagraph
                             pendingTtsPoint = null
-                            readFromPoint(point?.first, point?.second)
+                            pendingTtsParagraph = null
+                            readFromPoint(point?.first, point?.second, paragraph)
                         }
                         null -> {}
                     }
@@ -3628,6 +3662,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private var pendingTtsPoint: Pair<Float, Float>? = null
+    private var pendingTtsParagraph: Int? = null
 
     private fun ensureTtsInitialized() {
         ttsController.ensureInitialized()
@@ -3813,11 +3848,34 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     fun isNarrationPreferred(): Boolean = preferences.novelNarrationPreferred.get()
 
-    /** Flips between narration and text to speech, ending any running session. Returns the new preference. */
+    /** Flips between narration and TTS, continuing a running session from its paragraph. Returns the new preference. */
     fun toggleNarrationMode(): Boolean {
-        if (isTtsActive()) stopTts()
         val preferred = !preferences.novelNarrationPreferred.get()
         preferences.novelNarrationPreferred.set(preferred)
+        if (!isTtsActive()) return preferred
+
+        val fragmentId = if (narration.sessionActive) narration.currentFragmentId else null
+        val paragraph = if (narration.sessionActive) null else ttsController.getParagraphProgress().first
+        when {
+            narration.useNarration && paragraph != null -> {
+                val ids = JSONArray(narration.fragmentIds)
+                evaluateJavascriptSafe("($PARAGRAPH_TO_FRAGMENT_JS)($paragraph, $ids);") { raw ->
+                    stopTts()
+                    val id = unescapeJsResult(raw).takeIf { it.isNotBlank() && it != "null" }
+                    if (id != null) narration.playFrom(id) else narration.play()
+                }
+            }
+            !narration.useNarration && fragmentId != null -> {
+                evaluateJavascriptSafe("($FRAGMENT_TO_PARAGRAPH_JS)(${JSONObject.quote(fragmentId)});") { raw ->
+                    stopTts()
+                    readFromPoint(null, null, raw.trim('"').toIntOrNull() ?: 0)
+                }
+            }
+            else -> {
+                stopTts()
+                startTts()
+            }
+        }
         return preferred
     }
 
@@ -3858,9 +3916,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         readFromPoint((windowX - origin[0]) / scale, (windowY - origin[1]) / scale)
     }
 
-    private fun readFromPoint(x: Float?, y: Float?) {
+    private fun readFromPoint(x: Float?, y: Float?, paragraph: Int? = null) {
         if (narration.useNarration) {
-            narration.play()
+            val ids = JSONArray(narration.fragmentIds)
+            evaluateJavascriptSafe("($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"}, $ids);") { raw ->
+                val id = unescapeJsResult(raw).takeIf { it.isNotBlank() && it != "null" }
+                if (id != null) narration.playFrom(id) else narration.play()
+            }
             return
         }
         ensureTtsInitialized()
@@ -3869,6 +3931,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             logcat(LogPriority.WARN) { "TTS (WebView): Not initialized yet" }
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             pendingTtsPoint = if (x != null && y != null) x to y else null
+            pendingTtsParagraph = paragraph
             return
         }
 
@@ -3880,7 +3943,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             return
         }
-        evaluateJavascriptSafe("($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"});") { rawIndex ->
+        if (paragraph != null) {
+            speakFromParagraph(paragraph)
+            return
+        }
+        evaluateJavascriptSafe("($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"}, null);") { rawIndex ->
             speakFromParagraph(rawIndex.trim('"').toIntOrNull() ?: 0)
         }
     }

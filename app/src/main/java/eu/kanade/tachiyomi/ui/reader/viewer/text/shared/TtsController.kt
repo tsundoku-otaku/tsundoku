@@ -297,6 +297,12 @@ class TtsController(
         speakChunksFrom(target)
     }
 
+    fun currentCharOffset(): Int? {
+        if (ttsChunks.isEmpty()) return null
+        val current = if (ttsPaused) ttsResumeChunkIndex else ttsCurrentChunkIndex
+        return ttsChunkStartOffsets.getOrNull(current.coerceIn(0, ttsChunks.size - 1))
+    }
+
     fun isSpeaking(): Boolean = ttsInitialized && tts?.isSpeaking == true
     fun isPaused(): Boolean = ttsPaused
     fun isStarting(): Boolean =

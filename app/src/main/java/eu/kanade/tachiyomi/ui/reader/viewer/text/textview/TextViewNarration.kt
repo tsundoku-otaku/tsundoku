@@ -21,8 +21,9 @@ internal class TextViewNarration(
 ) {
 
     interface Host {
-        /** Highlights [text] in chapter [chapterId] at or after [searchFrom]; returns where the match ends, or -1. */
-        fun highlight(chapterId: Long, text: String, searchFrom: Int): Int
+        /** Ranges of [texts] in the rendered text of [chapterId], matched in order, or null if it is not rendered. */
+        fun locate(chapterId: Long, texts: List<String?>): List<IntRange?>?
+        fun highlight(chapterId: Long, range: IntRange)
         fun clearHighlight()
         fun onChapterEnded()
         fun onSessionChanged()
@@ -31,9 +32,8 @@ internal class TextViewNarration(
     private val infoCache = HashMap<String, LocalNovelSource.NarrationInfo?>()
     private var controller: NarrationController? = null
     private var boundChapterId: Long? = null
-    private var fragmentTexts: Map<String, String> = emptyMap()
-    private var searchFrom = 0
-    private var lastParIndex = -1
+    private var parTexts: List<String?> = emptyList()
+    private var parRanges: List<IntRange?>? = null
     private var playToken = 0
 
     var sessionActive = false
@@ -54,12 +54,22 @@ internal class TextViewNarration(
 
     fun isAvailable(chapterUrl: String): Boolean = infoCache[chapterUrl] != null
 
-    /** Starts (or resumes) narrating [chapterId], binding a player to it first when needed. */
-    fun play(chapterId: Long, chapterUrl: String, html: String?) {
+    /** Offset in the rendered text of the bound chapter where the current par starts. */
+    val currentLocation: Pair<Long, Int>?
+        get() {
+            val chapterId = boundChapterId ?: return null
+            val par = controller?.currentPar?.takeIf { it >= 0 } ?: return null
+            val start = ranges()?.getOrNull(par)?.first ?: return null
+            return chapterId to start
+        }
+
+    /** Starts narrating [chapterId], from the par at or after [startOffset] in the rendered text when given. */
+    fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null) {
         val token = ++playToken
         val bound = controller
         if (bound != null && boundChapterId == chapterId) {
             sessionActive = true
+            startOffset?.let { parAt(it) }?.let(bound::seekToPar)
             bound.play()
             host.onSessionChanged()
             return
@@ -77,16 +87,16 @@ internal class TextViewNarration(
             if (token != playToken || !sessionActive) return@launch
             releaseController()
             boundChapterId = chapterId
-            fragmentTexts = texts
-            searchFrom = 0
-            lastParIndex = -1
+            parTexts = texts
+            parRanges = null
+            val startPar = startOffset?.let { parAt(it) } ?: 0
             controller = NarrationController(
                 context = context,
                 scope = scope,
                 audioSource = EpubNarrationAudioSource(context, info.epubUri),
                 callbacks = callbacks,
             ).also {
-                it.load(info.overlay)
+                it.load(info.overlay, startPar)
                 it.play()
             }
         }
@@ -124,7 +134,19 @@ internal class TextViewNarration(
         controller?.release()
         controller = null
         boundChapterId = null
+        parRanges = null
         playing = false
+    }
+
+    private fun ranges(): List<IntRange?>? {
+        parRanges?.let { return it }
+        val chapterId = boundChapterId ?: return null
+        return host.locate(chapterId, parTexts)?.also { parRanges = it }
+    }
+
+    private fun parAt(offset: Int): Int? {
+        val ranges = ranges() ?: return null
+        return ranges.indexOfFirst { it != null && it.last >= offset }.takeIf { it >= 0 }
     }
 
     private fun endSession() {
@@ -140,27 +162,19 @@ internal class TextViewNarration(
         return info
     }
 
-    private fun fragmentTexts(html: String?, pars: List<Par>): Map<String, String> {
-        if (html.isNullOrBlank()) return emptyMap()
+    private fun fragmentTexts(html: String?, pars: List<Par>): List<String?> {
+        if (html.isNullOrBlank()) return emptyList()
         val document = Jsoup.parse(html)
-        return pars.mapNotNull { par ->
+        return pars.map { par ->
             document.getElementById(par.fragmentId)?.text()?.trim()?.takeIf { it.isNotEmpty() }
-                ?.let { par.fragmentId to it }
-        }.toMap()
+        }
     }
 
     private val callbacks = object : NarrationController.Callbacks {
         override fun onParChanged(parIndex: Int, par: Par) {
             if (!sessionActive) return
             val chapterId = boundChapterId ?: return
-            // Seeking back means the next match lies before the last one.
-            if (parIndex < lastParIndex) searchFrom = 0
-            lastParIndex = parIndex
-            val text = fragmentTexts[par.fragmentId]
-            if (text != null) {
-                val end = host.highlight(chapterId, text, searchFrom)
-                if (end >= 0) searchFrom = end
-            }
+            ranges()?.getOrNull(parIndex)?.let { host.highlight(chapterId, it) }
             host.onSessionChanged()
         }
 

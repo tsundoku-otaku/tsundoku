@@ -24,6 +24,7 @@ internal class WebViewNarration(
     private var activeClass: String = DEFAULT_ACTIVE_CLASS
     private var lookupToken = 0
     private var autoPlayOnReady = false
+    private var pars: List<Par> = emptyList()
 
     var available = false
         private set
@@ -37,6 +38,12 @@ internal class WebViewNarration(
     val useNarration: Boolean get() = available && preferences.novelNarrationPreferred.get()
 
     val paused: Boolean get() = sessionActive && !playing
+
+    /** Fragment ids of the loaded overlay in reading order. */
+    val fragmentIds: List<String> get() = pars.map { it.fragmentId }.distinct()
+
+    val currentFragmentId: String?
+        get() = controller?.currentPar?.let { pars.getOrNull(it) }?.fragmentId
 
     val progress: Pair<Int, Int> get() = (controller?.currentPar?.coerceAtLeast(0) ?: 0) to (controller?.parCount ?: 0)
 
@@ -71,6 +78,7 @@ internal class WebViewNarration(
 
             available = true
             activeClass = info.overlay.activeClass
+            pars = info.overlay.pars
             val narrationController = NarrationController(
                 context = context,
                 scope = scope,
@@ -93,6 +101,11 @@ internal class WebViewNarration(
         sessionActive = true
         narrationController.play()
         onSessionChanged()
+    }
+
+    fun playFrom(fragmentId: String) {
+        controller?.seekToFragment(fragmentId)
+        play()
     }
 
     fun pause() {
@@ -145,6 +158,7 @@ internal class WebViewNarration(
     private fun release(keepSession: Boolean) {
         controller?.release()
         controller = null
+        pars = emptyList()
         available = false
         playing = false
         if (!keepSession) endSession()

@@ -1165,16 +1165,21 @@ class ReaderActivity : BaseActivity() {
                 narrationAvailable = narrationAvailable,
                 narrationPreferred = narrationPreferred,
                 onToggleNarrationMode = {
-                    val preferred = when (val viewer = state.viewer) {
+                    val viewer = state.viewer
+                    val preferred = when (viewer) {
                         is NovelWebViewViewer -> viewer.toggleNarrationMode()
                         is NovelViewer -> viewer.toggleNarrationMode()
                         else -> null
                     }
                     if (preferred != null) {
                         narrationPreferred = preferred
-                        isTtsActive = false
+                        isTtsActive = when (viewer) {
+                            is NovelWebViewViewer -> viewer.isTtsActive()
+                            is NovelViewer -> viewer.isTtsActive()
+                            else -> false
+                        }
                         isTtsPaused = false
-                        stopBackgroundTtsIfRunning()
+                        if (isTtsActive) syncBackgroundTtsState() else stopBackgroundTtsIfRunning()
                     }
                 },
                 ttsControlsVisible = ttsControlsVisible,
