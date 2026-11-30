@@ -494,6 +494,8 @@ class DownloadCache(
             }
 
             _isInitializing.emit(false)
+            // Sources indexed after the snapshot above were dropped by this publish
+            scope.launchIO { indexNewSourcesSafely(waitForSources = false) }
         }.also {
             it.invokeOnCompletion(onCancelling = true) { exception ->
                 if (exception != null && exception !is CancellationException) {
