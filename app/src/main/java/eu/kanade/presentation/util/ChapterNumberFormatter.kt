@@ -7,13 +7,16 @@ import tachiyomi.i18n.novel.TDMR
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 
-private val formatter = DecimalFormat(
-    "#.###",
-    DecimalFormatSymbols().apply { decimalSeparator = '.' },
-)
+// DecimalFormat is not thread-safe and is used from UI and download threads.
+private val formatter = ThreadLocal.withInitial {
+    DecimalFormat(
+        "#.###",
+        DecimalFormatSymbols().apply { decimalSeparator = '.' },
+    )
+}
 
 fun formatChapterNumber(chapterNumber: Double): String {
-    return formatter.format(chapterNumber)
+    return formatter.get().format(chapterNumber)
 }
 
 fun Context.chapterTitleOrNumber(name: String, chapterNumber: Double): String = name.ifBlank {

@@ -67,6 +67,7 @@ import com.hippo.unifile.UniFile
 import eu.kanade.core.util.ifSourcesLoaded
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.reader.DisplayRefreshHost
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.presentation.reader.EstimatedStatusBarHeight
 import eu.kanade.presentation.reader.NovelStatusBar
 import eu.kanade.presentation.reader.OrientationSelectDialog
@@ -524,7 +525,11 @@ class ReaderActivity : BaseActivity() {
                     } else {
                         null
                     }
-                    val nameStr = if (novelStatusBarShowChapterTitle) ch.name.ifEmpty { null } else null
+                    val nameStr = if (novelStatusBarShowChapterTitle) {
+                        ch.name.ifEmpty { if (numStr == null) chapterTitleOrNumber("", ch.chapter_number.toDouble()) else null }
+                    } else {
+                        null
+                    }
                     when {
                         numStr != null && nameStr != null -> "$numStr: $nameStr"
                         numStr != null -> numStr
