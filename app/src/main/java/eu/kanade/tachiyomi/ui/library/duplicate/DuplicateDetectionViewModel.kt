@@ -153,6 +153,7 @@ class DuplicateDetectionViewModel(
         /** (scanned, total) while the precise tag recheck is running over a large candidate set. */
         val precheckProgress: Pair<Int, Int>? = null,
         val hiddenTailCapped: Boolean = false,
+        val hiddenTailSkipped: Boolean = false,
     ) {
 
         /**
@@ -425,6 +426,9 @@ class DuplicateDetectionViewModel(
 
     private fun recomputeFiltered() {
         mutableState.update { it.copy(filteredDuplicateGroups = it.computeFilteredGroups()) }
+        // The hidden tail is only hydrated while filters allow selecting it; a load that ran under a
+        // filter skipped it, so re-run the load once the filter clears.
+        if (state.value.hiddenTailSkipped && state.value.canIncludeHiddenTail) loadDuplicates()
     }
 
     fun setSearchQuery(query: String) {
@@ -606,10 +610,12 @@ class DuplicateDetectionViewModel(
                 // Nothing in this hydration feeds anywhere unless the hidden tail is actually
                 // selectable (see canIncludeHiddenTail); skip the extra pass entirely otherwise,
                 // since a filtered/search view re-runs loadDuplicates on every toggle.
+                val materializedIds = allMangaItems.mapTo(HashSet()) { it.manga.id }
+                val hiddenTailSkipped = !state.value.canIncludeHiddenTail &&
+                    allGroupIds.values.any { ids -> ids.any { it !in materializedIds } }
                 val truncatedGroupExtraItems = if (!state.value.canIncludeHiddenTail) {
                     emptyMap()
                 } else {
-                    val materializedIds = allMangaItems.mapTo(HashSet()) { it.manga.id }
                     // A group either has a materialized tail beyond the per-group display cap, or
                     // (if the total-group cap dropped it entirely) every one of its members is "hidden".
                     val hiddenIdsByGroup = allGroupIds.mapValues { (_, ids) ->
@@ -672,6 +678,7 @@ class DuplicateDetectionViewModel(
                         novelSourceIds = novelSourceIds,
                         sourceTypeMap = sourceTypeMap,
                         hiddenTailCapped = hiddenTailCapped,
+                        hiddenTailSkipped = hiddenTailSkipped,
                         mangaDownloadCounts = downloadCounts,
                         mangaReadCounts = readCounts,
                         pinnedSourceIds = pinnedSourceIds,
