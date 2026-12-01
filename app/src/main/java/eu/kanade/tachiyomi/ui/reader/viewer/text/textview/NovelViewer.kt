@@ -1616,7 +1616,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             if (chunkTop + chunkView.height <= y) continue
             val layout = chunkView.layout ?: return null
             if (layout.lineCount == 0) continue
-            val line = layout.getLineForVertical((y - chunkTop).coerceIn(0, layout.height))
+            val line = layout.getLineForVertical((y - chunkTop - chunkView.totalPaddingTop).coerceIn(0, layout.height))
             val local = if (x == null) {
                 layout.getLineStart(line)
             } else {
