@@ -141,7 +141,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             addSpecificMangaToQueue(mangaIds, ignoreSkip)
         } else {
             val categoryId = inputData.getLong(KEY_CATEGORY, -1L)
-            val restrictToNovel = if (inputData.hasKeyWithValueOfType(KEY_RESTRICT_TO_NOVEL, Boolean::class.java)) {
+            val restrictToNovel = if (inputData.hasKeyWithValueOfType(KEY_RESTRICT_TO_NOVEL, Boolean::class.javaObjectType)) {
                 inputData.getBoolean(KEY_RESTRICT_TO_NOVEL, false)
             } else {
                 null
