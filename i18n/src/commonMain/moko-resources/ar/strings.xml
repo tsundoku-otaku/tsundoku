@@ -880,6 +880,9 @@
     <string name="action_clear_category">مسح التصنيف…</string>
     <string name="duplicate_listing_mode">عرض الكل</string>
     <string name="duplicate_listing_truncated">عرض %1$d من أصل %2$d نتيجة مطابقة. ضيّق باستخدام تصفيات التصنيف، أو استخدم \"تحديد الكل\" للتعامل مع كل %2$d.</string>
+    <string name="duplicate_scan_groups_truncated">عرض أكبر %1$d من أصل %2$d مجموعة مكررة. انتقل إلى «عرض الكل» لرؤية المزيد.</string>
+    <string name="duplicate_hidden_entries_excluded">لا تُدرج العناصر المخفية في «تحديد الكل» أو الإجراءات الجماعية أثناء تفعيل التصفيات. امسح التصفيات وأعد التحليل لتضمينها.</string>
+    <string name="duplicate_hidden_tail_capped">بعض العناصر المخفية في المجموعات الكبيرة تتجاوز حد التحديد، لذلك قد تفوت «تحديد الكل» والإجراءات الجماعية بعضها.</string>
     <string name="duplicate_filters_sort">التصفيات والترتيب</string>
     <string name="duplicate_type_label">النوع:</string>
     <string name="duplicate_type_all">الكل</string>

@@ -973,7 +973,9 @@ class DuplicateDetectionScreen : Screen {
                             )
                         }
 
-                        if (state.scanGroupsTruncated && !state.canIncludeHiddenTail) {
+                        if (!state.canIncludeHiddenTail &&
+                            state.allGroupIds.any { (key, ids) -> ids.size > (state.duplicateGroups[key]?.size ?: 0) }
+                        ) {
                             item(key = "hidden_entries_excluded") {
                                 Text(
                                     text = stringResource(MR.strings.duplicate_hidden_entries_excluded),

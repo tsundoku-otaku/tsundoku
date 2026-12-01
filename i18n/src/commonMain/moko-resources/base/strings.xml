@@ -936,7 +936,7 @@
     <string name="action_clear_category">Clear category…</string>
     <string name="duplicate_listing_mode">List all</string>
     <string name="duplicate_listing_truncated">Showing %1$d of %2$d matching entries. Narrow with category filters, or use Select All to act on all %2$d.</string>
-    <string name="duplicate_scan_groups_truncated">Showing the %1$d largest of %2$d duplicate groups in your library. Narrow with category filters, or switch to List All to see more.</string>
+    <string name="duplicate_scan_groups_truncated">Showing the %1$d largest of %2$d duplicate groups. Switch to List All to see more.</string>
     <string name="duplicate_blank_label">Blank titles/URLs:</string>
     <string name="duplicate_blank_exclude">Exclude</string>
     <string name="duplicate_blank_include">Include</string>
@@ -973,8 +973,8 @@
     <string name="duplicate_reanalyze">Re-analyze</string>
     <string name="duplicate_results_summary">Found %1$d groups with %2$d potential duplicates</string>
     <string name="duplicate_results_filtered"> (filtered)</string>
-    <string name="duplicate_hidden_entries_excluded">Hidden entries beyond what\'s shown are excluded from Select All and bulk actions while library filters are active.</string>
-    <string name="duplicate_hidden_tail_capped">Some duplicate groups are too large even for the hidden selection tail; Select All and bulk actions may miss entries. Narrow with category filters to cover everything.</string>
+    <string name="duplicate_hidden_entries_excluded">Hidden entries are not included in Select All or bulk actions while filters are active. Clear the filters and re-analyze to include them.</string>
+    <string name="duplicate_hidden_tail_capped">Some hidden entries in very large groups are over the selection limit, so Select All and bulk actions may miss them.</string>
     <string name="duplicate_urls_copied">%d URLs copied</string>
     <string name="duplicate_deleted_count">Deleted %d entries</string>
     <string name="duplicate_moved_count">Moved %d entries</string>
