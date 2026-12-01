@@ -253,7 +253,11 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             }
         }
         val listToUpdate = if (restrictToNovel != null) {
-            listByCategory.filter { it.isNovel == restrictToNovel }
+            listByCategory.filter { manga ->
+                // The stored flag can be stale when a source was unavailable at backfill; prefer the live source.
+                val isNovel = sourceManager.get(manga.source)?.isNovelSource ?: manga.isNovel
+                isNovel == restrictToNovel
+            }
         } else {
             listByCategory
         }
@@ -728,8 +732,9 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             restrictToNovel: Boolean? = null,
         ): Boolean {
             val wm = context.workManager
-            if (wm.isRunning(TAG)) {
-                // Already running either as a scheduled or manual job
+            val manualPending = wm.getWorkInfosForUniqueWork(WORK_NAME_MANUAL).get().any { !it.state.isFinished }
+            if (wm.isRunning(TAG) || manualPending) {
+                // Already running either as a scheduled or manual job, or a manual request is still queued
                 return false
             }
 
