@@ -799,13 +799,16 @@ class CustomNovelSource(
                 }
                 // Pages of only repeats (pinned chapters) can still lead to new ones.
                 val pageUrls = parsed.map { it.url }
-                if (!firstPage && fresh.isEmpty() && (pageUrls.isEmpty() || pageUrls == previousPage)) break
+                val repeatsPrevious = pageUrls == previousPage
                 previousPage = pageUrls
                 val next = if (selectors.nextPage.isNullOrBlank()) {
                     null
                 } else {
                     resolveNextPageUrl(doc, selectors.nextPage, url, visited)
                 }?.takeIf { it != url }
+                // Follow the link past a repeated page so later pages with new chapters are still read.
+                val chainEnds = next == null || next in visited
+                if (!firstPage && fresh.isEmpty() && (pageUrls.isEmpty() || (repeatsPrevious && chainEnds))) break
                 if (guard > MAX_CHAPTER_PAGES) {
                     if (fresh.isNotEmpty() || (next != null && next !in visited)) throw chapterPageLimitException()
                     break
