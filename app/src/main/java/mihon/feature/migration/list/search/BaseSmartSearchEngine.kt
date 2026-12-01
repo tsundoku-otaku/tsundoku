@@ -47,7 +47,14 @@ abstract class BaseSmartSearchEngine<T>(
                         query
                     }
 
-                    val candidates = searchAction(builtQuery)
+                    // A failed query variant must not discard the results of the others.
+                    val candidates = try {
+                        searchAction(builtQuery)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
                     candidates
                         .map {
                             val distance = if (queries.size > 1 || candidates.size > 1) {
