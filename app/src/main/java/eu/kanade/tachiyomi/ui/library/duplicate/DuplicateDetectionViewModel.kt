@@ -65,6 +65,7 @@ class DuplicateDetectionViewModel(
 
     @Volatile
     private var scanJob: Job? = null
+    private val scanLock = Any()
 
     enum class ContentType {
         ALL,
@@ -441,9 +442,14 @@ class DuplicateDetectionViewModel(
     }
 
     fun loadDuplicates() {
-        val myGen = scanGeneration.incrementAndGet()
-        scanJob?.cancel()
-        scanJob = viewModelScope.launch(Dispatchers.IO) {
+        synchronized(scanLock) {
+            val myGen = scanGeneration.incrementAndGet()
+            scanJob?.cancel()
+            scanJob = launchScan(myGen)
+        }
+    }
+
+    private fun launchScan(myGen: Int): Job = viewModelScope.launch(Dispatchers.IO) {
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
             mutableState.update {
@@ -1178,6 +1184,7 @@ class DuplicateDetectionViewModel(
     ) {
         val selectedIdList = state.value.selection.toList()
         withContext(Dispatchers.IO) {
+            val failedIds = mutableSetOf<Long>()
             val selectedManga = mangaRepository.getMangaWithCountsLight(selectedIdList).map { it.manga }
             if (deleteDownloads) {
                 selectedManga.forEach { manga ->
@@ -1185,6 +1192,7 @@ class DuplicateDetectionViewModel(
                         val source = sourceManager.get(manga.source) ?: return@forEach
                         downloadManager.deleteManga(manga, source)
                     } catch (e: Exception) {
+                        failedIds += manga.id
                         logcat(LogPriority.ERROR) { "Error deleting downloads for manga ${manga.id}: ${e.message}" }
                     }
                 }
@@ -1198,6 +1206,7 @@ class DuplicateDetectionViewModel(
                             batch.map { tachiyomi.domain.manga.model.MangaUpdate(id = it, favorite = false) },
                         )
                     } catch (e: Exception) {
+                        failedIds += batch
                         logcat(LogPriority.ERROR) { "Error batch updating manga favorites: ${e.message}" }
                     }
                 }
@@ -1222,7 +1231,8 @@ class DuplicateDetectionViewModel(
                 LibraryClearJob.start(Injekt.get<android.app.Application>(), selectedIdList, clearOperations)
             }
 
-            mutableState.update { it.copy(selection = it.selection - selectedIdList.toSet()) }
+            val done = selectedIdList.filterNot { it in failedIds }.toSet()
+            mutableState.update { it.copy(selection = it.selection - done) }
             loadDuplicates()
         }
     }
@@ -1242,7 +1252,9 @@ class DuplicateDetectionViewModel(
                 true
             }
             setMangaCategories.refreshLibrary()
-            mutableState.update { it.copy(selection = it.selection - selectedIds.toSet()) }
+            if (addOk && removeOk) {
+                mutableState.update { it.copy(selection = it.selection - selectedIds.toSet()) }
+            }
             loadDuplicates()
             addOk && removeOk
         }
