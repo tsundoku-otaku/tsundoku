@@ -43,6 +43,7 @@ class NarrationController(
     private var loadJob: Job? = null
     private var playWhenLoaded = false
     private var startParWhenLoaded: Int? = null
+    private var lastOverlay: MediaOverlay? = null
 
     var currentPar: Int = -1
         private set
@@ -77,6 +78,7 @@ class NarrationController(
         release()
         val timeline = NarrationTimeline(overlay.pars)
         if (timeline.pars.isEmpty()) return
+        lastOverlay = overlay
         startParWhenLoaded = startPar.coerceIn(timeline.pars.indices)
         this.timeline = timeline
 
@@ -134,6 +136,12 @@ class NarrationController(
     fun play() {
         val loaded = player
         if (loaded == null) {
+            val overlay = lastOverlay
+            if (loadJob?.isActive != true && overlay != null) {
+                // The previous extraction failed; try again from the current position.
+                val resumeAt = currentPar.coerceAtLeast(0)
+                load(overlay, resumeAt)
+            }
             playWhenLoaded = loadJob?.isActive == true
             return
         }

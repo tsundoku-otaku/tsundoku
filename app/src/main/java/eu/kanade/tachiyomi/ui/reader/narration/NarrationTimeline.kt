@@ -7,15 +7,20 @@ class NarrationTimeline(val pars: List<Par>) {
 
     data class Segment(val audioHref: String, val firstPar: Int, val lastPar: Int)
 
+    // A segment is one clip of one file, so a gap or jump in the clip positions starts a new segment.
     val segments: List<Segment> = buildList {
         var start = 0
         for (i in 1..pars.size) {
-            if (i == pars.size || pars[i].audioHref != pars[start].audioHref) {
+            if (i == pars.size || !continues(pars[i - 1], pars[i])) {
                 add(Segment(pars[start].audioHref, start, i - 1))
                 start = i
             }
         }
     }.takeIf { pars.isNotEmpty() }.orEmpty()
+
+    private fun continues(previous: Par, next: Par): Boolean =
+        previous.audioHref == next.audioHref &&
+            (previous.clipEndMs < 0 || previous.clipEndMs == next.clipBeginMs)
 
     fun segmentOfPar(parIndex: Int): Int {
         val index = segments.binarySearch { segment ->

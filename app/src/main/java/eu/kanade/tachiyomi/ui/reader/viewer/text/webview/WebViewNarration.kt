@@ -162,7 +162,7 @@ internal class WebViewNarration(
             "pause" -> pause()
             "seekPar" -> seekToFragment(arg)
             "seekIndex" -> arg.toIntOrNull()?.let(::seekToIndex)
-            "rate" -> arg.toFloatOrNull()?.let(::setRate)
+            "rate" -> arg.toFloatOrNull()?.takeIf { it.isFinite() }?.let(::setRate)
         }
     }
 
