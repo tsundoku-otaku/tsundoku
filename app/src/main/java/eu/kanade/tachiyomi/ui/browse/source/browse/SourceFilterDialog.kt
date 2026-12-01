@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -215,7 +216,7 @@ private fun FilterItem(filter: Filter<*>, onUpdate: () -> Unit) {
                     val needle = query.trim()
                     children
                         .filter { needle.isEmpty() || it.name.contains(needle, ignoreCase = true) || it.isSet() }
-                        .forEach { FilterItem(filter = it, onUpdate = onUpdate) }
+                        .forEach { child -> key(child) { FilterItem(filter = child, onUpdate = onUpdate) } }
                 }
             }
         }
@@ -228,6 +229,10 @@ private fun Filter<*>.isSet(): Boolean =
     when (this) {
         is Filter.TriState -> state != Filter.TriState.STATE_IGNORE
         is Filter.CheckBox -> state
+        is Filter.Select<*> -> state != 0
+        is Filter.Text -> state.isNotBlank()
+        is Filter.Sort -> state != null
+        is Filter.Group<*> -> state.filterIsInstance<Filter<*>>().any { it.isSet() }
         else -> false
     }
 
