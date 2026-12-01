@@ -432,6 +432,12 @@ class DuplicateDetectionViewModel(
         if (state.value.listingMode) loadDuplicates() else recomputeFiltered()
     }
 
+    private fun updateIfCurrent(myGen: Long, transform: (State) -> State) {
+        synchronized(scanLock) {
+            if (scanGeneration.get() == myGen) mutableState.update(transform)
+        }
+    }
+
     private fun recomputeFiltered() {
         mutableState.update { it.copy(filteredDuplicateGroups = it.computeFilteredGroups()) }
     }
@@ -452,8 +458,7 @@ class DuplicateDetectionViewModel(
     private fun launchScan(myGen: Long): Job = viewModelScope.launch(Dispatchers.IO) {
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
-            mutableState.update {
-                if (scanGeneration.get() != myGen) return@update it
+            updateIfCurrent(myGen) {
                 it.copy(
                     isLoading = true,
                     hasStartedAnalysis = true,
@@ -525,8 +530,7 @@ class DuplicateDetectionViewModel(
                                 if (matchesTagFilter(genreMap[metric.id], snapshot)) precise.add(metric)
                             }
                             scanned += chunk.size
-                            mutableState.update {
-                                if (scanGeneration.get() != myGen) return@update it
+                            updateIfCurrent(myGen) {
                                 it.copy(precheckProgress = scanned to total)
                             }
                         }
@@ -681,8 +685,7 @@ class DuplicateDetectionViewModel(
                     }
                 }
 
-                mutableState.update {
-                    if (scanGeneration.get() != myGen) return@update it
+                updateIfCurrent(myGen) {
                     it.copy(
                         duplicateGroups = groups,
                         mangaCategories = mangaCategoriesMap,
@@ -708,8 +711,7 @@ class DuplicateDetectionViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutableState.update {
-                    if (scanGeneration.get() != myGen) return@update it
+                updateIfCurrent(myGen) {
                     it.copy(
                         duplicateGroups = emptyMap(),
                         filteredDuplicateGroups = emptyMap(),
