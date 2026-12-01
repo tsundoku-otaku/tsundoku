@@ -819,7 +819,7 @@ class ReaderActivity : BaseActivity() {
 
     override fun onActionModeStarted(mode: ActionMode?) {
         activeActionModes++
-        updateSystemBarIcons(true)
+        updateSystemBarIcons(false)
         windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
         super.onActionModeStarted(mode)
     }
@@ -1491,7 +1491,7 @@ class ReaderActivity : BaseActivity() {
     private fun setMenuVisibility(visible: Boolean) {
         viewModel.showMenus(visible)
         updateSystemBarIcons(visible)
-        if (visible) {
+        if (visible || activeActionModes > 0) {
             windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
         } else if (readerPreferences.fullscreen.get()) {
             windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
