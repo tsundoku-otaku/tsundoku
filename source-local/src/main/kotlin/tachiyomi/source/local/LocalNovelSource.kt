@@ -45,6 +45,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration.Companion.days
 import tachiyomi.domain.source.model.Source as DomainSource
 
@@ -86,7 +87,11 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             0L
         }
 
-        var novelEntries = getBrowsableEntries()
+        val browsableEntries = getBrowsableEntries()
+        // Before the search or "Latest" filter: a record must also learn of the entries this listing leaves out.
+        recordListing(browsableEntries)
+
+        var novelEntries = browsableEntries
             .filter {
                 val displayTitle = if (it.isDirectory) it.name.orEmpty() else it.nameWithoutExtension.orEmpty()
                 if (lastModifiedLimit == 0L && query.isBlank()) {
@@ -542,10 +547,6 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     fun getLocalSourceDir(): android.net.Uri? = fileSystem.getBaseDirectory()?.uri
 
-    /** The entries listed for browsing, without any search or "Latest" filter. */
-    fun getBrowsableEntryRefs(): List<LocalNovelEntryRef> =
-        getBrowsableEntries().map { LocalNovelEntryRef(it.name.orEmpty(), it.isDirectory) }
-
     /**
      * Deletes the folder or single file in the base folder whose name is exactly that of [entry] and whose kind
      * is unchanged. Returns false if no such entry exists or it could not be deleted.
@@ -566,6 +567,18 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         const val HELP_URL = "https://tsundoku-otaku.github.io/docs/guides/local-source/novels"
 
         private val LATEST_THRESHOLD = 7.days.inWholeMilliseconds
+
+        // Shared by every instance: the source manager creates a new one whenever the installed sources change.
+        private val listingRecords = CopyOnWriteArraySet<LocalNovelListingRecord>()
+
+        /** Adds every later listing to [record], until it is unregistered. */
+        fun registerListingRecord(record: LocalNovelListingRecord) {
+            listingRecords.add(record)
+        }
+
+        fun unregisterListingRecord(record: LocalNovelListingRecord) {
+            listingRecords.remove(record)
+        }
 
         private val SUPPORTED_EXTENSIONS = setOf(
             "txt", "text", // Plain text
@@ -594,6 +607,13 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             isDirectory = { it.isDirectory },
             isSupportedFile = ::isChapterSupported,
         )
+
+    private fun recordListing(entries: List<UniFile>) {
+        if (listingRecords.isEmpty()) return
+
+        val listed = entries.map { LocalNovelEntryRef(it.name.orEmpty(), it.isDirectory) }
+        listingRecords.forEach { it.add(listed) }
+    }
 
     private fun resolveNovelEntry(url: String): UniFile? {
         return resolveLocalNovelEntry(

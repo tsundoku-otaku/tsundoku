@@ -67,6 +67,7 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.LocalNovelDeleteTarget
+import tachiyomi.source.local.LocalNovelListingRecord
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.deleteLocalNovelEntries
 import tachiyomi.source.local.resolveLocalNovelDeleteTargets
@@ -117,6 +118,12 @@ class BrowseSourceViewModel(
     val titleMaxLines by libraryPreferences.titleMaxLines.asState(viewModelScope)
 
     val source = sourceManager.getOrStub(sourceId)
+
+    // Every Local novels entry listed while this screen has been alive, which the Delete chip resolves rows
+    // against. Declared here so that it is registered before the pager can load anything.
+    private val localNovelListings = (source as? LocalNovelSource)?.let {
+        LocalNovelListingRecord().also(LocalNovelSource::registerListingRecord)
+    }
 
     // Current page number from paging source
     val currentPage: StateFlow<Int> = tachiyomi.data.source.BaseSourcePagingSource.currentPage
@@ -920,17 +927,19 @@ class BrowseSourceViewModel(
      * Works out which folder or file each selected row stands for, then asks the user to confirm deleting those.
      */
     fun showDeleteLocalNovelsDialog() {
-        val localSource = source as? LocalNovelSource ?: return
-        val selection = state.value.selection
-        viewModelScope.launchIO {
-            val targets = resolveLocalNovelDeleteTargets(
-                items = selection,
-                urlOf = { it.url },
-                browsableEntries = localSource.getBrowsableEntryRefs(),
-                rewrite = ::normalizeUrlForLookup,
-            )
-            setDialog(Dialog.ConfirmDeleteLocalNovels(targets))
-        }
+        val listings = localNovelListings ?: return
+        val targets = resolveLocalNovelDeleteTargets(
+            items = state.value.selection,
+            urlOf = { it.url },
+            browsableEntries = listings.snapshot(),
+            rewrite = ::normalizeUrlForLookup,
+        )
+        setDialog(Dialog.ConfirmDeleteLocalNovels(targets))
+    }
+
+    override fun onCleared() {
+        localNovelListings?.let(LocalNovelSource::unregisterListingRecord)
+        super.onCleared()
     }
 
     fun deleteLocalNovels(

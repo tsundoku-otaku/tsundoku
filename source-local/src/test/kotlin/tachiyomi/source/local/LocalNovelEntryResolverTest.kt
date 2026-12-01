@@ -4,6 +4,7 @@ import android.content.Context
 import com.hippo.unifile.UniFile
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.MangasPage
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -79,6 +80,27 @@ class LocalNovelEntryResolverTest {
         return child
     }
 
+    /** Runs [block] with a listing record registered, as a browse screen has for as long as it is open. */
+    private fun <T> withListingRecord(block: (LocalNovelListingRecord) -> T): T {
+        val record = LocalNovelListingRecord()
+        LocalNovelSource.registerListingRecord(record)
+        return try {
+            block(record)
+        } finally {
+            LocalNovelSource.unregisterListingRecord(record)
+        }
+    }
+
+    private fun LocalNovelSource.list() {
+        runBlocking { getPopularManga(1) }
+    }
+
+    /** What one listing of this source records. */
+    private fun LocalNovelSource.listedEntries(): List<LocalNovelEntryRef> = withListingRecord {
+        list()
+        it.snapshot()
+    }
+
     private data class Entry(val name: String?, val isDirectory: Boolean)
 
     private val folder = Entry("Folder Tale", isDirectory = true)
@@ -98,7 +120,7 @@ class LocalNovelEntryResolverTest {
         val harbor = child("Lantern Harbor.epub")
         val moss = child("Moss and Ember.epub")
         val source = localNovelSource(tale, harbor, moss)
-        val refs = source.getBrowsableEntryRefs().associateBy { it.name }
+        val refs = source.listedEntries().associateBy { it.name }
 
         assertTrue(source.deleteNovelEntry(refs.getValue("Folder Tale")))
         assertTrue(source.deleteNovelEntry(refs.getValue("Lantern Harbor.epub")))
@@ -109,7 +131,7 @@ class LocalNovelEntryResolverTest {
     @Test
     fun `deletion requires the exact case`() {
         val source = localNovelSource(child("Lantern Harbor.epub"), child("Folder Tale", directory = true))
-        val refs = source.getBrowsableEntryRefs()
+        val refs = source.listedEntries()
         setBaseFolder(child("lantern harbor.epub"), child("folder tale", directory = true))
 
         refs.forEach { assertFalse(source.deleteNovelEntry(it), "'${it.name}' must not be deleted") }
@@ -122,7 +144,7 @@ class LocalNovelEntryResolverTest {
         val locked = child("Lantern Harbor.epub", deletable = false)
         val source = localNovelSource(locked)
 
-        assertFalse(source.deleteNovelEntry(source.getBrowsableEntryRefs().single()))
+        assertFalse(source.deleteNovelEntry(source.listedEntries().single()))
 
         assertEquals(listOf(locked), deleteCalls)
     }
@@ -392,21 +414,6 @@ class LocalNovelEntryResolverTest {
     }
 
     @Test
-    fun `a shared row stays unresolved although search and Latest list only one of its entries`(): Unit = runBlocking {
-        val source = localNovelSource(
-            child("Story.epub"),
-            child("Story.epub#draft.epub", modified = System.currentTimeMillis()),
-        )
-        val draftOnly = listOf("Story.epub#draft.epub")
-        assertEquals(draftOnly, source.getSearchManga(1, "draft", FilterList()).mangas.map { it.url })
-        assertEquals(draftOnly, source.getLatestUpdates(1).mangas.map { it.url })
-
-        val targets = targetsFor(listOf("Story.epub"), source.getBrowsableEntryRefs())
-
-        assertNull(targets.single().entry)
-    }
-
-    @Test
     fun `a row that no entry is rewritten to stands for nothing`() {
         assertNull(entryFor("Story", file("Story.epub"), file("Lantern Harbor.epub")))
         assertNull(entryFor("Story"))
@@ -435,21 +442,133 @@ class LocalNovelEntryResolverTest {
     }
 
     /**
-     * Resolves the rows against the listing of [source] as the Delete chip does, applies [whileConfirming] to the
-     * base folder, then confirms. Returns the rows that could not be deleted.
+     * A browse screen lists [source], [beforeTap] happens, the rows are resolved as the Delete chip does,
+     * [whileConfirming] changes the base folder, then deletion is confirmed. Returns the rows that could not be
+     * deleted.
      */
     private fun deleteRows(
         source: LocalNovelSource,
         rowUrls: List<String>,
-        whileConfirming: () -> Unit,
-    ): List<String> = runBlocking {
-        val targets = targetsFor(rowUrls, source.getBrowsableEntryRefs())
+        beforeTap: () -> Unit = {},
+        whileConfirming: () -> Unit = {},
+    ): List<String> = withListingRecord { record ->
+        source.list()
+        beforeTap()
+        val targets = targetsFor(rowUrls, record.snapshot())
         whileConfirming()
-        deleteLocalNovelEntries(
-            items = targets,
-            delete = { target -> target.entry?.let(source::deleteNovelEntry) == true },
-            cleanUp = { true },
-        ).failed.map { it.item }
+        runBlocking {
+            deleteLocalNovelEntries(
+                items = targets,
+                delete = { target -> target.entry?.let(source::deleteNovelEntry) == true },
+                cleanUp = { true },
+            ).failed.map { it.item }
+        }
+    }
+
+    /** A shared row whose first and only listing so far was [narrowed], which shows just one of its two files. */
+    private fun assertSharedRowRefusedAfter(narrowed: suspend LocalNovelSource.() -> MangasPage) {
+        val source = localNovelSource(
+            child("Story.epub"),
+            child("Story.epub#draft.epub", modified = System.currentTimeMillis()),
+        )
+        withListingRecord { record ->
+            val shown = runBlocking { source.narrowed() }.mangas.map { it.url }
+            assertEquals(listOf("Story.epub#draft.epub"), shown)
+
+            assertEquals(listOf(file("Story.epub"), file("Story.epub#draft.epub")), record.snapshot())
+            assertNull(targetsFor(listOf("Story.epub"), record.snapshot()).single().entry)
+        }
+    }
+
+    @Test
+    fun `a first listing that is a search records every entry, so a shared row is refused`() {
+        assertSharedRowRefusedAfter { getSearchManga(1, "draft", FilterList()) }
+    }
+
+    @Test
+    fun `a first listing that is Latest records every entry, so a shared row is refused`() {
+        assertSharedRowRefusedAfter { getLatestUpdates(1) }
+    }
+
+    @Test
+    fun `a shared row is refused after its row-mate is removed before Delete is tapped`() {
+        listOf(false, true).forEach { listsAgain ->
+            val story = child("Story.epub")
+            val source = localNovelSource(story, child("Story.epub#draft.epub"))
+
+            val failed = deleteRows(
+                source,
+                listOf("Story.epub"),
+                beforeTap = {
+                    setBaseFolder(story)
+                    if (listsAgain) source.list()
+                },
+            )
+
+            assertEquals(emptyList<UniFile>(), deleteCalls, "lists again: $listsAgain")
+            assertEquals(listOf("Story.epub"), failed, "lists again: $listsAgain")
+        }
+    }
+
+    @Test
+    fun `a listing made through another instance of the source reaches the same record`() {
+        val story = child("Story.epub")
+        val first = localNovelSource(story)
+
+        withListingRecord { record ->
+            first.list()
+            val replacement = localNovelSource(story, child("Story.epub#draft.epub"))
+            replacement.list()
+
+            assertNull(targetsFor(listOf("Story.epub"), record.snapshot()).single().entry)
+        }
+    }
+
+    @Test
+    fun `every registered record learns of a listing, and an unregistered one stops growing`() {
+        val source = localNovelSource(child("Moss.epub"))
+
+        withListingRecord { open ->
+            val closed = withListingRecord { record ->
+                source.list()
+                record
+            }
+            setBaseFolder(child("Moss.epub"), child("Reef.epub"))
+            source.list()
+
+            assertEquals(listOf(file("Moss.epub")), closed.snapshot())
+            assertEquals(listOf(file("Moss.epub"), file("Reef.epub")), open.snapshot())
+        }
+    }
+
+    @Test
+    fun `hidden entries and unsupported files are never recorded`() {
+        val source = localNovelSource(
+            child(".Story.epub"),
+            child(".trash", directory = true),
+            child("Story#notes.pdf"),
+            child("Story", directory = true),
+        )
+
+        assertEquals(listOf(dir("Story")), source.listedEntries())
+    }
+
+    @Test
+    fun `a name listed as a folder and later as a file is refused`() {
+        val source = localNovelSource(child("Story", directory = true))
+        val replacement = child("Story")
+
+        val failed = deleteRows(
+            source,
+            listOf("Story"),
+            beforeTap = {
+                setBaseFolder(replacement)
+                source.list()
+            },
+        )
+
+        assertEquals(emptyList<UniFile>(), deleteCalls)
+        assertEquals(listOf("Story"), failed)
     }
 
     @Test

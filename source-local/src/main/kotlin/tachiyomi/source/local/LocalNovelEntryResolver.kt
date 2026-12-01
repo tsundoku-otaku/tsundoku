@@ -65,7 +65,8 @@ data class LocalNovelDeleteTarget<T>(val item: T, val entry: LocalNovelEntryRef?
  * with [rewrite], so several entries can share one row. A row gets an entry only if the name of exactly one of
  * [browsableEntries] is rewritten to its url.
  *
- * [browsableEntries] must not be narrowed by a search or filter, or a shared row could look like a single entry.
+ * [browsableEntries] must hold every entry the rows may stand for, not narrowed by a search or filter and including
+ * entries seen earlier that are gone now, or a shared row could look like a single entry.
  */
 fun <T> resolveLocalNovelDeleteTargets(
     items: Collection<T>,
