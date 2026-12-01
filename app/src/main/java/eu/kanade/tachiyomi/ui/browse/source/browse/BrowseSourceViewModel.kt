@@ -63,6 +63,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.model.toMangaUpdate
+import tachiyomi.domain.manga.model.trailingSlashVariant
 import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationResult
@@ -262,15 +263,11 @@ class BrowseSourceViewModel(
         }.flow.map { pagingData ->
             pagingData.map { manga ->
                 val lookupUrl = normalizeUrlForLookup(manga.url)
-                val stored = getManga.subscribe(manga.url, sourceId)
-                val flow = if (lookupUrl == manga.url) {
-                    stored.map { it ?: manga }
-                } else {
-                    combine(getManga.subscribe(lookupUrl, sourceId), stored) { normalized, row ->
-                        normalized ?: row ?: manga
-                    }
-                }
-                flow.stateIn(viewModelScope, SharingStarted.Eagerly, manga)
+                val urls = listOf(manga.url, lookupUrl, trailingSlashVariant(lookupUrl)).distinct()
+                combine(urls.map { getManga.subscribe(it, sourceId) }) { rows ->
+                    val found = rows.filterNotNull()
+                    found.firstOrNull { it.favorite } ?: found.firstOrNull() ?: manga
+                }.stateIn(viewModelScope, SharingStarted.Eagerly, manga)
             }
                 .filter { !hideInLibraryItems || !it.value.favorite }
         }

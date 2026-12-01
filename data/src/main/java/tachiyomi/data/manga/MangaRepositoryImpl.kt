@@ -42,6 +42,7 @@ import tachiyomi.domain.library.model.LibraryPageSpec
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaSelectionMetric
+import tachiyomi.domain.manga.model.trailingSlashVariant
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.repository.DuplicateGroup
@@ -2024,7 +2025,7 @@ class MangaRepositoryImpl(
                 database.mangasQueries.insertNetworkManga(
                     source = it.source,
                     url = it.url,
-                    slashVariant = if (it.url.endsWith("/")) it.url.dropLast(1) else it.url + "/",
+                    slashVariant = trailingSlashVariant(it.url),
                     artist = it.artist,
                     author = it.author,
                     description = it.description,

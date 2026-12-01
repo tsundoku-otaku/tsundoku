@@ -619,7 +619,7 @@ insertNetworkManga {
     -- A source can link one novel with and without a trailing slash, both count as the same row.
     WHERE NOT EXISTS(SELECT 0 FROM mangas WHERE source = :source AND url IN (:url, :slashVariant));
 
-    -- Update the relevant details if applicable and not favorite
+    -- Update the row this insert resolves to, if it is not a favorite
     UPDATE mangas
     SET
         title = CASE WHEN :updateTitle THEN :title ELSE title END,
@@ -635,7 +635,12 @@ insertNetworkManga {
         is_novel = :isNovel,
         memo = :memo
     WHERE source = :source
-    AND url IN (:url, :slashVariant)
+    AND url = (
+        SELECT url FROM mangas
+        WHERE source = :source AND url IN (:url, :slashVariant)
+        ORDER BY favorite DESC, url = :url DESC
+        LIMIT 1
+    )
     AND favorite = 0;
 
     -- Finally return the manga
