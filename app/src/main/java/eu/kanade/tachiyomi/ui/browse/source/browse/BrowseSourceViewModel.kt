@@ -240,7 +240,11 @@ class BrowseSourceViewModel(
      * to force recomposition, but we only want new Pagers when filters actually change.
      */
     private val hideInLibraryItems = sourcePreferences.hideInLibraryItems.get()
-    private fun normalizeUrl(url: String): String = url.trimEnd('/').substringBefore('#')
+    private fun normalizeUrl(url: String): String {
+        val withoutFragment = url.substringBefore('#')
+        val query = withoutFragment.indexOf('?').takeIf { it >= 0 } ?: withoutFragment.length
+        return withoutFragment.substring(0, query).trimEnd('/') + withoutFragment.substring(query)
+    }
     private fun normalizeUrlForLookup(url: String): String =
         normalizeUrl(eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, url))
 
