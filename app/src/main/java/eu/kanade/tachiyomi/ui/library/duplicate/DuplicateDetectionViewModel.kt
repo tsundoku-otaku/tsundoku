@@ -449,7 +449,7 @@ class DuplicateDetectionViewModel(
         }
     }
 
-    private fun launchScan(myGen: Int): Job = viewModelScope.launch(Dispatchers.IO) {
+    private fun launchScan(myGen: Long): Job = viewModelScope.launch(Dispatchers.IO) {
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
             mutableState.update {
@@ -726,7 +726,6 @@ class DuplicateDetectionViewModel(
                 }
             }
         }
-    }
 
     /** Listing-mode category restriction, resolved before truncation. */
     private data class ListingCategoryRestriction(
