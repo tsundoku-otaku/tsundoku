@@ -28,7 +28,7 @@ class StorageManager(
     val changes = _changes.receiveAsFlow()
         .shareIn(scope, SharingStarted.Lazily, 1)
 
-    private val directories = HashMap<Pair<String, String>, UniFile>()
+    private val directoryLocks = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Any>()
 
     init {
         storagePreferences.baseStorageDirectory.changes()
@@ -61,14 +61,13 @@ class StorageManager(
             .takeIf { it?.exists() == true }
     }
 
-    @Synchronized
     private fun getOrCreateDirectory(parent: UniFile?, name: String): UniFile? {
         parent ?: return null
-        val key = parent.uri.toString() to name
-        directories[key]?.takeIf { it.isDirectory }?.let { return it }
-        val existing = parent.findFile(name)?.takeIf { it.isDirectory } ?: parent.createDirectory(name)
-        existing?.let { directories[key] = it }
-        return existing
+        val lock = directoryLocks.getOrPut(parent.uri.toString() to name) { Any() }
+        synchronized(lock) {
+            parent.findFile(name)?.takeIf { it.isDirectory }?.let { return it }
+            return parent.createDirectory(name)
+        }
     }
 
     fun getAutomaticBackupsDirectory(): UniFile? {
