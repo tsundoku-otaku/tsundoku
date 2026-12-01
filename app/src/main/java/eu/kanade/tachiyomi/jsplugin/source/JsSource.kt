@@ -35,7 +35,6 @@ import okhttp3.Headers
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -990,10 +989,9 @@ class JsSource(
             MangasPage(current.mangas, nextParsed.mangas.isNotEmpty())
         } catch (e: CancellationException) {
             throw e
-        } catch (_: IOException) {
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Next-page probe failed for ${plugin.name}; paging stays open" }
             MangasPage(current.mangas, true)
-        } catch (_: Exception) {
-            current
         }
     }
 
