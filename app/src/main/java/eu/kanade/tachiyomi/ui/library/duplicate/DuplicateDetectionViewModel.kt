@@ -428,7 +428,7 @@ class DuplicateDetectionViewModel(
         mutableState.update { it.copy(filteredDuplicateGroups = it.computeFilteredGroups()) }
         // The hidden tail is only hydrated while filters allow selecting it; a load that ran under a
         // filter skipped it, so re-run the load once the filter clears.
-        if (state.value.hiddenTailSkipped && state.value.canIncludeHiddenTail) loadDuplicates()
+        if (state.value.hiddenTailSkipped && state.value.canIncludeHiddenTail) loadDuplicates(preserveDismissed = true)
     }
 
     fun setSearchQuery(query: String) {
@@ -436,7 +436,7 @@ class DuplicateDetectionViewModel(
         recomputeFiltered()
     }
 
-    fun loadDuplicates() {
+    fun loadDuplicates(preserveDismissed: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
@@ -611,9 +611,10 @@ class DuplicateDetectionViewModel(
                 // selectable (see canIncludeHiddenTail); skip the extra pass entirely otherwise,
                 // since a filtered/search view re-runs loadDuplicates on every toggle.
                 val materializedIds = allMangaItems.mapTo(HashSet()) { it.manga.id }
-                val hiddenTailSkipped = !state.value.canIncludeHiddenTail &&
+                val canIncludeHidden = state.value.canIncludeHiddenTail
+                val hiddenTailSkipped = !canIncludeHidden &&
                     allGroupIds.values.any { ids -> ids.any { it !in materializedIds } }
-                val truncatedGroupExtraItems = if (!state.value.canIncludeHiddenTail) {
+                val truncatedGroupExtraItems = if (!canIncludeHidden) {
                     emptyMap()
                 } else {
                     // A group either has a materialized tail beyond the per-group display cap, or
@@ -682,7 +683,7 @@ class DuplicateDetectionViewModel(
                         mangaDownloadCounts = downloadCounts,
                         mangaReadCounts = readCounts,
                         pinnedSourceIds = pinnedSourceIds,
-                        dismissedGroups = emptySet(),
+                        dismissedGroups = if (preserveDismissed) it.dismissedGroups else emptySet(),
                         isLoading = false,
                         listingTruncated = truncated,
                         listingTotalMatches = listingTotalMatches,
