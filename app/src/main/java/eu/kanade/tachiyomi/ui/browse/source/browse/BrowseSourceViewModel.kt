@@ -270,8 +270,8 @@ class BrowseSourceViewModel(
                 val urls = listOf(manga.url, lookupUrl, trailingSlashVariant(lookupUrl), trailingSlashVariant(manga.url)).distinct()
                 combine(urls.map { getManga.subscribe(it, sourceId) }) { rows ->
                     val found = rows.filterNotNull()
-                    found.firstOrNull { it.favorite } ?: found.firstOrNull() ?: manga
-                }.stateIn(viewModelScope, SharingStarted.Eagerly, manga)
+                    found.firstOrNull { it.favorite } ?: found.firstOrNull() ?: manga.copy(url = eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, manga.url))
+                }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), manga)
             }
                 .filter { !hideInLibraryItems || !it.value.favorite }
         }
