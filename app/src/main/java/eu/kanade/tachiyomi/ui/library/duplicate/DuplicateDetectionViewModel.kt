@@ -1182,9 +1182,9 @@ class DuplicateDetectionViewModel(
         clearCovers: Boolean,
         clearDescriptions: Boolean,
         clearTags: Boolean,
-    ) {
+    ): Boolean {
         val selectedIdList = state.value.selection.toList()
-        withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             val failedIds = mutableSetOf<Long>()
             val selectedManga = mangaRepository.getMangaWithCountsLight(selectedIdList).map { it.manga }
             if (deleteDownloads) {
@@ -1206,9 +1206,10 @@ class DuplicateDetectionViewModel(
                 selectedManga.forEach { it.removeCovers(coverCache) }
                 selectedIdList.chunked(100).forEach { batch ->
                     try {
-                        mangaRepository.updateAll(
+                        val ok = mangaRepository.updateAll(
                             batch.map { tachiyomi.domain.manga.model.MangaUpdate(id = it, favorite = false) },
                         )
+                        if (!ok) failedIds += batch
                     } catch (e: Exception) {
                         failedIds += batch
                         logcat(LogPriority.ERROR) { "Error batch updating manga favorites: ${e.message}" }
@@ -1238,6 +1239,7 @@ class DuplicateDetectionViewModel(
             val done = selectedIdList.filterNot { it in failedIds }.toSet()
             mutableState.update { it.copy(selection = it.selection - done) }
             loadDuplicates()
+            failedIds.isEmpty()
         }
     }
 

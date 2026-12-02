@@ -1017,7 +1017,7 @@ class DuplicateDetectionScreen : Screen {
                     ->
                     val count = state.selection.size
                     scope.launch {
-                        screenModel.deleteSelected(
+                        val success = screenModel.deleteSelected(
                             removeFromLibrary = removeFromLibrary,
                             deleteDownloads = deleteDownloads,
                             clearChaptersFromDb = clearChaptersFromDb,
@@ -1026,9 +1026,12 @@ class DuplicateDetectionScreen : Screen {
                             clearDescriptions = clearDescriptions,
                             clearTags = clearTags,
                         )
-                        snackbarHostState.showSnackbar(
-                            context.ctxStringResource(MR.strings.duplicate_deleted_count, count),
-                        )
+                        val message = if (success) {
+                            context.ctxStringResource(MR.strings.duplicate_deleted_count, count)
+                        } else {
+                            context.ctxStringResource(MR.strings.duplicate_delete_failed)
+                        }
+                        snackbarHostState.showSnackbar(message)
                     }
                 },
             )

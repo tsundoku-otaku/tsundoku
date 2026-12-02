@@ -977,6 +977,7 @@
     <string name="duplicate_deleted_count">Deleted %d entries</string>
     <string name="duplicate_moved_count">Moved %d entries</string>
     <string name="duplicate_move_failed">Failed to move some entries to categories</string>
+    <string name="duplicate_delete_failed">Failed to delete some entries</string>
     <string name="duplicate_n_in_group">%d entries in this group</string>
     <string name="duplicate_select_group">Select Group</string>
     <string name="duplicate_original">ORIGINAL</string>
