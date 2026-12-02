@@ -267,7 +267,7 @@ class BrowseSourceViewModel(
         }.flow.map { pagingData ->
             pagingData.map { manga ->
                 val lookupUrl = normalizeUrlForLookup(manga.url)
-                val urls = listOf(manga.url, lookupUrl, trailingSlashVariant(lookupUrl)).distinct()
+                val urls = listOf(manga.url, lookupUrl, trailingSlashVariant(lookupUrl), trailingSlashVariant(manga.url)).distinct()
                 combine(urls.map { getManga.subscribe(it, sourceId) }) { rows ->
                     val found = rows.filterNotNull()
                     found.firstOrNull { it.favorite } ?: found.firstOrNull() ?: manga
