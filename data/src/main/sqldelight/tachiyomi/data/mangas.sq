@@ -790,7 +790,8 @@ SELECT
     M.update_strategy,
     M.total_count AS totalCount,
     CAST(M.read_count AS REAL) AS readCount,
-    coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0') AS categories
+    coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0') AS categories,
+    M.is_novel
 FROM mangas M
 WHERE M.favorite = 1;
 

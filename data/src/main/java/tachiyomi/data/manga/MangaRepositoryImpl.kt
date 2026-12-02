@@ -1189,6 +1189,7 @@ class MangaRepositoryImpl(
                 totalCount,
                 readCount,
                 categories,
+                isNovel,
             ->
             MangaMapper.mapLibraryMangaForUpdate(
                 id = id,
@@ -1203,6 +1204,7 @@ class MangaRepositoryImpl(
                 totalCount = totalCount,
                 readCount = readCount,
                 categories = categories,
+                isNovel = isNovel,
             )
         }.awaitAsList()
         val queryDuration = System.currentTimeMillis() - queryStart
