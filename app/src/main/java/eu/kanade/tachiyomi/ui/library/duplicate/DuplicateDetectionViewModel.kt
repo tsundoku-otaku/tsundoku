@@ -1190,7 +1190,10 @@ class DuplicateDetectionViewModel(
             if (deleteDownloads) {
                 selectedManga.forEach { manga ->
                     try {
-                        val source = sourceManager.get(manga.source) ?: return@forEach
+                        val source = sourceManager.get(manga.source) ?: run {
+                            failedIds += manga.id
+                            return@forEach
+                        }
                         downloadManager.deleteManga(manga, source)
                     } catch (e: Exception) {
                         failedIds += manga.id
