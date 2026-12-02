@@ -428,7 +428,10 @@ class DuplicateDetectionViewModel(
         mutableState.update { it.copy(filteredDuplicateGroups = it.computeFilteredGroups()) }
         // The hidden tail is only hydrated while filters allow selecting it; a load that ran under a
         // filter skipped it, so re-run the load once the filter clears.
-        if (state.value.hiddenTailSkipped && state.value.canIncludeHiddenTail) loadDuplicates(preserveDismissed = true)
+        // A rehydration already in flight (isLoading) re-checks this flag when it finishes, so skip starting another.
+        if (state.value.hiddenTailSkipped && state.value.canIncludeHiddenTail && !state.value.isLoading) {
+            loadDuplicates(preserveDismissed = true)
+        }
     }
 
     fun setSearchQuery(query: String) {
@@ -444,8 +447,8 @@ class DuplicateDetectionViewModel(
                 it.copy(
                     isLoading = true,
                     hasStartedAnalysis = true,
-                    duplicateGroups = emptyMap(),
-                    filteredDuplicateGroups = emptyMap(),
+                    duplicateGroups = if (preserveDismissed) it.duplicateGroups else emptyMap(),
+                    filteredDuplicateGroups = if (preserveDismissed) it.filteredDuplicateGroups else emptyMap(),
                     mangaCategories = emptyMap(),
                     mangaCategoryIdSets = emptyMap(),
                     mangaDownloadCounts = emptyMap(),
@@ -699,8 +702,8 @@ class DuplicateDetectionViewModel(
             } catch (e: Exception) {
                 mutableState.update {
                     it.copy(
-                        duplicateGroups = emptyMap(),
-                        filteredDuplicateGroups = emptyMap(),
+                        duplicateGroups = if (preserveDismissed) it.duplicateGroups else emptyMap(),
+                        filteredDuplicateGroups = if (preserveDismissed) it.filteredDuplicateGroups else emptyMap(),
                         isLoading = false,
                         precheckProgress = null,
                         listingTruncated = false,
