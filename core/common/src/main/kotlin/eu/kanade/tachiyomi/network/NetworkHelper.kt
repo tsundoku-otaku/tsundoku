@@ -82,4 +82,4 @@ class NetworkHelper(
     fun defaultUserAgentProvider() = preferences.defaultUserAgent.get().trim()
 }
 
-private val PING_INTERVAL = 30.seconds
+private val PING_INTERVAL = 20.seconds
