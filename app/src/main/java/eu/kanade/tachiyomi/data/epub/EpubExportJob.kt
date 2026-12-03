@@ -14,6 +14,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import eu.kanade.presentation.reader.settings.CodeSnippet
+import eu.kanade.presentation.reader.settings.categoryGatePasses
+import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -1365,8 +1367,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             .takeIf { it.isNotBlank() }
             ?.let { pieces += "/* @custom-css */\n$it" }
 
+        val cssCategories = decodeCategoriesOrEmpty(readerPreferences.novelCssCategories.get())
         decodeSnippets(readerPreferences.novelCustomCssSnippets.get(), "CSS")
-            .filter { it.enabled && it.code.isNotBlank() }
+            .filter { it.enabled && it.code.isNotBlank() && categoryGatePasses(it.categoryId, cssCategories) }
             .forEach { snippet ->
                 pieces += "/* @snippet: ${snippet.title.ifBlank { "untitled" }} */\n${snippet.code}"
             }
@@ -1388,8 +1391,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             .takeIf { it.isNotBlank() }
             ?.let { pieces += wrapJsPiece(title = "custom-js", code = it) }
 
+        val jsCategories = decodeCategoriesOrEmpty(readerPreferences.novelJsCategories.get())
         decodeSnippets(readerPreferences.novelCustomJsSnippets.get(), "JS")
-            .filter { it.enabled && it.code.isNotBlank() }
+            .filter { it.enabled && it.code.isNotBlank() && categoryGatePasses(it.categoryId, jsCategories) }
             .forEach { snippet ->
                 pieces += wrapJsPiece(
                     title = snippet.title.ifBlank { "untitled" },

@@ -21,19 +21,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.outlined.FormatAlignRight
-import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.FormatAlignCenter
 import androidx.compose.material.icons.outlined.FormatAlignJustify
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,7 +36,6 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +61,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.font.FontManager
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -81,9 +72,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.CheckboxItem
@@ -94,34 +84,6 @@ import tachiyomi.presentation.core.components.SliderItem
 import tachiyomi.presentation.core.components.StepperItem
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-
-@Serializable
-data class CodeSnippet(
-    val title: String,
-    val code: String,
-    val enabled: Boolean = true,
-    // JS only. Default off so one-shot snippets don't re-run on every infinite-scroll append.
-    val runOnAppend: Boolean = false,
-    val id: String = "legacy-${java.util.Objects.hash(title, code)}",
-)
-
-private val UNSAFE_TITLE_CHARS = Regex("[^A-Za-z0-9._-]")
-
-fun safeTitleOf(title: String): String = title.replace(UNSAFE_TITLE_CHARS, "-")
-
-fun CodeSnippet.safeTitle(): String = safeTitleOf(title)
-
-@Serializable
-data class RegexReplacement(
-    val title: String,
-    val pattern: String,
-    val replacement: String,
-    val enabled: Boolean = true,
-    val isRegex: Boolean = true,
-    val matchWholeWord: Boolean = false,
-    val caseSensitive: Boolean = false,
-    val id: String = java.util.UUID.randomUUID().toString(),
-)
 
 private val novelThemes = listOf(
     TDMR.strings.novel_theme_app to "app",
@@ -903,283 +865,166 @@ internal fun ColumnScope.NovelAdvancedTab(viewModel: ReaderSettingsViewModel, re
         pref = viewModel.preferences.novelSourceCssPriority,
     )
 
-    val cssSnippetsJson by viewModel.preferences.novelCustomCssSnippets.collectAsState()
-    val jsSnippetsJson by viewModel.preferences.novelCustomJsSnippets.collectAsState()
-
-    var showCssDialog by remember { mutableStateOf(false) }
-    var showJsDialog by remember { mutableStateOf(false) }
-    var editingCssSnippet by remember { mutableStateOf<CodeSnippet?>(null) }
-    var editingJsSnippet by remember { mutableStateOf<CodeSnippet?>(null) }
-
-    val cssSnippets = remember(cssSnippetsJson) {
-        try {
-            Json.decodeFromString<List<CodeSnippet>>(cssSnippetsJson)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-
-    val jsSnippets = remember(jsSnippetsJson) {
-        try {
-            Json.decodeFromString<List<CodeSnippet>>(jsSnippetsJson)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-
-    // CSS Snippets Section
     SnippetSection(
         title = stringResource(TDMR.strings.pref_novel_css_snippets),
-        snippets = cssSnippets,
-        onAddClick = { showCssDialog = true },
-        onEditClick = { snippet -> editingCssSnippet = snippet },
-        onDeleteClick = { id ->
-            val updated = cssSnippets.filterNot { it.id == id }
-            viewModel.preferences.novelCustomCssSnippets.set(Json.encodeToString(updated))
-        },
-        onToggleClick = { index ->
-            val updated = cssSnippets.toMutableList().apply {
-                this[index] = this[index].copy(enabled = !this[index].enabled)
-            }
-            viewModel.preferences.novelCustomCssSnippets.set(Json.encodeToString(updated))
-        },
-        onMove = { from, to ->
-            val updated = cssSnippets.toMutableList().apply { add(to, removeAt(from)) }
-            viewModel.preferences.novelCustomCssSnippets.set(Json.encodeToString(updated))
-        },
-        onSortEnabledFirst = {
-            val updated = cssSnippets.sortedByDescending { it.enabled }
-            viewModel.preferences.novelCustomCssSnippets.set(Json.encodeToString(updated))
-        },
+        snippetsPref = viewModel.preferences.novelCustomCssSnippets,
+        categoriesPref = viewModel.preferences.novelCssCategories,
+        isJs = false,
     )
-
-    // JS Snippets Section
     SnippetSection(
         title = stringResource(TDMR.strings.pref_novel_js_snippets),
-        snippets = jsSnippets,
-        onAddClick = { showJsDialog = true },
-        onEditClick = { snippet -> editingJsSnippet = snippet },
-        onDeleteClick = { id ->
-            val updated = jsSnippets.filterNot { it.id == id }
-            viewModel.preferences.novelCustomJsSnippets.set(Json.encodeToString(updated))
+        snippetsPref = viewModel.preferences.novelCustomJsSnippets,
+        categoriesPref = viewModel.preferences.novelJsCategories,
+        isJs = true,
+    )
+}
+
+private fun <T> buildSectionActions(
+    items: List<T>,
+    categories: List<SnippetCategory>,
+    idOf: (T) -> String,
+    enabledOf: (T) -> Boolean,
+    categoryOf: (T) -> String?,
+    withEnabled: (T, Boolean) -> T,
+    withoutCategory: (List<T>, String) -> List<T>,
+    saveItems: (List<T>) -> Unit,
+    saveCategories: (List<SnippetCategory>) -> Unit,
+    onAddEntry: (String?) -> Unit,
+    onEditEntry: (String) -> Unit,
+): CategorizedSectionActions {
+    val knownIds = categories.mapTo(HashSet()) { it.id }
+    val groupOf: (T) -> String? = { categoryOf(it)?.takeIf { id -> id in knownIds } }
+    return CategorizedSectionActions(
+        onAddEntry = onAddEntry,
+        onEditEntry = onEditEntry,
+        onDeleteEntry = { id -> saveItems(items.filterNot { idOf(it) == id }) },
+        onToggleEntry = { id ->
+            saveItems(items.map { if (idOf(it) == id) withEnabled(it, !enabledOf(it)) else it })
         },
-        onToggleClick = { index ->
-            val updated = jsSnippets.toMutableList().apply {
-                this[index] = this[index].copy(enabled = !this[index].enabled)
-            }
-            viewModel.preferences.novelCustomJsSnippets.set(Json.encodeToString(updated))
+        onMoveEntry = { id, delta -> saveItems(items.moveWithinGroup(id, delta, idOf, groupOf)) },
+        onMoveEntryToEdge = { id, toTop -> saveItems(items.moveToGroupEdge(id, toTop, idOf, groupOf)) },
+        onMoveCategoryToEdge = { id, toTop -> saveCategories(categories.moveCategoryToEdge(id, toTop)) },
+        onSortEnabledFirst = { saveItems(items.sortedByDescending(enabledOf)) },
+        onAddCategory = { name -> saveCategories(categories + SnippetCategory(name = name)) },
+        onRenameCategory = { id, name -> saveCategories(renameCategory(categories, id, name)) },
+        onDeleteCategory = { id ->
+            saveCategories(removeCategory(categories, id))
+            saveItems(withoutCategory(items, id))
         },
-        onMove = { from, to ->
-            val updated = jsSnippets.toMutableList().apply { add(to, removeAt(from)) }
-            viewModel.preferences.novelCustomJsSnippets.set(Json.encodeToString(updated))
-        },
-        onSortEnabledFirst = {
-            val updated = jsSnippets.sortedByDescending { it.enabled }
-            viewModel.preferences.novelCustomJsSnippets.set(Json.encodeToString(updated))
+        onToggleCategory = { id ->
+            val gateOpen = categories.firstOrNull { it.id == id }?.manuallyEnabled != false
+            val children = items.filter { groupOf(it) == id }
+            val allActive = gateOpen && children.isNotEmpty() && children.all(enabledOf)
+            if (!gateOpen) saveCategories(toggleCategoryEnabled(categories, id))
+            saveItems(items.map { if (groupOf(it) == id) withEnabled(it, !allActive) else it })
         },
     )
+}
 
-    // CSS Add/Edit Dialog
-    if (showCssDialog || editingCssSnippet != null) {
-        SnippetEditDialog(
-            title = if (editingCssSnippet != null) {
-                stringResource(TDMR.strings.novel_edit_css_snippet)
-            } else {
-                stringResource(TDMR.strings.novel_add_css_snippet)
-            },
-            initialSnippet = editingCssSnippet,
-            focusCodeFieldByDefault = editingCssSnippet != null,
-            showRunOnAppend = false,
-            existingSafeTitles = cssSnippets
-                .filterNot { it.id == editingCssSnippet?.id }
-                .mapTo(mutableSetOf()) { it.safeTitle() },
-            onDismiss = {
-                showCssDialog = false
-                editingCssSnippet = null
-            },
-            onConfirm = { snippet ->
-                val editingId = editingCssSnippet?.id
-                val updated = if (editingId != null) {
-                    cssSnippets.map { if (it.id == editingId) snippet else it }
-                } else {
-                    cssSnippets + snippet
-                }
-                viewModel.preferences.novelCustomCssSnippets.set(Json.encodeToString(updated))
-                showCssDialog = false
-                editingCssSnippet = null
-            },
-        )
-    }
-
-    // JS Add/Edit Dialog
-    if (showJsDialog || editingJsSnippet != null) {
-        SnippetEditDialog(
-            title = if (editingJsSnippet != null) {
-                stringResource(TDMR.strings.novel_edit_js_snippet)
-            } else {
-                stringResource(TDMR.strings.novel_add_js_snippet)
-            },
-            initialSnippet = editingJsSnippet,
-            focusCodeFieldByDefault = editingJsSnippet != null,
-            showRunOnAppend = true,
-            existingSafeTitles = jsSnippets
-                .filterNot { it.id == editingJsSnippet?.id }
-                .mapTo(mutableSetOf()) { it.safeTitle() },
-            onDismiss = {
-                showJsDialog = false
-                editingJsSnippet = null
-            },
-            onConfirm = { snippet ->
-                val editingId = editingJsSnippet?.id
-                val updated = if (editingId != null) {
-                    jsSnippets.map { if (it.id == editingId) snippet else it }
-                } else {
-                    jsSnippets + snippet
-                }
-                viewModel.preferences.novelCustomJsSnippets.set(Json.encodeToString(updated))
-                showJsDialog = false
-                editingJsSnippet = null
-            },
-        )
-    }
+private fun createCategory(
+    categories: List<SnippetCategory>,
+    name: String,
+    categoriesPref: Preference<String>,
+): SnippetCategory {
+    val category = SnippetCategory(name = name)
+    categoriesPref.set(SnippetJson.encodeToString(categories + category))
+    return category
 }
 
 @Composable
 private fun SnippetSection(
     title: String,
-    snippets: List<CodeSnippet>,
-    onAddClick: () -> Unit,
-    onEditClick: (CodeSnippet) -> Unit,
-    onDeleteClick: (String) -> Unit,
-    onToggleClick: (Int) -> Unit,
-    onMove: (Int, Int) -> Unit,
-    onSortEnabledFirst: () -> Unit,
+    snippetsPref: Preference<String>,
+    categoriesPref: Preference<String>,
+    isJs: Boolean,
 ) {
-    var pendingDelete by remember { mutableStateOf<String?>(null) }
+    val snippetsJson by snippetsPref.collectAsState()
+    val categoriesJson by categoriesPref.collectAsState()
+    val decoded = remember(snippetsJson) { decodeSnippetsOrNull(snippetsJson) }
+    val snippets = decoded.orEmpty()
+    val categories = remember(categoriesJson) { decodeCategoriesOrEmpty(categoriesJson) }
 
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Code,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 8.dp),
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (snippets.size > 1) {
-                    IconButton(onClick = onSortEnabledFirst) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.Sort,
-                            contentDescription = stringResource(TDMR.strings.novel_snippets_enabled_first),
-                        )
-                    }
-                }
-                IconButton(onClick = onAddClick) {
-                    Icon(Icons.Outlined.Add, contentDescription = stringResource(TDMR.strings.novel_add_snippet))
-                }
-            }
-        }
+    var showDialog by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<CodeSnippet?>(null) }
+    var newInCategory by remember { mutableStateOf<String?>(null) }
 
-        snippets.forEachIndexed { index, snippet ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .clickable { onToggleClick(index) },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = snippet.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f),
-                        color = if (snippet.enabled) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                        },
-                    )
-                    Row {
-                        IconButton(
-                            onClick = { onMove(index, index - 1) },
-                            enabled = index > 0,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.ArrowUpward,
-                                contentDescription = stringResource(TDMR.strings.novel_snippet_move_up),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onMove(index, index + 1) },
-                            enabled = index < snippets.lastIndex,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.ArrowDownward,
-                                contentDescription = stringResource(TDMR.strings.novel_snippet_move_down),
-                            )
-                        }
-                        IconButton(onClick = { onEditClick(snippet) }) {
-                            Icon(
-                                Icons.Outlined.Edit,
-                                contentDescription = stringResource(TDMR.strings.novel_edit_snippet),
-                            )
-                        }
-                        IconButton(onClick = { pendingDelete = snippet.id }) {
-                            Icon(
-                                Icons.Outlined.Delete,
-                                contentDescription = stringResource(TDMR.strings.novel_delete_snippet),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (snippets.isEmpty()) {
-            Text(
-                text = stringResource(TDMR.strings.novel_no_snippets),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                modifier = Modifier.padding(vertical = 8.dp),
+    val entries = remember(snippets) {
+        snippets.map {
+            ManagedEntry(
+                id = it.id,
+                title = it.title,
+                detail = it.code.lineSequence().firstOrNull { line -> line.isNotBlank() }?.trim(),
+                enabled = it.enabled,
+                categoryId = it.categoryId,
             )
         }
     }
 
-    pendingDelete?.let { id ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(stringResource(TDMR.strings.novel_delete_snippet)) },
-            text = { Text(stringResource(TDMR.strings.novel_delete_snippet_confirm)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteClick(id)
-                        pendingDelete = null
-                    },
-                ) {
-                    Text(stringResource(MR.strings.action_delete))
-                }
+    val actions = buildSectionActions(
+        items = snippets,
+        categories = categories,
+        idOf = { it.id },
+        enabledOf = { it.enabled },
+        categoryOf = { it.categoryId },
+        withEnabled = { item, enabled -> item.copy(enabled = enabled) },
+        withoutCategory = { list, id -> list.withoutCategory(id) },
+        saveItems = { snippetsPref.set(SnippetJson.encodeToString(it)) },
+        saveCategories = { categoriesPref.set(SnippetJson.encodeToString(it)) },
+        onAddEntry = {
+            newInCategory = it
+            showDialog = true
+        },
+        onEditEntry = { id -> editing = snippets.firstOrNull { it.id == id } },
+    )
+
+    CategorizedSection(
+        stateKey = if (isJs) "js" else "css",
+        title = title,
+        icon = Icons.Outlined.Code,
+        entries = entries,
+        categories = categories,
+        emptyText = stringResource(TDMR.strings.novel_no_snippets),
+        addContentDescription = stringResource(TDMR.strings.novel_add_snippet),
+        deleteConfirmText = stringResource(TDMR.strings.novel_delete_snippet_confirm),
+        loadFailed = decoded == null,
+        actions = actions,
+    )
+
+    if (showDialog || editing != null) {
+        val current = editing
+        SnippetEditDialog(
+            title = stringResource(
+                when {
+                    current != null && isJs -> TDMR.strings.novel_edit_js_snippet
+                    current != null -> TDMR.strings.novel_edit_css_snippet
+                    isJs -> TDMR.strings.novel_add_js_snippet
+                    else -> TDMR.strings.novel_add_css_snippet
+                },
+            ),
+            initialSnippet = current,
+            initialCategoryId = newInCategory,
+            focusCodeFieldByDefault = current != null,
+            showRunOnAppend = isJs,
+            existingSafeTitles = snippets
+                .filterNot { it.id == current?.id }
+                .mapTo(mutableSetOf()) { it.safeTitle() },
+            categories = categories,
+            onCreateCategory = { name -> createCategory(categories, name, categoriesPref) },
+            onDismiss = {
+                showDialog = false
+                editing = null
+                newInCategory = null
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text(stringResource(MR.strings.action_cancel))
+            onConfirm = { snippet ->
+                val updated = if (current != null) {
+                    snippets.map { if (it.id == current.id) snippet else it }
+                } else {
+                    snippets + snippet
                 }
+                snippetsPref.set(SnippetJson.encodeToString(updated))
+                showDialog = false
+                editing = null
+                newInCategory = null
             },
         )
     }
@@ -1189,15 +1034,19 @@ private fun SnippetSection(
 private fun SnippetEditDialog(
     title: String,
     initialSnippet: CodeSnippet?,
+    initialCategoryId: String?,
     focusCodeFieldByDefault: Boolean,
     showRunOnAppend: Boolean,
     existingSafeTitles: Set<String>,
+    categories: List<SnippetCategory>,
+    onCreateCategory: (String) -> SnippetCategory,
     onDismiss: () -> Unit,
     onConfirm: (CodeSnippet) -> Unit,
 ) {
     var snippetTitle by remember { mutableStateOf(initialSnippet?.title ?: "") }
     var snippetCode by remember { mutableStateOf(initialSnippet?.code ?: "") }
     var runOnAppend by remember { mutableStateOf(initialSnippet?.runOnAppend ?: false) }
+    var categoryId by remember { mutableStateOf(initialSnippet?.categoryId ?: initialCategoryId) }
     val codeFocusRequester = remember { FocusRequester() }
     val trimmedSafeTitle = safeTitleOf(snippetTitle.trim())
     val isDuplicateTitle = existingSafeTitles.contains(trimmedSafeTitle)
@@ -1256,6 +1105,12 @@ private fun SnippetEditDialog(
                         )
                     }
                 }
+                CategoryPicker(
+                    categories = categories,
+                    selectedId = categoryId,
+                    onSelect = { categoryId = it },
+                    onCreate = onCreateCategory,
+                )
             }
         },
         confirmButton = {
@@ -1269,6 +1124,7 @@ private fun SnippetEditDialog(
                             enabled = initialSnippet?.enabled ?: true,
                             runOnAppend = runOnAppend,
                             id = initialSnippet?.id ?: java.util.UUID.randomUUID().toString(),
+                            categoryId = categoryId,
                         ),
                     )
                 },
@@ -1284,163 +1140,101 @@ private fun SnippetEditDialog(
     )
 }
 
-/**
- * Regex find/replace section — available for both WebView and TextView modes.
- * Rules are applied to chapter HTML content before rendering.
- */
 @Composable
-private fun ColumnScope.RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
-    val regexJson by viewModel.preferences.novelRegexReplacements.collectAsState()
+private fun RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
+    val rulesPref = viewModel.preferences.novelRegexReplacements
+    val categoriesPref = viewModel.preferences.novelRegexCategories
+    val rulesJson by rulesPref.collectAsState()
+    val categoriesJson by categoriesPref.collectAsState()
+    val decoded = remember(rulesJson) { decodeRegexRulesOrNull(rulesJson) }
+    val rules = decoded.orEmpty()
+    val categories = remember(categoriesJson) { decodeCategoriesOrEmpty(categoriesJson) }
 
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingRule by remember { mutableStateOf<RegexReplacement?>(null) }
-    var pendingDelete by remember { mutableStateOf<String?>(null) }
+    var showDialog by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<RegexReplacement?>(null) }
+    var newInCategory by remember { mutableStateOf<String?>(null) }
 
-    val rules = remember(regexJson) {
-        try {
-            Json.decodeFromString<List<RegexReplacement>>(regexJson)
-        } catch (e: Exception) {
-            emptyList()
+    val kindRegex = stringResource(TDMR.strings.novel_rule_kind_regex)
+    val kindText = stringResource(TDMR.strings.novel_rule_kind_text)
+    val removeLabel = stringResource(TDMR.strings.novel_rule_remove)
+    val flagWholeWord = stringResource(TDMR.strings.novel_rule_flag_whole_word)
+    val flagCaseSensitive = stringResource(TDMR.strings.novel_rule_flag_case_sensitive)
+    val entries = rules.map {
+        val flags = buildList {
+            if (!it.isRegex && it.matchWholeWord) add(flagWholeWord)
+            if (it.caseSensitive) add(flagCaseSensitive)
         }
-    }
-
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.FindReplace,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 8.dp),
-                )
-                Text(
-                    text = stringResource(TDMR.strings.novel_regex_find_replace),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            IconButton(onClick = { showAddDialog = true }) {
-                Icon(Icons.Outlined.Add, contentDescription = stringResource(TDMR.strings.novel_add_rule))
-            }
-        }
-
-        rules.forEachIndexed { index, rule ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .clickable {
-                        val updated = rules.toMutableList().apply {
-                            this[index] = this[index].copy(enabled = !this[index].enabled)
-                        }
-                        viewModel.preferences.novelRegexReplacements.set(Json.encodeToString(updated))
-                    },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = rule.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (rule.enabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                            },
-                        )
-                        Text(
-                            text = buildString {
-                                append(if (rule.isRegex) "regex" else "text")
-                                if (!rule.isRegex) {
-                                    if (rule.matchWholeWord) append(" • whole-word")
-                                    if (rule.caseSensitive) append(" • case-sensitive")
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (rule.enabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                            },
-                        )
-                        Text(
-                            text = "/${rule.pattern}/ → ${rule.replacement.ifEmpty { "(remove)" }}",
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        )
-                    }
-                    Row {
-                        IconButton(onClick = { editingRule = rule }) {
-                            Icon(Icons.Outlined.Edit, contentDescription = stringResource(MR.strings.action_edit))
-                        }
-                        IconButton(onClick = { pendingDelete = rule.id }) {
-                            Icon(Icons.Outlined.Delete, contentDescription = stringResource(MR.strings.action_delete))
-                        }
-                    }
-                }
-            }
-        }
-
-        if (rules.isEmpty()) {
-            Text(
-                text = stringResource(TDMR.strings.novel_no_rules),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-        }
-    }
-
-    if (showAddDialog || editingRule != null) {
-        RegexEditDialog(
-            initialRule = editingRule,
-            onDismiss = {
-                showAddDialog = false
-                editingRule = null
-            },
-            onConfirm = { rule ->
-                val editingId = editingRule?.id
-                val updated = if (editingId != null) {
-                    rules.map { if (it.id == editingId) rule else it }
+        ManagedEntry(
+            id = it.id,
+            title = it.title,
+            detail = stringResource(
+                TDMR.strings.novel_rule_detail_format,
+                if (it.isRegex) kindRegex else kindText,
+                if (it.isRegex) "/${it.pattern}/" else it.pattern,
+                it.replacement.ifEmpty { removeLabel },
+                if (flags.isEmpty()) {
+                    ""
                 } else {
-                    rules + rule
-                }
-                viewModel.preferences.novelRegexReplacements.set(Json.encodeToString(updated))
-                showAddDialog = false
-                editingRule = null
-            },
+                    stringResource(TDMR.strings.novel_rule_flags_format, flags.joinToString(", "))
+                },
+            ),
+            enabled = it.enabled,
+            categoryId = it.categoryId,
         )
     }
 
-    pendingDelete?.let { id ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(stringResource(MR.strings.action_delete)) },
-            text = { Text(stringResource(TDMR.strings.novel_delete_rule_confirm)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val updated = rules.filterNot { it.id == id }
-                        viewModel.preferences.novelRegexReplacements.set(Json.encodeToString(updated))
-                        pendingDelete = null
-                    },
-                ) {
-                    Text(stringResource(MR.strings.action_delete))
-                }
+    val actions = buildSectionActions(
+        items = rules,
+        categories = categories,
+        idOf = { it.id },
+        enabledOf = { it.enabled },
+        categoryOf = { it.categoryId },
+        withEnabled = { item, enabled -> item.copy(enabled = enabled) },
+        withoutCategory = { list, id -> list.withoutCategory(id) },
+        saveItems = { rulesPref.set(SnippetJson.encodeToString(it)) },
+        saveCategories = { categoriesPref.set(SnippetJson.encodeToString(it)) },
+        onAddEntry = {
+            newInCategory = it
+            showDialog = true
+        },
+        onEditEntry = { id -> editing = rules.firstOrNull { it.id == id } },
+    )
+
+    CategorizedSection(
+        stateKey = "regex",
+        title = stringResource(TDMR.strings.novel_regex_find_replace),
+        icon = Icons.Outlined.FindReplace,
+        entries = entries,
+        categories = categories,
+        emptyText = stringResource(TDMR.strings.novel_no_rules),
+        addContentDescription = stringResource(TDMR.strings.novel_add_rule),
+        deleteConfirmText = stringResource(TDMR.strings.novel_delete_rule_confirm),
+        loadFailed = decoded == null,
+        actions = actions,
+    )
+
+    if (showDialog || editing != null) {
+        val current = editing
+        RegexEditDialog(
+            initialRule = current,
+            initialCategoryId = newInCategory,
+            categories = categories,
+            onCreateCategory = { name -> createCategory(categories, name, categoriesPref) },
+            onDismiss = {
+                showDialog = false
+                editing = null
+                newInCategory = null
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text(stringResource(MR.strings.action_cancel))
+            onConfirm = { rule ->
+                val updated = if (current != null) {
+                    rules.map { if (it.id == current.id) rule else it }
+                } else {
+                    rules + rule
                 }
+                rulesPref.set(SnippetJson.encodeToString(updated))
+                showDialog = false
+                editing = null
+                newInCategory = null
             },
         )
     }
@@ -1449,6 +1243,9 @@ private fun ColumnScope.RegexReplacementSection(viewModel: ReaderSettingsViewMod
 @Composable
 private fun RegexEditDialog(
     initialRule: RegexReplacement?,
+    initialCategoryId: String?,
+    categories: List<SnippetCategory>,
+    onCreateCategory: (String) -> SnippetCategory,
     onDismiss: () -> Unit,
     onConfirm: (RegexReplacement) -> Unit,
 ) {
@@ -1458,6 +1255,7 @@ private fun RegexEditDialog(
     var isRegex by remember { mutableStateOf(initialRule?.isRegex ?: true) }
     var matchWholeWord by remember { mutableStateOf(initialRule?.matchWholeWord ?: false) }
     var caseSensitive by remember { mutableStateOf(initialRule?.caseSensitive ?: false) }
+    var categoryId by remember { mutableStateOf(initialRule?.categoryId ?: initialCategoryId) }
     var testInput by remember { mutableStateOf("") }
     var testOutput by remember { mutableStateOf<String?>(null) }
     var testError by remember { mutableStateOf<String?>(null) }
@@ -1595,6 +1393,13 @@ private fun RegexEditDialog(
                     }
                 }
 
+                CategoryPicker(
+                    categories = categories,
+                    selectedId = categoryId,
+                    onSelect = { categoryId = it },
+                    onCreate = onCreateCategory,
+                )
+
                 // Test section
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 Text(
@@ -1700,6 +1505,7 @@ private fun RegexEditDialog(
                                 matchWholeWord = if (isRegex) false else matchWholeWord,
                                 caseSensitive = if (isRegex) false else caseSensitive,
                                 id = initialRule?.id ?: java.util.UUID.randomUUID().toString(),
+                                categoryId = categoryId,
                             ),
                         )
                     }

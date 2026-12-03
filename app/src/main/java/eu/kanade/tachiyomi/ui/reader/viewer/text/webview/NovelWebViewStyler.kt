@@ -4,6 +4,8 @@ import android.view.View
 import android.webkit.WebView
 import androidx.core.net.toUri
 import eu.kanade.presentation.reader.settings.CodeSnippet
+import eu.kanade.presentation.reader.settings.categoryGatePasses
+import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
 import eu.kanade.presentation.reader.settings.safeTitle
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -74,9 +76,12 @@ internal class NovelWebViewStyler(
         val useOriginalFonts = preferences.novelUseOriginalFonts.get()
 
         val cssSnippetsJson = preferences.novelCustomCssSnippets.get()
+        val cssCategories = decodeCategoriesOrEmpty(preferences.novelCssCategories.get())
         val enabledSnippetsCss = try {
             val snippets = Json.decodeFromString<List<CodeSnippet>>(cssSnippetsJson)
-            snippets.filter { it.enabled }.joinToString("\n") { it.code }
+            snippets
+                .filter { it.enabled && categoryGatePasses(it.categoryId, cssCategories) }
+                .joinToString("\n") { it.code }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Failed to parse CSS snippets: ${e.message}" }
             ""
@@ -286,9 +291,12 @@ internal class NovelWebViewStyler(
         }
 
         val jsSnippetsJson = preferences.novelCustomJsSnippets.get()
+        val jsCategories = decodeCategoriesOrEmpty(preferences.novelJsCategories.get())
         val enabledSnippets = try {
             Json.decodeFromString<List<CodeSnippet>>(jsSnippetsJson)
-                .filter { it.enabled && (!isAppend || it.runOnAppend) }
+                .filter {
+                    it.enabled && (!isAppend || it.runOnAppend) && categoryGatePasses(it.categoryId, jsCategories)
+                }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Failed to parse JS snippets: ${e.message}" }
             emptyList()

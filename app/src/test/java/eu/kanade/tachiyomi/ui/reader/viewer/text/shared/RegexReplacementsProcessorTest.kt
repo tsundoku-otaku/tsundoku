@@ -28,8 +28,10 @@ class RegexReplacementsProcessorTest {
 
     private fun prefs(rulesJson: String): ReaderPreferences {
         val pref: Preference<String> = mockk { every { get() } returns rulesJson }
+        val categoriesPref: Preference<String> = mockk { every { get() } returns "[]" }
         return mockk<ReaderPreferences>().apply {
             every { novelRegexReplacements } returns pref
+            every { novelRegexCategories } returns categoriesPref
         }
     }
 
@@ -228,12 +230,18 @@ class RegexReplacementsProcessorTest {
         val finished = CountDownLatch(2)
         val results = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
         assertThrows(RegexTimeoutException::class.java) {
-            runWithRegexTimeout(20, onLateFinish = { results += it; finished.countDown() }) {
+            runWithRegexTimeout(20, onLateFinish = {
+                results += it
+                finished.countDown()
+            }) {
                 release.awaitUninterruptibly()
             }
         }
         assertThrows(RegexTimeoutException::class.java) {
-            runWithRegexTimeout(20, onLateFinish = { results += it; finished.countDown() }) {
+            runWithRegexTimeout(20, onLateFinish = {
+                results += it
+                finished.countDown()
+            }) {
                 release.awaitUninterruptibly()
                 error("failed")
             }

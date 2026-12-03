@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import eu.kanade.presentation.reader.settings.RegexReplacement
+import eu.kanade.presentation.reader.settings.SnippetJson
+import eu.kanade.presentation.reader.settings.categoryGatePasses
+import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import logcat.LogPriority
 import logcat.logcat
@@ -63,9 +66,11 @@ object RegexReplacementsProcessor {
     fun apply(content: String, preferences: ReaderPreferences): String {
         val rulesJson = preferences.novelRegexReplacements.get()
         if (rulesJson.isBlank() || rulesJson == "[]") return content
+        val categoriesJson = preferences.novelRegexCategories.get()
+        val cacheKey = "$categoriesJson\u0000$rulesJson"
 
         val compiled = synchronized(cache) {
-            cache[rulesJson] ?: compile(rulesJson).also { cache[rulesJson] = it }
+            cache[cacheKey] ?: compile(rulesJson, categoriesJson).also { cache[cacheKey] = it }
         }
 
         var result = content
@@ -135,11 +140,13 @@ object RegexReplacementsProcessor {
         return CompiledRule(compiledRegex, replacement, rule.isRegex)
     }
 
-    private fun compile(json: String): List<CompiledRule> {
+    private fun compile(json: String, categoriesJson: String): List<CompiledRule> {
         return try {
-            val rules: List<RegexReplacement> = kotlinx.serialization.json.Json.decodeFromString(json)
+            val rules: List<RegexReplacement> = SnippetJson.decodeFromString(json)
+            val categories = decodeCategoriesOrEmpty(categoriesJson)
             rules.mapNotNull { rule ->
                 if (!rule.enabled || rule.pattern.isBlank()) return@mapNotNull null
+                if (!categoryGatePasses(rule.categoryId, categories)) return@mapNotNull null
                 try {
                     compileRule(rule)
                 } catch (e: Exception) {
