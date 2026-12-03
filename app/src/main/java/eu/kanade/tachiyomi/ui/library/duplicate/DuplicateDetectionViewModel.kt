@@ -153,6 +153,8 @@ class DuplicateDetectionViewModel(
          * the total-group cap) every one of its members. Empty when nothing was capped.
          */
         val truncatedGroupExtraItems: Map<String, List<SelItem>> = emptyMap(),
+        /** Set when the last scan had a hidden tail it did not hydrate because library filters were on. */
+        val hiddenTailSkipped: Boolean = false,
         /** (scanned, total) while the precise tag recheck is running over a large candidate set. */
         val precheckProgress: Pair<Int, Int>? = null,
     ) {
@@ -424,7 +426,7 @@ class DuplicateDetectionViewModel(
         recomputeFiltered()
     }
 
-    fun loadDuplicates() {
+    fun loadDuplicates(preserveDismissed: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
@@ -441,6 +443,7 @@ class DuplicateDetectionViewModel(
                     selectionGroups = emptyList(),
                     allGroupIds = emptyMap(),
                     truncatedGroupExtraItems = emptyMap(),
+                    hiddenTailSkipped = false,
                     precheckProgress = null,
                     scanGroupsTruncated = false,
                     scanTotalGroups = 0,
@@ -599,7 +602,7 @@ class DuplicateDetectionViewModel(
                         for (entry in perGroupCapped.entries.sortedByDescending { it.value.size }) {
                             val size = entry.value.size
                             if (cappedHiddenIdsByGroup.isNotEmpty() && hiddenRunningTotal + size > HIDDEN_TAIL_TOTAL_MAX) {
-                                break
+                                continue
                             }
                             cappedHiddenIdsByGroup[entry.key] = entry.value
                             hiddenRunningTotal += size
@@ -694,7 +697,7 @@ class DuplicateDetectionViewModel(
                         mangaDownloadCounts = downloadCounts,
                         mangaReadCounts = readCounts,
                         pinnedSourceIds = pinnedSourceIds,
-                        dismissedGroups = emptySet(),
+                        dismissedGroups = if (preserveDismissed) it.dismissedGroups else emptySet(),
                         isLoading = false,
                         listingTruncated = truncated,
                         listingTotalMatches = listingTotalMatches,
@@ -703,16 +706,14 @@ class DuplicateDetectionViewModel(
                         selectionGroups = selectionGroups,
                         allGroupIds = allGroupIds,
                         truncatedGroupExtraItems = truncatedGroupExtraItems,
+                        hiddenTailSkipped = !hydrateTail && !it.listingMode &&
+                            allGroupIds.any { (key, ids) -> ids.size > (groups[key]?.size ?: 0) },
                         precheckProgress = null,
                     )
                 }
                 recomputeFiltered()
-                // Library filters were turned off while this load skipped the hidden tail.
-                if (!hydrateTail && state.value.canIncludeHiddenTail && !state.value.listingMode &&
-                    allGroupIds.any { (key, ids) -> ids.size > (groups[key]?.size ?: 0) }
-                ) {
-                    loadDuplicates()
-                }
+                // Library filters may have been turned off while this load skipped the hidden tail.
+                reloadIfHiddenTailSkipped()
             } catch (e: Exception) {
                 mutableState.update {
                     it.copy(
@@ -785,27 +786,14 @@ class DuplicateDetectionViewModel(
                 filtered.ifEmpty { null }
             }
         } else {
-            val readCounts = state.mangaReadCounts
-            val downloadCounts = state.mangaDownloadCounts
-            fun materialized(group: List<MangaWithChapterCount>) = group.map { entry ->
-                SelItem(
-                    id = entry.manga.id,
-                    source = entry.manga.source,
-                    chapterCount = entry.chapterCount.toInt(),
-                    readCount = readCounts[entry.manga.id] ?: entry.readCount.toInt(),
-                    downloadCount = downloadCounts[entry.manga.id] ?: 0,
-                    title = entry.manga.title,
-                    categoryIds = state.mangaCategoryIdSets[entry.manga.id] ?: setOf(UNCATEGORIZED_ID),
-                )
-            }
             if (!state.canIncludeHiddenTail) {
-                return state.filteredDuplicateGroups.values.map(::materialized)
+                return state.filteredDuplicateGroups.values.map { state.materialized(it) }
             }
             // A truncated group is judged on all its members, shown and hidden, the same way
             // computeFilteredGroups judges a fully shown one.
             val keys = (state.duplicateGroups.keys + state.truncatedGroupExtraItems.keys) - state.dismissedGroups
             keys.mapNotNull { key ->
-                val shown = state.duplicateGroups[key]?.let(::materialized).orEmpty()
+                val shown = state.duplicateGroups[key]?.let { state.materialized(it) }.orEmpty()
                 val hidden = state.truncatedGroupExtraItems[key].orEmpty()
                     .let { tail -> if (shown.isEmpty()) tail.sortedByDescending { it.chapterCount } else tail }
                 (shown + hidden).takeIf { state.groupPassesFilters(key, it) }
@@ -813,6 +801,18 @@ class DuplicateDetectionViewModel(
                     ?.takeIf { it.size >= 2 }
             }
         }
+    }
+
+    private fun State.materialized(group: List<MangaWithChapterCount>) = group.map { entry ->
+        SelItem(
+            id = entry.manga.id,
+            source = entry.manga.source,
+            chapterCount = entry.chapterCount.toInt(),
+            readCount = mangaReadCounts[entry.manga.id] ?: entry.readCount.toInt(),
+            downloadCount = mangaDownloadCounts[entry.manga.id] ?: 0,
+            title = entry.manga.title,
+            categoryIds = mangaCategoryIdSets[entry.manga.id] ?: setOf(UNCATEGORIZED_ID),
+        )
     }
 
     private fun State.passesContentType(item: SelItem): Boolean = when (contentType) {
@@ -902,12 +902,6 @@ class DuplicateDetectionViewModel(
     }
 
     fun setApplyLibraryFilters(enabled: Boolean) {
-        val previous = state.value
-        // A scan run with library filters on skipped the hidden-tail hydration.
-        val hiddenTailMissing = !enabled &&
-            previous.applyLibraryFilters &&
-            previous.truncatedGroupExtraItems.isEmpty() &&
-            previous.allGroupIds.any { (key, ids) -> ids.size > (previous.duplicateGroups[key]?.size ?: 0) }
         mutableState.update { state ->
             state.copy(
                 applyLibraryFilters = enabled,
@@ -917,7 +911,23 @@ class DuplicateDetectionViewModel(
         }
         // Library filters bound the listing materialization and selectionGroups the same way
         // category filters do, so a change must reload rather than just recompute in-memory.
-        if (state.value.listingMode || hiddenTailMissing) loadDuplicates() else recomputeFiltered()
+        if (state.value.listingMode) {
+            loadDuplicates()
+        } else {
+            recomputeFiltered()
+            reloadIfHiddenTailSkipped()
+        }
+    }
+
+    // The setter and the finishing scan both call this after their own state update, so whichever runs
+    // second sees both changes, and clearing the flag atomically keeps it to one reload.
+    private fun reloadIfHiddenTailSkipped() {
+        var reload = false
+        mutableState.update { state ->
+            reload = state.hiddenTailSkipped && state.canIncludeHiddenTail && !state.listingMode
+            if (reload) state.copy(hiddenTailSkipped = false) else state
+        }
+        if (reload) loadDuplicates(preserveDismissed = true)
     }
 
     private fun TriState.toDbInt(): Long = when (this) {
@@ -1082,10 +1092,14 @@ class DuplicateDetectionViewModel(
     fun selectGroup(groupTitle: String) {
         val snapshot = state.value
         val group = snapshot.filteredDuplicateGroups[groupTitle] ?: return
-        val hiddenTailIds = if (snapshot.canIncludeHiddenTail) {
-            snapshot.truncatedGroupExtraItems[groupTitle].orEmpty()
-                .filter { snapshot.passesContentType(it) }
-                .map { it.id }
+        val hiddenTail = snapshot.truncatedGroupExtraItems[groupTitle].orEmpty()
+        val fullGroup = snapshot.materialized(snapshot.duplicateGroups[groupTitle].orEmpty()) + hiddenTail
+        val hiddenTailIds = if (
+            snapshot.canIncludeHiddenTail &&
+            hiddenTail.isNotEmpty() &&
+            snapshot.groupPassesFilters(groupTitle, fullGroup)
+        ) {
+            hiddenTail.filter { snapshot.passesContentType(it) }.map { it.id }
         } else {
             emptyList()
         }
@@ -1205,10 +1219,17 @@ class DuplicateDetectionViewModel(
     }
 
     fun selectionContainsLocalManga(): Boolean {
-        val selectedIds = state.value.selection
-        return selectionItemGroups(state.value).any { group ->
-            group.any { it.id in selectedIds && sourceManager.getOrStub(it.source).isLocal() }
+        val state = state.value
+        val selectedIds = state.selection
+        if (selectedIds.isEmpty()) return false
+        val sources = HashSet<Long>()
+        state.duplicateGroups.values.forEach { group ->
+            group.forEach { if (it.manga.id in selectedIds) sources += it.manga.source }
         }
+        (state.truncatedGroupExtraItems.values + state.selectionGroups).forEach { group ->
+            group.forEach { if (it.id in selectedIds) sources += it.source }
+        }
+        return sources.any { sourceManager.getOrStub(it).isLocal() }
     }
 
     suspend fun deleteSelected(
