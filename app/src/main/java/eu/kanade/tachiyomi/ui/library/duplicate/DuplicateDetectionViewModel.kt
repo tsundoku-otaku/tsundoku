@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.removeCovers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -537,7 +538,7 @@ class DuplicateDetectionViewModel(
                     // here than in the displayed groups. Accepted tradeoff: rare edge case vs. decoding a
                     // heavy text column for every favorite in listing mode.
                     selectionGroups = downloadFilteredMetrics.groupBy { it.groupKey }
-                        .map { (_, items) -> items.map { SelItem(it.id, it.source, it.chapterCount, it.readCount) } }
+                        .map { (_, items) -> items.map { SelItem(it.id, it.source, it.chapterCount, it.readCount, title = it.title) } }
                     val hiddenMetrics = downloadFilteredMetrics.drop(LISTING_MAX)
                     if (hiddenMetrics.size > LISTING_HIDDEN_METRICS_MAX) {
                         logcat(LogPriority.WARN) {
@@ -577,73 +578,96 @@ class DuplicateDetectionViewModel(
 
                 // Nothing in this hydration feeds anywhere unless the hidden tail is actually
                 // selectable (see canIncludeHiddenTail), so skip the extra pass entirely otherwise.
-                val truncatedGroupExtraItems: Map<String, List<SelItem>> = if (!state.value.canIncludeHiddenTail) {
+                val hydrateTail = state.value.canIncludeHiddenTail
+                val truncatedGroupExtraItems: Map<String, List<SelItem>> = if (!hydrateTail) {
                     emptyMap()
                 } else {
-                    val materializedIds = allMangaItems.mapTo(HashSet()) { it.manga.id }
-                    // A group either has a materialized tail beyond the per-group display cap, or
-                    // (if the total-group cap dropped it entirely) every one of its members is "hidden".
-                    val hiddenIdsByGroup = allGroupIds.mapValues { (_, ids) ->
-                        ids.filterNot { it in materializedIds }.distinct()
-                    }.filterValues { it.isNotEmpty() }
-                    val perGroupCapped = hiddenIdsByGroup.mapValues { (_, ids) ->
-                        if (ids.size > HIDDEN_TAIL_METRICS_MAX) ids.take(HIDDEN_TAIL_METRICS_MAX) else ids
-                    }
-                    // Many small dropped groups can sum to as many ids as one big one; cap the total
-                    // hydrated too, biggest tails first (same "worst offenders first" as the scan cap).
-                    var hiddenRunningTotal = 0
-                    val cappedHiddenIdsByGroup = LinkedHashMap<String, List<Long>>()
-                    for (entry in perGroupCapped.entries.sortedByDescending { it.value.size }) {
-                        val size = entry.value.size
-                        if (cappedHiddenIdsByGroup.isNotEmpty() && hiddenRunningTotal + size > HIDDEN_TAIL_TOTAL_MAX) {
-                            break
+                    try {
+                        val materializedIds = allMangaItems.mapTo(HashSet()) { it.manga.id }
+                        // A group either has a materialized tail beyond the per-group display cap, or
+                        // (if the total-group cap dropped it entirely) every one of its members is "hidden".
+                        val hiddenIdsByGroup = allGroupIds.mapValues { (_, ids) ->
+                            ids.filterNot { it in materializedIds }.distinct()
+                        }.filterValues { it.isNotEmpty() }
+                        val perGroupCapped = hiddenIdsByGroup.mapValues { (_, ids) ->
+                            if (ids.size > HIDDEN_TAIL_METRICS_MAX) ids.take(HIDDEN_TAIL_METRICS_MAX) else ids
                         }
-                        cappedHiddenIdsByGroup[entry.key] = entry.value
-                        hiddenRunningTotal += size
-                    }
-                    if (cappedHiddenIdsByGroup.size < hiddenIdsByGroup.size ||
-                        perGroupCapped.any { (k, v) -> v.size < hiddenIdsByGroup[k]?.size ?: 0 }
-                    ) {
-                        logcat(LogPriority.WARN) {
-                            "loadDuplicates: hidden tail exceeds caps ($HIDDEN_TAIL_METRICS_MAX/group, " +
-                                "$HIDDEN_TAIL_TOTAL_MAX total), some entries won't be selectable"
+                        // Many small dropped groups can sum to as many ids as one big one; cap the total
+                        // hydrated too, biggest tails first (same "worst offenders first" as the scan cap).
+                        var hiddenRunningTotal = 0
+                        val cappedHiddenIdsByGroup = LinkedHashMap<String, List<Long>>()
+                        for (entry in perGroupCapped.entries.sortedByDescending { it.value.size }) {
+                            val size = entry.value.size
+                            if (cappedHiddenIdsByGroup.isNotEmpty() && hiddenRunningTotal + size > HIDDEN_TAIL_TOTAL_MAX) {
+                                break
+                            }
+                            cappedHiddenIdsByGroup[entry.key] = entry.value
+                            hiddenRunningTotal += size
                         }
-                    }
-                    if (cappedHiddenIdsByGroup.isEmpty()) {
-                        emptyMap()
-                    } else {
-                        val allHiddenIds = cappedHiddenIdsByGroup.values.flatten().distinct()
-                        val metrics = mangaRepository.getSelectionMetricsForIds(allHiddenIds)
-                        val hiddenDownloadCounts = downloadManager.getDownloadCounts(
-                            metrics.map { Manga.create().copy(id = it.id, source = it.source, title = it.title) },
-                        )
-                        val hiddenCategoryIdSets = categoryIdSets(
-                            allHiddenIds,
-                            getCategories.awaitForMangas(allHiddenIds),
-                        )
-                        val metricsById = metrics.associateBy { it.id }
-                        cappedHiddenIdsByGroup.mapValues { (_, ids) ->
-                            ids.mapNotNull { id ->
-                                metricsById[id]?.let {
-                                    SelItem(
-                                        it.id,
-                                        it.source,
-                                        it.chapterCount,
-                                        it.readCount,
-                                        hiddenDownloadCounts[it.id] ?: 0,
-                                        it.title,
-                                        hiddenCategoryIdSets.getValue(it.id),
-                                    )
+                        if (cappedHiddenIdsByGroup.size < hiddenIdsByGroup.size ||
+                            perGroupCapped.any { (k, v) -> v.size < hiddenIdsByGroup[k]?.size ?: 0 }
+                        ) {
+                            logcat(LogPriority.WARN) {
+                                "loadDuplicates: hidden tail exceeds caps ($HIDDEN_TAIL_METRICS_MAX/group, " +
+                                    "$HIDDEN_TAIL_TOTAL_MAX total), some entries won't be selectable"
+                            }
+                        }
+                        if (cappedHiddenIdsByGroup.isEmpty()) {
+                            emptyMap()
+                        } else {
+                            val allHiddenIds = cappedHiddenIdsByGroup.values.flatten().distinct()
+                            val metrics = mangaRepository.getSelectionMetricsForIds(allHiddenIds)
+                            val hiddenDownloadCounts = downloadManager.getDownloadCounts(
+                                metrics.map { Manga.create().copy(id = it.id, source = it.source, title = it.title) },
+                            )
+                            val hiddenCategoryIdSets = categoryIdSets(
+                                allHiddenIds,
+                                getCategories.awaitForMangas(allHiddenIds),
+                            )
+                            val metricsById = metrics.associateBy { it.id }
+                            cappedHiddenIdsByGroup.mapValues { (_, ids) ->
+                                ids.mapNotNull { id ->
+                                    metricsById[id]?.let {
+                                        SelItem(
+                                            it.id,
+                                            it.source,
+                                            it.chapterCount,
+                                            it.readCount,
+                                            hiddenDownloadCounts[it.id] ?: 0,
+                                            it.title,
+                                            hiddenCategoryIdSets.getValue(it.id),
+                                        )
+                                    }
                                 }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The scanned groups stay usable; only the hidden tail drops out of bulk actions.
+                        logcat(LogPriority.WARN, e) { "loadDuplicates: hidden tail hydration failed" }
+                        emptyMap()
                     }
                 }
                 val hiddenTailItems = truncatedGroupExtraItems.values.flatten()
 
                 val mangaCategoriesMap = getCategories.awaitForMangas(allMangaIds)
+                val listingHiddenIds = listingHiddenMetrics.map { it.id }
+                val listingHiddenCategoryIdSets = if (listingHiddenIds.isEmpty()) {
+                    emptyMap()
+                } else {
+                    try {
+                        categoryIdSets(listingHiddenIds, getCategories.awaitForMangas(listingHiddenIds))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) { "loadDuplicates: listing hidden category lookup failed" }
+                        emptyMap()
+                    }
+                }
                 val mangaCategoryIdSets = categoryIdSets(allMangaIds, mangaCategoriesMap) +
-                    hiddenTailItems.associate { it.id to it.categoryIds }
+                    hiddenTailItems.associate { it.id to it.categoryIds } +
+                    listingHiddenCategoryIdSets
 
                 // Cover sources of the whole selection set, not just the displayed page, so content-type
                 // and source-priority selection are correct beyond the materialized rows.
@@ -683,6 +707,12 @@ class DuplicateDetectionViewModel(
                     )
                 }
                 recomputeFiltered()
+                // Library filters were turned off while this load skipped the hidden tail.
+                if (!hydrateTail && state.value.canIncludeHiddenTail && !state.value.listingMode &&
+                    allGroupIds.any { (key, ids) -> ids.size > (groups[key]?.size ?: 0) }
+                ) {
+                    loadDuplicates()
+                }
             } catch (e: Exception) {
                 mutableState.update {
                     it.copy(
@@ -743,74 +773,72 @@ class DuplicateDetectionViewModel(
         return if (state.listingMode) {
             val novelIds = state.novelSourceIds
             val downloadCounts = state.mangaDownloadCounts
+            val query = state.searchQuery.lowercase()
             state.selectionGroups.mapNotNull { group ->
                 val filtered = when (state.contentType) {
                     ContentType.ALL -> group
                     ContentType.MANGA -> group.filter { it.source !in novelIds }
                     ContentType.NOVEL -> group.filter { it.source in novelIds }
-                }.map { item -> item.copy(downloadCount = downloadCounts[item.id] ?: item.downloadCount) }
+                }
+                    .filter { query.isBlank() || it.title.lowercase().contains(query) }
+                    .map { item -> item.copy(downloadCount = downloadCounts[item.id] ?: item.downloadCount) }
                 filtered.ifEmpty { null }
             }
         } else {
             val readCounts = state.mangaReadCounts
             val downloadCounts = state.mangaDownloadCounts
-            val canIncludeHiddenTail = state.canIncludeHiddenTail
-            val visible = state.filteredDuplicateGroups.map { (key, group) ->
-                val materialized = group.map { entry ->
-                    SelItem(
-                        id = entry.manga.id,
-                        source = entry.manga.source,
-                        chapterCount = entry.chapterCount.toInt(),
-                        readCount = readCounts[entry.manga.id] ?: entry.readCount.toInt(),
-                        downloadCount = downloadCounts[entry.manga.id] ?: 0,
-                    )
-                }
-                if (canIncludeHiddenTail) {
-                    materialized +
-                        state.truncatedGroupExtraItems[key].orEmpty().filter { it.passesHiddenTailFilters(state) }
-                } else {
-                    materialized
-                }
+            fun materialized(group: List<MangaWithChapterCount>) = group.map { entry ->
+                SelItem(
+                    id = entry.manga.id,
+                    source = entry.manga.source,
+                    chapterCount = entry.chapterCount.toInt(),
+                    readCount = readCounts[entry.manga.id] ?: entry.readCount.toInt(),
+                    downloadCount = downloadCounts[entry.manga.id] ?: 0,
+                    title = entry.manga.title,
+                    categoryIds = state.mangaCategoryIdSets[entry.manga.id] ?: setOf(UNCATEGORIZED_ID),
+                )
             }
-            if (!canIncludeHiddenTail) {
-                visible
-            } else {
-                // Groups dropped entirely by the total-group cap have no materialized rows at all,
-                // so they never show up in duplicateGroups. Their hidden tail IS the whole group,
-                // and search was never checked against it.
-                val query = state.searchQuery.lowercase()
-                val whollyHidden = state.truncatedGroupExtraItems
-                    .filterKeys { it !in state.duplicateGroups && it !in state.dismissedGroups }
-                    .filter { (key, items) ->
-                        state.searchQuery.isBlank() ||
-                            key.lowercase().contains(query) ||
-                            items.any { it.title.lowercase().contains(query) }
-                    }
-                    .mapValues { (_, items) -> items.filter { it.passesHiddenTailFilters(state) } }
-                    .values
-                    .filter { it.size >= 2 }
-                visible + whollyHidden
+            if (!state.canIncludeHiddenTail) {
+                return state.filteredDuplicateGroups.values.map(::materialized)
+            }
+            // A truncated group is judged on all its members, shown and hidden, the same way
+            // computeFilteredGroups judges a fully shown one.
+            val keys = (state.duplicateGroups.keys + state.truncatedGroupExtraItems.keys) - state.dismissedGroups
+            keys.mapNotNull { key ->
+                val shown = state.duplicateGroups[key]?.let(::materialized).orEmpty()
+                val hidden = state.truncatedGroupExtraItems[key].orEmpty()
+                    .let { tail -> if (shown.isEmpty()) tail.sortedByDescending { it.chapterCount } else tail }
+                (shown + hidden).takeIf { state.groupPassesFilters(key, it) }
+                    ?.filter { state.passesContentType(it) }
+                    ?.takeIf { it.size >= 2 }
             }
         }
     }
 
-    private fun SelItem.passesHiddenTailFilters(state: State): Boolean {
-        val contentTypePasses = when (state.contentType) {
-            ContentType.ALL -> true
-            ContentType.MANGA -> source !in state.novelSourceIds
-            ContentType.NOVEL -> source in state.novelSourceIds
-        }
-        if (!contentTypePasses) return false
+    private fun State.passesContentType(item: SelItem): Boolean = when (contentType) {
+        ContentType.ALL -> true
+        ContentType.MANGA -> item.source !in novelSourceIds
+        ContentType.NOVEL -> item.source in novelSourceIds
+    }
 
-        if (state.selectedCategoryFilters.isEmpty() && state.excludedCategoryFilters.isEmpty()) return true
-
-        val passesInclude = state.selectedCategoryFilters.isEmpty() || when (state.categoryIncludeMode) {
-            CategoryIncludeMode.ANY -> categoryIds.any { it in state.selectedCategoryFilters }
-            CategoryIncludeMode.ALL -> state.selectedCategoryFilters.all { it in categoryIds }
+    private fun State.groupPassesFilters(key: String, members: List<SelItem>): Boolean {
+        if (searchQuery.isNotBlank()) {
+            val query = searchQuery.lowercase()
+            if (!key.lowercase().contains(query) && members.none { it.title.lowercase().contains(query) }) return false
         }
-        val passesExclude = state.excludedCategoryFilters.isEmpty() ||
-            categoryIds.none { it in state.excludedCategoryFilters }
-        return passesInclude && passesExclude
+        val typed = members.filter { passesContentType(it) }
+        if (typed.size < 2) return false
+        if (selectedCategoryFilters.isEmpty() && excludedCategoryFilters.isEmpty()) return true
+        fun passes(item: SelItem): Boolean {
+            val passesInclude = selectedCategoryFilters.isEmpty() || when (categoryIncludeMode) {
+                CategoryIncludeMode.ANY -> item.categoryIds.any { it in selectedCategoryFilters }
+                CategoryIncludeMode.ALL -> selectedCategoryFilters.all { it in item.categoryIds }
+            }
+            val passesExclude = excludedCategoryFilters.isEmpty() ||
+                item.categoryIds.none { it in excludedCategoryFilters }
+            return passesInclude && passesExclude
+        }
+        return if (filterByGroupCategory) typed.any(::passes) else typed.all(::passes)
     }
 
     fun setMatchMode(mode: DuplicateMatchMode) {
@@ -1056,7 +1084,7 @@ class DuplicateDetectionViewModel(
         val group = snapshot.filteredDuplicateGroups[groupTitle] ?: return
         val hiddenTailIds = if (snapshot.canIncludeHiddenTail) {
             snapshot.truncatedGroupExtraItems[groupTitle].orEmpty()
-                .filter { it.passesHiddenTailFilters(snapshot) }
+                .filter { snapshot.passesContentType(it) }
                 .map { it.id }
         } else {
             emptyList()
