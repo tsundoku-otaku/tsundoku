@@ -229,7 +229,7 @@ private fun Filter<*>.isSet(): Boolean =
     when (this) {
         is Filter.TriState -> state != Filter.TriState.STATE_IGNORE
         is Filter.CheckBox -> state
-        is Filter.Select<*> -> state != 0
+        is Filter.Select<*> -> true
         is Filter.Text -> state.isNotBlank()
         is Filter.Sort -> state != null
         is Filter.Group<*> -> state.filterIsInstance<Filter<*>>().any { it.isSet() }
