@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.removeCovers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -662,7 +663,14 @@ class DuplicateDetectionViewModel(
                 val hiddenTailCategoryIdSets = if (hiddenTailIds.isEmpty()) {
                     emptyMap()
                 } else {
-                    categoryIdSets(hiddenTailIds, getCategories.awaitForMangas(hiddenTailIds))
+                    try {
+                        categoryIdSets(hiddenTailIds, getCategories.awaitForMangas(hiddenTailIds))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) { "Hidden-tail category lookup failed" }
+                        emptyMap()
+                    }
                 }
 
                 mutableState.update {
