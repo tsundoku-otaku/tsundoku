@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.core.app.NotificationCompat
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.download.model.Download
@@ -108,7 +109,7 @@ internal class DownloadNotifier(private val context: Context) {
                 val chapter = download.chapterName.replaceFirst(
                     "$quotedTitle[\\s]*[-]*[\\s]*".toRegex(RegexOption.IGNORE_CASE),
                     "",
-                )
+                ).ifBlank { context.chapterTitleOrNumber(download.chapterName, download.chapterNumber) }
                 setContentTitle("$title - $chapter".chop(30))
                 setContentText(downloadingProgressText)
             }
