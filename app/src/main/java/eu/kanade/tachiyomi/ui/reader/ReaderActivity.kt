@@ -1593,6 +1593,16 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    /** Opens the chapter a tapped link points to; false when it was not loaded. */
+    internal suspend fun loadNovelChapterFromLink(chapter: ReaderChapter): Boolean {
+        if (viewModel.state.value.isLoadingAdjacentChapter) return false
+        stopNovelTtsForManualNav()
+        resetNovelPageInfoIfPaged()
+        if (!viewModel.loadLinkedNovelChapter(chapter)) return false
+        if (!readerPreferences.novelInfiniteScroll.get()) moveToPageIndex(0)
+        return true
+    }
+
     private fun openChapterInBrowser() {
         assistUrl?.let {
             openInBrowser(it.toUri(), forceDefaultBrowser = false)

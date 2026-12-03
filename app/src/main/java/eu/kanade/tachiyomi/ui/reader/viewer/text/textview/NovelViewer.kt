@@ -9,6 +9,7 @@ import android.text.Spannable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.UnderlineSpan
 import android.view.GestureDetector
@@ -51,6 +52,9 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewHosts
+import eu.kanade.tachiyomi.util.source.getChapterUrlOrNull
+import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -67,6 +71,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
 import logcat.logcat
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.injectLazy
@@ -81,7 +86,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         NovelTextViewInlineFeedback(activity, contentContainer, scope)
     }
     private val textRenderer by lazy {
-        NovelTextRenderer(activity, preferences, scope)
+        NovelTextRenderer(activity, preferences, scope, ::onLinkClicked)
     }
     private val preferences: ReaderPreferences by injectLazy()
     private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by injectLazy()
@@ -207,6 +212,11 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 if (e.eventTime - e.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) return true
                 // Never toggle menu while text is selected
                 if (loadedChapters.any { it.block.hasSelection() }) return false
+                // Non-selectable text already clicked the link through LinkOnlyMovementMethod.
+                linkSpanAt(e)?.let { (span, view) ->
+                    if (preferences.novelTextSelectable.get()) span.onClick(view)
+                    return true
+                }
 
                 val pos = android.graphics.PointF(
                     e.x / container.width.toFloat(),
@@ -2436,6 +2446,51 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         buttonContainer.addView(nextButton)
 
         contentContainer.addView(buttonContainer)
+    }
+
+    private fun linkSpanAt(e: MotionEvent): Pair<ClickableSpan, TextView>? {
+        val location = IntArray(2)
+        for (loaded in loadedChapters) {
+            for (view in loaded.block.chunkViews) {
+                val text = view.text as? Spanned ?: continue
+                val layout = view.layout ?: continue
+                view.getLocationOnScreen(location)
+                val x = e.rawX - location[0] - view.totalPaddingLeft
+                val y = e.rawY - location[1] - view.totalPaddingTop
+                if (y < 0 || y > layout.height || x < 0) continue
+                val line = layout.getLineForVertical(y.toInt())
+                val offset = layout.getOffsetForHorizontal(line, x)
+                if (x > layout.getLineRight(line)) continue
+                val span = text.getSpans(offset, offset, ClickableSpan::class.java).firstOrNull {
+                    offset >= text.getSpanStart(it) && offset < text.getSpanEnd(it)
+                } ?: return null
+                return span to view
+            }
+        }
+        return null
+    }
+
+    // Links to this novel's chapters open in the reader, other sites in the browser.
+    private fun onLinkClicked(span: NovelLinkSpan, view: View) {
+        val loaded = loadedChapters.firstOrNull { view in it.block.chunkViews } ?: return
+        scope.launch {
+            val base = withContext(Dispatchers.IO) {
+                activity.viewModel.getSource()?.getChapterUrlOrNull(loaded.chapter.chapter)
+            }?.toHttpUrlOrNull() ?: NovelWebViewHosts.LOCAL_BASE_URL.toHttpUrlOrNull() ?: return@launch
+            val url = base.resolve(span.url.trim())?.toString() ?: return@launch
+            val chapter = activity.viewModel.findNovelChapterByLink(url)
+            if (chapter == null) {
+                if (!NovelWebViewHosts.isReserved(url)) activity.openInBrowser(url)
+                return@launch
+            }
+            val chapterId = chapter.chapter.id ?: return@launch
+            val inView = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId }
+            if (inView != null) {
+                scrollView.scrollTo(0, inView.block.container.top.coerceAtLeast(0))
+                return@launch
+            }
+            activity.loadNovelChapterFromLink(chapter)
+        }
     }
 
     private fun cleanupDistantChapters() {

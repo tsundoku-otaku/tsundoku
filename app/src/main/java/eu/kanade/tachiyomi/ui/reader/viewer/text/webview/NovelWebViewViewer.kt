@@ -90,6 +90,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_BOUNDARIES_KEY
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_PAGING_ENABLED_KEY
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_OUTLINE_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_STYLE_ID
@@ -422,6 +423,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     private var isDestroyed = false
     private var isEditingMode = false
+
+    // Fragment of a tapped link into a chapter that is still loading, revealed once it renders.
+    private var pendingLinkAnchor: PendingLinkAnchor? = null
+
+    private data class PendingLinkAnchor(val chapterId: Long, val fragment: String)
 
     // Debounces paged mode's next/prev bridge calls, which skip the isLoadingNext guard below.
     // Cleared once the new chapter's document commits (DocState.READY/ERROR).
@@ -1350,8 +1356,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     if (request == null || !request.isForMainFrame || !request.hasGesture()) return false
                     // Tapped links never navigate the reader away from the chapter.
                     val url = request.url
-                    val isWebLink = url.scheme == "http" || url.scheme == "https"
-                    if (isWebLink && !NovelWebViewHosts.isReserved(url.toString())) activity.openInBrowser(url)
+                    if (url.scheme == "http" || url.scheme == "https") openLink(url.toString())
                     return true
                 }
 
@@ -1400,6 +1405,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         narrationBlocked = activity.isTranslationEnabled(),
                     )
                     restoreScrollPosition()
+                    revealPendingLinkAnchor()
                     // Nothing to restore: the position is already final.
                     if (!isRestoringScroll) resumeTtsIfPending()
                     syncShortChapterProgressIfNeeded()
@@ -3002,6 +3008,55 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
 
     override fun handleGenericMotionEvent(event: MotionEvent): Boolean = false
+
+    // Links to this novel's chapters open in the reader, other sites in the browser.
+    // Relative links in local chapters resolve under the app origin; leaving it would blank the reader.
+    private fun openLink(url: String) {
+        if (docState != DocState.READY || isEditingMode) return
+        scope.launch {
+            val chapter = activity.viewModel.findNovelChapterByLink(url)
+            if (chapter == null) {
+                if (!NovelWebViewHosts.isReserved(url)) activity.openInBrowser(url)
+                return@launch
+            }
+            val chapterId = chapter.chapter.id ?: return@launch
+            val fragment = Uri.parse(url).fragment?.takeIf { it.isNotEmpty() }
+            if (chapterId in loadedChapterIds) {
+                revealLinkFragment(chapterId, fragment, wait = false)
+                return@launch
+            }
+            pendingLinkAnchor = fragment?.let { PendingLinkAnchor(chapterId, it) }
+            if (!activity.loadNovelChapterFromLink(chapter)) pendingLinkAnchor = null
+        }
+    }
+
+    private fun revealPendingLinkAnchor() {
+        val anchor = pendingLinkAnchor ?: return
+        pendingLinkAnchor = null
+        if (anchor.chapterId == currentPage?.chapter?.chapter?.id) {
+            revealLinkFragment(anchor.chapterId, anchor.fragment, wait = true)
+        }
+    }
+
+    // Falls back to the top of the chapter when the id is missing.
+    private fun revealLinkFragment(chapterId: Long, fragment: String?, wait: Boolean) {
+        val id = quoteForJson(chapterId.toString())
+        val fragmentJs = quoteForJson(fragment.orEmpty())
+        evaluateJavascriptSafe(
+            "(function(){ " +
+                "var c = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR=\"' + $id + '\"]'); " +
+                "if (!c) return; var f = $fragmentJs; " +
+                "var el = (f && (c.querySelector('[id=\"' + CSS.escape(f) + '\"]') || " +
+                "c.querySelector('[name=\"' + CSS.escape(f) + '\"]'))) || c; " +
+                "var t = window.$TSUNDOKU_OBJECT_NAME; var tries = 0; " +
+                "(function go() { " +
+                "var pending = t && t.runtime && t.runtime.$TSUNDOKU_PAGING_ENABLED_KEY && " +
+                "!(window.__tdPaged && window.__tdPaged.restored); " +
+                "if ($wait && pending && tries++ < 30) { setTimeout(go, 100); return; } " +
+                "if (t && t.actions && t.actions.goToElement) t.actions.goToElement(el); " +
+                "else el.scrollIntoView({ block: 'start' }); })(); })();",
+        )
+    }
 
     private fun isLinkHit(): Boolean = when (webView.hitTestResult.type) {
         WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> true
