@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.MenuItem
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
@@ -61,12 +62,12 @@ data class NovelDownloadItem(
     /** Per-chapter failure reason (first line of the stored error). */
     fun errorDetails(context: Context): List<Pair<String, String>> = erroredDownloads.map { dl ->
         val reason = dl.error?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Unknown error"
-        dl.chapterDisplayName(context) to reason
+        context.chapterTitleOrNumber(dl.chapterName, dl.chapterNumber) to reason
     }
 
     /** Full multi-line error report for copying. */
     fun fullErrorReport(context: Context): String = erroredDownloads.joinToString("\n\n") { dl ->
-        "${dl.chapterDisplayName(context)}\n${dl.error ?: "Unknown error"}"
+        "${context.chapterTitleOrNumber(dl.chapterName, dl.chapterNumber)}\n${dl.error ?: "Unknown error"}"
     }
 
     val statusText: String get() = when {

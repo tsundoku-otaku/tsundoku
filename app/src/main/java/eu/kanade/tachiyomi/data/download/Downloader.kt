@@ -4,6 +4,7 @@ import android.content.Context
 import com.hippo.unifile.UniFile
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.getComicInfo
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.library.LibraryUpdateNotifier
@@ -505,7 +506,12 @@ class Downloader(
         val mangaDir = provider.getMangaDir(download.mangaTitle, download.source).getOrElse { e ->
             download.setError(e)
             download.status = Download.State.ERROR
-            notifier.onError(e.message, download.chapterDisplayName(context), download.mangaTitle, download.mangaId)
+            notifier.onError(
+                e.message,
+                context.chapterTitleOrNumber(download.chapterName, download.chapterNumber),
+                download.mangaTitle,
+                download.mangaId,
+            )
             return
         }
 
@@ -515,7 +521,7 @@ class Downloader(
             download.status = Download.State.ERROR
             notifier.onError(
                 download.error,
-                download.chapterDisplayName(context),
+                context.chapterTitleOrNumber(download.chapterName, download.chapterNumber),
                 download.mangaTitle,
                 download.mangaId,
             )
@@ -605,7 +611,7 @@ class Downloader(
                 download.status = Download.State.ERROR
                 notifier.onError(
                     download.error,
-                    download.chapterDisplayName(context),
+                    context.chapterTitleOrNumber(download.chapterName, download.chapterNumber),
                     download.mangaTitle,
                     download.mangaId,
                 )
@@ -661,7 +667,12 @@ class Downloader(
             logcat(LogPriority.ERROR, error)
             download.setError(error)
             download.status = Download.State.ERROR
-            notifier.onError(error.message, download.chapterDisplayName(context), download.mangaTitle, download.mangaId)
+            notifier.onError(
+                error.message,
+                context.chapterTitleOrNumber(download.chapterName, download.chapterNumber),
+                download.mangaTitle,
+                download.mangaId,
+            )
         }
     }
 
@@ -783,7 +794,12 @@ class Downloader(
             // Mark this page as error and allow to download the remaining
             page.progress = 0
             page.status = Page.State.Error(e)
-            notifier.onError(e.message, download.chapterDisplayName(context), download.mangaTitle, download.mangaId)
+            notifier.onError(
+                e.message,
+                context.chapterTitleOrNumber(download.chapterName, download.chapterNumber),
+                download.mangaTitle,
+                download.mangaId,
+            )
         }
     }
 

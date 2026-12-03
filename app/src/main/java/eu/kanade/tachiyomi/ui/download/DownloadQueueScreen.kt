@@ -73,6 +73,7 @@ import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.presentation.components.NestedMenuItem
 import eu.kanade.presentation.util.Screen
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.databinding.DownloadListBinding
@@ -829,7 +830,7 @@ private fun NovelDownloadCard(
                 if (currentDownload != null) {
                     Text(
                         text = if (currentDownload.chapterName.isBlank()) {
-                            currentDownload.chapterDisplayName(context)
+                            context.chapterTitleOrNumber(currentDownload.chapterName, currentDownload.chapterNumber)
                         } else {
                             "Chapter: ${currentDownload.chapterName}"
                         },

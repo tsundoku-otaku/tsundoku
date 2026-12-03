@@ -1,7 +1,5 @@
 package eu.kanade.tachiyomi.data.download.model
 
-import android.content.Context
-import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.Page
 import kotlinx.coroutines.delay
@@ -34,8 +32,6 @@ data class Download(
     val chapterNumber: Double,
     val chapterMemo: JsonObject = JsonObject.EMPTY,
 ) {
-
-    fun chapterDisplayName(context: Context): String = context.chapterTitleOrNumber(chapterName, chapterNumber)
 
     var pages: List<Page>? = null
 
