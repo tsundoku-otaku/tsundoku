@@ -12,7 +12,7 @@ class NetworkPreferences(
 
     val dohProvider: Preference<Int> = preferenceStore.getInt("doh_provider", -1)
 
-    val pingInterval: Preference<Boolean> = preferenceStore.getBoolean("http_ping_interval_enabled", true)
+    val pingInterval: Preference<Boolean> = preferenceStore.getBoolean("http_ping_interval_enabled", false)
 
     val defaultUserAgent: Preference<String> = preferenceStore.getString(
         "default_user_agent",
