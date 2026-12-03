@@ -316,36 +316,6 @@ interface MangaRepository {
 
     suspend fun insertNetworkManga(manga: List<Manga>): List<Manga>
 
-    suspend fun normalizeAllUrls(): Int
-
-    /**
-     * Data class to hold information about a duplicate URL entry.
-     */
-    data class DuplicateUrlInfo(
-        val mangaId: Long,
-        val title: String,
-        val oldUrl: String,
-        val normalizedUrl: String,
-    )
-
-    /** Normalizes URLs for favorites whose source id is in [allowedSourceIds]; others are untouched. */
-    suspend fun normalizeAllUrlsAdvanced(
-        removeDoubleSlashes: Boolean,
-        allowedSourceIds: Set<Long>,
-    ): Pair<Int, List<DuplicateUrlInfo>>
-
-    /**
-     * Remove (unfavorite) manga that would become duplicates after URL normalization.
-     * This allows the user to clean up duplicates before running normalization.
-     * @param removeDoubleSlashes whether to also consider double slashes when detecting duplicates
-     * @param allowedSourceIds only favorites whose source id is in this set are considered; others are untouched
-     * @return Pair of (count of removed duplicates, list of removed items with Triple(title, url, normalizedUrl))
-     */
-    suspend fun removePotentialDuplicates(
-        removeDoubleSlashes: Boolean,
-        allowedSourceIds: Set<Long>,
-    ): Pair<Int, List<Triple<String, String, String>>>
-
     /**
      * Refresh the library cache table.
      * Call this after bulk operations to ensure cache integrity.
