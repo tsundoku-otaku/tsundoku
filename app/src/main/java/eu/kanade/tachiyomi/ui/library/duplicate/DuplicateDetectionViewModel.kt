@@ -1279,8 +1279,10 @@ class DuplicateDetectionViewModel(
                 if (clearDescriptions) add(LibraryClearJob.OP_CLEAR_DESCRIPTIONS)
                 if (clearTags) add(LibraryClearJob.OP_CLEAR_TAGS)
             }
-            if (clearOperations.isNotEmpty()) {
-                LibraryClearJob.start(Injekt.get<android.app.Application>(), selectedIdList, clearOperations)
+            val app = Injekt.get<android.app.Application>()
+            LibraryClearJob.start(app, selectedIdList, clearOperations)?.let { workId ->
+                // Selection is only released once the cleanup it asked for has actually run.
+                if (!LibraryClearJob.awaitResult(app, workId)) failedIds += selectedIdList
             }
 
             loadDuplicates()
