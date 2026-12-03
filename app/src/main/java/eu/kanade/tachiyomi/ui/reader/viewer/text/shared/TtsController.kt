@@ -56,6 +56,9 @@ class TtsController(
     var ttsViewportParagraphIndex: Int = 0
     var hasViewportStartOverride: Boolean = false
     var startCharOffset: Int? = null
+
+    // Dragged starts back up to the sentence start; a tap keeps the exact first visible line.
+    var alignStartToSentence: Boolean = false
     var pendingStartRequest: StartRequest? = null
 
     @Volatile private var cutChunkIndex = -1
@@ -96,8 +99,11 @@ class TtsController(
                     if (chunkIndex != cutChunkIndex) cutChunkIndex = -1
                     callbacks.runOnUiThread { callbacks.onChunkStart(chunkIndex) }
                     if (preferences.novelTtsEnableHighlight.get()) {
-                        val chunk = ttsChunks.getOrNull(chunkIndex) ?: return
-                        val startOffset = ttsChunkStartOffsets.getOrElse(chunkIndex) { 0 }
+                        val fullChunk = ttsChunks.getOrNull(chunkIndex) ?: return
+                        // Only the spoken part of a chunk the start cut into.
+                        val cut = if (chunkIndex == cutChunkIndex) cutChunkOffset.coerceIn(0, fullChunk.length) else 0
+                        val chunk = fullChunk.substring(cut)
+                        val startOffset = ttsChunkStartOffsets.getOrElse(chunkIndex) { 0 } + cut
                         val paragraphIndex = ttsChunkParagraphIndexes.getOrElse(chunkIndex) { chunkIndex }
                         callbacks.runOnUiThread {
                             callbacks.onHighlightChunk(chunkIndex, chunk, startOffset, paragraphIndex)
@@ -196,7 +202,8 @@ class TtsController(
         val startIndex = if (charOffset != null) {
             val index = offsets.indexOfLast { it <= charOffset }.coerceAtLeast(0)
             offsets.getOrNull(index)?.let { chunkStart ->
-                firstChunkCut = TtsTextUtils.sentenceStart(ttsChunks[index], charOffset - chunkStart)
+                val local = (charOffset - chunkStart).coerceIn(0, ttsChunks[index].length)
+                firstChunkCut = if (alignStartToSentence) TtsTextUtils.sentenceStart(ttsChunks[index], local) else local
             }
             index
         } else if (hasViewportStartOverride) {
@@ -207,6 +214,7 @@ class TtsController(
         }
         hasViewportStartOverride = false
         startCharOffset = null
+        alignStartToSentence = false
 
         val clampedStart = startIndex.coerceIn(0, (ttsChunks.size - 1).coerceAtLeast(0))
         cutChunkIndex = if (firstChunkCut > 0) clampedStart else -1
@@ -251,6 +259,7 @@ class TtsController(
         ttsResumeChunkIndex = 0
         hasViewportStartOverride = false
         startCharOffset = null
+        alignStartToSentence = false
         cutChunkIndex = -1
         if (ttsInitialized) tts?.stop()
         ttsPlaybackChapterIndex = 0

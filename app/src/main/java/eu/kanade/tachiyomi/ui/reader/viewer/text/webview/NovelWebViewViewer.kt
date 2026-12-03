@@ -122,25 +122,29 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         """
 
         // Index of the first TTS paragraph on the current page that reaches below y, or the first visible one
-        // when y is null.
+        // when y is null. A fragment in the dropped column wins over one at the same height in another column.
         const val READING_TARGET_JS = """
             function(x, y) {
                 var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
                 var vh = window.innerHeight || document.documentElement.clientHeight;
                 var vw = window.innerWidth || document.documentElement.clientWidth;
-                function hit(el) {
+                function hit(el, useX) {
                     // getClientRects (per fragment), not getBoundingClientRect: a paragraph split
                     // across a page break has a bounding box spanning both pages.
                     var rects = el.getClientRects();
                     for (var j = 0; j < rects.length; j++) {
                         var r = rects[j];
                         if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
+                        if (useX && (x < r.left || x > r.right)) continue;
                         if (y == null || r.bottom > y) return true;
                     }
                     return false;
                 }
-                for (var i = 0; i < paragraphs.length; i++) {
-                    if (hit(paragraphs[i])) return i;
+                var passes = x == null ? [false] : [true, false];
+                for (var p = 0; p < passes.length; p++) {
+                    for (var i = 0; i < paragraphs.length; i++) {
+                        if (hit(paragraphs[i], passes[p])) return i;
+                    }
                 }
                 return 0;
             }
@@ -423,11 +427,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 override fun onInitialized(pendingRequest: TtsController.StartRequest?) {
                     when (pendingRequest) {
                         TtsController.StartRequest.NORMAL -> startTts()
-                        TtsController.StartRequest.VIEWPORT -> {
-                            val point = pendingTtsPoint
-                            pendingTtsPoint = null
-                            readFromPoint(point?.first, point?.second)
-                        }
+                        TtsController.StartRequest.VIEWPORT -> replayPendingPointStart()
                         null -> {}
                     }
                 }
@@ -1211,7 +1211,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         ttsController.pendingStartRequest = null
                         when (request) {
                             TtsController.StartRequest.NORMAL -> startTts()
-                            TtsController.StartRequest.VIEWPORT -> startTtsFromViewport()
+                            TtsController.StartRequest.VIEWPORT -> replayPendingPointStart()
                         }
                     }
                     // A full reload replaces window, dropping the autoscroll rAF loop; re-arm it
@@ -3580,7 +3580,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         setChapters(chapters)
     }
 
+    // The dragged point of a start waiting for TTS or the page; null for a tap.
     private var pendingTtsPoint: Pair<Float, Float>? = null
+
+    // Bumped by every point start and by stopTts, so a JavaScript callback only speaks for its own request.
+    private var ttsPointStartGeneration = 0
+
+    private fun replayPendingPointStart() {
+        val point = pendingTtsPoint
+        pendingTtsPoint = null
+        readFromPoint(point?.first, point?.second)
+    }
 
     private fun ensureTtsInitialized() {
         ttsController.ensureInitialized()
@@ -3684,6 +3694,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         resumeTtsAfterRestore = false
         pendingTtsAutoStartOnLoad = false
+        pendingTtsPoint = null
+        ttsPointStartGeneration++
         // A chapter load in flight still has to finish setting up the reader, so docState stays as is.
         ttsController.stop()
         handoffState = TtsHandoffState.Idle
@@ -3776,12 +3788,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun readFromPoint(x: Float?, y: Float?) {
+        val generation = ++ttsPointStartGeneration
+        pendingTtsPoint = if (x != null && y != null) x to y else null
         ensureTtsInitialized()
 
         if (!ttsController.ttsInitialized) {
             logcat(LogPriority.WARN) { "TTS (WebView): Not initialized yet" }
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
-            pendingTtsPoint = if (x != null && y != null) x to y else null
             return
         }
 
@@ -3793,14 +3806,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             return
         }
+        pendingTtsPoint = null
         evaluateJavascriptSafe("($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"});") { rawIndex ->
-            speakFromParagraph(rawIndex.trim('"').toIntOrNull() ?: 0)
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            speakFromParagraph(rawIndex.trim('"').toIntOrNull() ?: 0, generation)
         }
     }
 
-    private fun speakFromParagraph(paragraphIndex: Int) {
+    private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
         val (chapterIdx, chapterId) = getTtsChapterContext()
         evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
             val text = unescapeJsResult(result)
 
             if (text.isNotBlank() && text != "null") {

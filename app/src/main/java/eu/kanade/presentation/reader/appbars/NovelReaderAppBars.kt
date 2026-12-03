@@ -62,6 +62,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -726,6 +727,8 @@ private fun DraggableReadFromHereButton(onStart: (Offset?) -> Unit) {
     var dragPosition by remember { mutableStateOf<Offset?>(null) }
     val liftPx = with(LocalDensity.current) { DRAG_EYE_LIFT.toPx() }
     val haptic = LocalHapticFeedback.current
+    // The drag handler outlives recompositions; read the latest callback when the drag ends.
+    val currentOnStart by rememberUpdatedState(onStart)
 
     Box(
         modifier = Modifier
@@ -741,7 +744,7 @@ private fun DraggableReadFromHereButton(onStart: (Offset?) -> Unit) {
                         dragPosition = change.position
                     },
                     onDragEnd = {
-                        dragPosition?.let { onStart(buttonOrigin + it - Offset(0f, liftPx)) }
+                        dragPosition?.let { currentOnStart(buttonOrigin + it - Offset(0f, liftPx)) }
                         dragPosition = null
                     },
                     onDragCancel = { dragPosition = null },
