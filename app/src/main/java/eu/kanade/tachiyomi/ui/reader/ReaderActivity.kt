@@ -819,7 +819,7 @@ class ReaderActivity : BaseActivity() {
 
     override fun onActionModeStarted(mode: ActionMode?) {
         activeActionModes++
-        updateSystemBarIcons(false)
+        updateSystemBarIcons(viewModel.state.value.menuVisible)
         windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
         super.onActionModeStarted(mode)
     }
