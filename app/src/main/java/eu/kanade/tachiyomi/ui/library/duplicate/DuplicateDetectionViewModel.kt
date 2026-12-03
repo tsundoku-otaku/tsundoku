@@ -658,11 +658,18 @@ class DuplicateDetectionViewModel(
                     }
                 }
 
+                val hiddenTailIds = truncatedGroupExtraItems.values.flatten().map { it.id }.distinct()
+                val hiddenTailCategoryIdSets = if (hiddenTailIds.isEmpty()) {
+                    emptyMap()
+                } else {
+                    categoryIdSets(hiddenTailIds, getCategories.awaitForMangas(hiddenTailIds))
+                }
+
                 mutableState.update {
                     it.copy(
                         duplicateGroups = groups,
                         mangaCategories = mangaCategoriesMap,
-                        mangaCategoryIdSets = mangaCategoryIdSets,
+                        mangaCategoryIdSets = mangaCategoryIdSets + hiddenTailCategoryIdSets,
                         novelSourceIds = novelSourceIds,
                         sourceTypeMap = sourceTypeMap,
                         mangaDownloadCounts = downloadCounts,
