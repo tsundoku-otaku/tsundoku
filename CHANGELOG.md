@@ -16,13 +16,20 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Add dictionary to context menu [@wasu-code](https://github.com/wasu-code) [#473](https://github.com/tsundoku-otaku/tsundoku/pull/473)
 - Filter presets can save the search text [@mrissaoussama](https://github.com/mrissaoussama) [#448](https://github.com/tsundoku-otaku/tsundoku/pull/448)
 - Change a category's content type [@mrissaoussama](https://github.com/mrissaoussama) [#465](https://github.com/tsundoku-otaku/tsundoku/pull/465)
+- Search box in long browse filter groups [@mrissaoussama](https://github.com/mrissaoussama) [#487](https://github.com/tsundoku-otaku/tsundoku/pull/487)
 
 
 ### Changed
 - Increase chapter title marquee scroll speed [@mrissaoussama](https://github.com/mrissaoussama) [#472](https://github.com/tsundoku-otaku/tsundoku/pull/472)
 - Mangascreen scroll to top/current/bottom buttons have option to move into/out of overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#457](https://github.com/tsundoku-otaku/tsundoku/pull/457)
+- Chapters without a name show "Chapter N" [@mrissaoussama](https://github.com/mrissaoussama) [#486](https://github.com/tsundoku-otaku/tsundoku/pull/486)
+
+### Removed
+- Normalize manga URLs and Remove duplicate URL entries maintenance actions [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 
 ### Fixed
+- Browse keeps source URLs as returned instead of dropping the trailing slash [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
+- Filter chips no longer start a duplicate scan before Start Analysis [@mrissaoussama](https://github.com/mrissaoussama) [#497](https://github.com/tsundoku-otaku/tsundoku/pull/497)
 - Reader status bar respects system clock 24h setting [@Rojikku](https://github.com/Rojikku) [#483](https://github.com/tsundoku-otaku/tsundoku/pull/483)
 - Route headset media to TTS session [@mrissaoussama](https://github.com/mrissaoussama) [#466](https://github.com/tsundoku-otaku/tsundoku/pull/466)
 - Keeps ource memo on mangas returned by insertNetworkManga [@mrissaoussama](https://github.com/mrissaoussama) [#440](https://github.com/tsundoku-otaku/tsundoku/pull/440)
@@ -37,6 +44,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - TTS no longer replays the finished chapter while the next one renders [@mrissaoussama](https://github.com/mrissaoussama) [#458](https://github.com/tsundoku-otaku/tsundoku/pull/458)
 - Novel reader theme colors match across text, WebView and paged modes [@mrissaoussama](https://github.com/mrissaoussama) [#470](https://github.com/tsundoku-otaku/tsundoku/pull/470)
 - Custom sources work with multi-language extensions, chapter list pagination and the setup wizard [@mrissaoussama](https://github.com/mrissaoussama) [#468](https://github.com/tsundoku-otaku/tsundoku/pull/468)
+- Fix duplicate app folders created by concurrent storage lookups [@mrissaoussama](https://github.com/mrissaoussama) [#504](https://github.com/tsundoku-otaku/tsundoku/pull/504)
 
 ### Other
 - Add link to Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#442](https://github.com/tsundoku-otaku/tsundoku/pull/442)
@@ -52,6 +60,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 ### Improved
 - Word density tiers every 500 words with no upper cap, faster word count [@mrissaoussama](https://github.com/mrissaoussama) [#461](https://github.com/tsundoku-otaku/tsundoku/pull/461)
 - Rebuild experimental paged library for large libraries [@mrissaoussama](https://github.com/mrissaoussama) [#436](https://github.com/tsundoku-otaku/tsundoku/pull/436)
+- Download index is no longer rescanned on every app start [@mrissaoussama](https://github.com/mrissaoussama) [#469](https://github.com/tsundoku-otaku/tsundoku/pull/469)
 
 ### Added
 - Option to hide the chapter separator in novel infinite scroll [@mrissaoussama](https://github.com/mrissaoussama) [#460](https://github.com/tsundoku-otaku/tsundoku/pull/460)

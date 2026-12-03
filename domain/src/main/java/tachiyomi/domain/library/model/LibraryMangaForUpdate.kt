@@ -22,6 +22,7 @@ data class LibraryMangaForUpdate(
     val totalChapters: Long,
     val readCount: Long,
     val categories: List<Long>,
+    val isNovel: Boolean,
 ) {
     val unreadCount: Long
         get() = totalChapters - readCount
@@ -57,6 +58,7 @@ data class LibraryMangaForUpdate(
             notes = "",
             alternativeTitles = emptyList(),
             memo = JsonObject.EMPTY,
+            isNovel = isNovel,
         )
     }
 
