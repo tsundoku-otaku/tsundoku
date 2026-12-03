@@ -59,6 +59,7 @@ import eu.kanade.presentation.manga.components.MangaChapterListItem
 import eu.kanade.presentation.manga.components.MangaInfoBox
 import eu.kanade.presentation.manga.components.MangaToolbar
 import eu.kanade.presentation.manga.components.MissingChapterCountListItem
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
@@ -1024,7 +1025,10 @@ private fun LazyListScope.sharedChapterItems(
                                 chapterNum
                             }
                         }
-                        else -> item.chapter.name
+                        else -> LocalContext.current.chapterTitleOrNumber(
+                            item.chapter.name,
+                            item.chapter.chapterNumber,
+                        )
                     },
                     date = relativeDateText(item.chapter.dateUpload),
                     readProgress = item.chapter.lastPageRead

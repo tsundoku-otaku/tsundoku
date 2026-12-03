@@ -73,6 +73,7 @@ import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.presentation.components.NestedMenuItem
 import eu.kanade.presentation.util.Screen
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.databinding.DownloadListBinding
@@ -828,7 +829,11 @@ private fun NovelDownloadCard(
                 val currentDownload = item.currentDownload
                 if (currentDownload != null) {
                     Text(
-                        text = "Chapter: ${currentDownload.chapterName}",
+                        text = if (currentDownload.chapterName.isBlank()) {
+                            context.chapterTitleOrNumber(currentDownload.chapterName, currentDownload.chapterNumber)
+                        } else {
+                            "Chapter: ${currentDownload.chapterName}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -860,7 +865,7 @@ private fun NovelDownloadCard(
                         color = MaterialTheme.colorScheme.error,
                     )
                     IconButton(
-                        onClick = { context.copyToClipboard(errorLabel, item.fullErrorReport) },
+                        onClick = { context.copyToClipboard(errorLabel, item.fullErrorReport(context)) },
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
@@ -873,9 +878,9 @@ private fun NovelDownloadCard(
 
                 val collapsedLimit = 2
                 val visibleErrors = if (errorsExpanded) {
-                    item.errorDetails
+                    item.errorDetails(context)
                 } else {
-                    item.errorDetails.take(collapsedLimit)
+                    item.errorDetails(context).take(collapsedLimit)
                 }
                 visibleErrors.forEach { (chapter, reason) ->
                     Text(
@@ -886,7 +891,7 @@ private fun NovelDownloadCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val hiddenCount = item.errorDetails.size - collapsedLimit
+                val hiddenCount = item.errorDetails(context).size - collapsedLimit
                 if (hiddenCount > 0) {
                     Text(
                         text = if (errorsExpanded) {
