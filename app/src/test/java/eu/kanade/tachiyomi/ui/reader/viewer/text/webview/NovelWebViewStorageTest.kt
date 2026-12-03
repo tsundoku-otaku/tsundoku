@@ -150,6 +150,33 @@ class NovelWebViewStorageTest {
         assertNull(s.assetUrl("bg"))
     }
 
+    @Test
+    fun `disabled storage refuses every call and keeps existing data`() {
+        val prefs = FakePrefs()
+        var enabled = true
+        val s = NovelWebViewStorage(prefs, File(tempDir, "assets"), isEnabled = { enabled })
+        s.set("a", "1")
+        val url = s.putAsset("bg", "data:text/plain,hi")!!
+
+        enabled = false
+
+        assertFalse(s.enabled)
+        assertNull(s.get("a"))
+        assertFalse(s.set("b", "2"))
+        assertTrue(s.keys().isEmpty())
+        s.remove("a")
+        s.removeAsset("bg")
+        assertNull(s.putAsset("bg2", "data:text/plain,hi"))
+        assertNull(s.assetUrl("bg"))
+        assertNull(s.openAsset(url))
+
+        enabled = true
+
+        assertEquals("1", s.get("a"))
+        assertEquals(listOf("a"), s.keys())
+        assertNotNull(s.openAsset(url))
+    }
+
     private class FakePrefs : SharedPreferences {
         private val map = sortedMapOf<String, Any?>()
 

@@ -345,22 +345,32 @@ internal object NovelWebViewChapterMeta {
                     else el.scrollIntoView({ block: 'start' });
                 },
             };
-            window.$TSUNDOKU_OBJECT_NAME.storage = window.$TSUNDOKU_OBJECT_NAME.storage || {
-                get: function(key) { var v = Android.storageGet(String(key)); return v == null ? null : v; },
-                set: function(key, value) {
-                    if (Android.storageSet(String(key), String(value))) return;
-                    throw new Error('Tsundoku.storage.set: invalid key, value over 256 KB or too many keys');
-                },
-                remove: function(key) { Android.storageRemove(String(key)); },
-                keys: function() { return JSON.parse(Android.storageKeys()); },
-                setAsset: function(key, dataUrl) {
-                    var url = Android.storageSetAsset(String(key), String(dataUrl));
-                    if (url != null) return url;
-                    throw new Error('Tsundoku.storage.setAsset: invalid key, data: URL over 20 MB or quota full');
-                },
-                assetUrl: function(key) { var v = Android.storageAssetUrl(String(key)); return v == null ? null : v; },
-                removeAsset: function(key) { Android.storageRemoveAsset(String(key)); },
-            };
+            window.$TSUNDOKU_OBJECT_NAME.storage = window.$TSUNDOKU_OBJECT_NAME.storage || (function() {
+                function on(name) {
+                    if (!Android.storageEnabled()) {
+                        throw new Error('Tsundoku.storage.' + name + ': storage is disabled in the novel reader settings');
+                    }
+                }
+                return {
+                    get enabled() { return Android.storageEnabled(); },
+                    get: function(key) { on('get'); var v = Android.storageGet(String(key)); return v == null ? null : v; },
+                    set: function(key, value) {
+                        on('set');
+                        if (Android.storageSet(String(key), String(value))) return;
+                        throw new Error('Tsundoku.storage.set: invalid key, value over 256 KB or too many keys');
+                    },
+                    remove: function(key) { on('remove'); Android.storageRemove(String(key)); },
+                    keys: function() { on('keys'); return JSON.parse(Android.storageKeys()); },
+                    setAsset: function(key, dataUrl) {
+                        on('setAsset');
+                        var url = Android.storageSetAsset(String(key), String(dataUrl));
+                        if (url != null) return url;
+                        throw new Error('Tsundoku.storage.setAsset: invalid key, data: URL over 20 MB or quota full');
+                    },
+                    assetUrl: function(key) { on('assetUrl'); var v = Android.storageAssetUrl(String(key)); return v == null ? null : v; },
+                    removeAsset: function(key) { on('removeAsset'); Android.storageRemoveAsset(String(key)); },
+                };
+            })();
         """.trimIndent()
     }
 }

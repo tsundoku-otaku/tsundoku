@@ -379,7 +379,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private var currentPage: ReaderPage? = null
     private var currentChapters: ViewerChapters? = null
     private val imageCache = NovelWebViewImageCache(activity.cacheDir, scope)
-    private val storage = NovelWebViewStorage.create(activity)
+    private val storage = NovelWebViewStorage.create(activity) { preferences.novelWebViewStorageEnabled.get() }
 
     private var lastSavedProgress = 0f
 
@@ -3354,6 +3354,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         fun requestSetProgress(percent: Int) {
             activity.runOnUiThread { setProgressPercent(percent) }
         }
+
+        @JavascriptInterface
+        fun storageEnabled(): Boolean = storage.enabled
 
         @JavascriptInterface
         fun storageGet(key: String): String? = storage.get(key)

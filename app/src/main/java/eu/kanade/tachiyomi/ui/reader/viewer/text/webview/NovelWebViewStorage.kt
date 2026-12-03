@@ -16,11 +16,15 @@ internal class NovelWebViewStorage(
     private val prefs: SharedPreferences,
     private val assetDir: File,
     private val maxTotalAssetBytes: Long = MAX_TOTAL_ASSET_BYTES,
+    private val isEnabled: () -> Boolean = { true },
 ) {
 
-    fun get(key: String): String? = prefs.getString(key, null)
+    val enabled: Boolean get() = isEnabled()
+
+    fun get(key: String): String? = if (enabled) prefs.getString(key, null) else null
 
     fun set(key: String, value: String): Boolean = synchronized(LOCK) {
+        if (!enabled) return false
         if (key.isEmpty() || key.length > MAX_KEY_CHARS || value.length > MAX_VALUE_CHARS) return false
         if (!prefs.contains(key) && prefs.all.size >= MAX_KEYS) return false
         prefs.edit().putString(key, value).apply()
@@ -28,10 +32,11 @@ internal class NovelWebViewStorage(
     }
 
     fun remove(key: String): Unit = synchronized(LOCK) {
+        if (!enabled) return
         prefs.edit().remove(key).apply()
     }
 
-    fun keys(): List<String> = prefs.all.keys.sorted()
+    fun keys(): List<String> = if (enabled) prefs.all.keys.sorted() else emptyList()
 
     fun clearAll(): Unit = synchronized(LOCK) {
         prefs.edit().clear().apply()
@@ -39,7 +44,7 @@ internal class NovelWebViewStorage(
     }
 
     fun putAsset(key: String, dataUrl: String): String? = synchronized(LOCK) {
-        if (!isValidAssetKey(key)) return null
+        if (!enabled || !isValidAssetKey(key)) return null
         assetDir.mkdirs()
         assetDir.listFiles { f -> f.name.endsWith(TMP_SUFFIX) }?.forEach { it.delete() }
         val name = fileName(key)
@@ -67,20 +72,20 @@ internal class NovelWebViewStorage(
     }
 
     fun assetUrl(key: String): String? {
-        if (!isValidAssetKey(key)) return null
+        if (!enabled || !isValidAssetKey(key)) return null
         val file = File(assetDir, fileName(key)).takeIf { it.isFile } ?: return null
         return "$ASSET_URL_PREFIX$key?v=${file.lastModified()}"
     }
 
     fun removeAsset(key: String): Unit = synchronized(LOCK) {
-        if (!isValidAssetKey(key)) return
+        if (!enabled || !isValidAssetKey(key)) return
         val name = fileName(key)
         File(assetDir, name).delete()
         File(assetDir, "$name$MIME_SUFFIX").delete()
     }
 
     fun openAsset(url: String): Pair<String, File>? {
-        if (!url.startsWith(ASSET_URL_PREFIX)) return null
+        if (!enabled || !url.startsWith(ASSET_URL_PREFIX)) return null
         val key = url.removePrefix(ASSET_URL_PREFIX).substringBefore('?').substringBefore('#')
         if (!isValidAssetKey(key)) return null
         val name = fileName(key)
@@ -104,9 +109,10 @@ internal class NovelWebViewStorage(
         private const val DEFAULT_MIME = "application/octet-stream"
         private val ASSET_KEY_REGEX = Regex("[A-Za-z0-9._:-]{1,128}")
 
-        fun create(context: Context) = NovelWebViewStorage(
+        fun create(context: Context, isEnabled: () -> Boolean = { true }) = NovelWebViewStorage(
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
             File(context.filesDir, ASSET_DIR_NAME),
+            isEnabled = isEnabled,
         )
 
         fun isValidAssetKey(key: String): Boolean = ASSET_KEY_REGEX.matches(key)
