@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
@@ -34,6 +35,7 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -94,6 +96,7 @@ private fun TransitionText(
     fallbackLabel: String,
     chapterGap: Int,
 ) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .widthIn(max = 460.dp)
@@ -102,7 +105,7 @@ private fun TransitionText(
         if (topChapter != null) {
             ChapterText(
                 header = topLabel,
-                name = topChapter.name,
+                name = context.chapterTitleOrNumber(topChapter.name, topChapter.chapterNumber),
                 scanlator = topChapter.scanlator,
                 downloaded = topChapterDownloaded,
             )
@@ -127,7 +130,7 @@ private fun TransitionText(
 
             ChapterText(
                 header = bottomLabel,
-                name = bottomChapter.name,
+                name = context.chapterTitleOrNumber(bottomChapter.name, bottomChapter.chapterNumber),
                 scanlator = bottomChapter.scanlator,
                 downloaded = bottomChapterDownloaded,
             )

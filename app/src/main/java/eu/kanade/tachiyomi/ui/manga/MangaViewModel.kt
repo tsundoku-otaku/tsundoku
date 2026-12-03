@@ -52,7 +52,9 @@ import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -67,6 +69,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.viewmodel.StateViewModel
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
@@ -633,13 +636,15 @@ class MangaViewModel(
         return downloadManager.getDownloadCount(manga) > 0
     }
 
-    private fun hasLocalNovelFiles(): Boolean {
+    private suspend fun hasLocalNovelFiles(): Boolean {
         val manga = successState?.manga ?: return false
         if (!manga.isLocalNovel()) return false
 
-        return storageManager.getLocalNovelSourceDirectory()
-            ?.findFile(manga.url)
-            ?.exists() == true
+        return withIOContext {
+            storageManager.getLocalNovelSourceDirectory()
+                ?.findFile(manga.url)
+                ?.exists() == true
+        }
     }
 
     /**
@@ -650,13 +655,14 @@ class MangaViewModel(
         downloadManager.deleteManga(state.manga, state.source)
     }
 
-    private fun deleteLocalNovelFiles() {
+    private suspend fun deleteLocalNovelFiles() {
         val state = successState ?: return
-        val localNovelDir = storageManager.getLocalNovelSourceDirectory()
-        val deleted = localNovelDir
-            ?.findFile(state.manga.url)
-            ?.delete()
-            ?: false
+        val deleted = withContext(NonCancellable + Dispatchers.IO) {
+            storageManager.getLocalNovelSourceDirectory()
+                ?.findFile(state.manga.url)
+                ?.delete()
+                ?: false
+        }
 
         if (!deleted) {
             logcat(LogPriority.WARN) {
