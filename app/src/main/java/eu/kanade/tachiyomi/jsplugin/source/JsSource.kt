@@ -438,7 +438,7 @@ class JsSource(
             throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getPopularManga for ${plugin.name}" }
-            throw e
+            throw JsSourceListingException(plugin.name, e)
         }
     }
 
@@ -458,7 +458,7 @@ class JsSource(
             throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getLatestUpdates for ${plugin.name}" }
-            throw e
+            throw JsSourceListingException(plugin.name, e)
         }
     }
 
@@ -523,7 +523,7 @@ class JsSource(
             throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getSearchManga for ${plugin.name}" }
-            throw e
+            throw JsSourceListingException(plugin.name, e)
         }
     }
 
@@ -1444,3 +1444,6 @@ class JsSource(
         return normalizePluginContent(raw)
     }
 }
+
+class JsSourceListingException(pluginName: String, cause: Exception) :
+    Exception("Could not load the listing from $pluginName", cause)
