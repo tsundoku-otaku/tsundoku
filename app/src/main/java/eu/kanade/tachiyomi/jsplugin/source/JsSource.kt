@@ -366,10 +366,6 @@ class JsSource(
                 instance.execute("null")
             }
 
-            if (attempts >= maxAttempts) {
-                logcat(LogPriority.WARN) { "JsSource[$pluginId]: Execution timed out after ${maxAttempts * 50}ms" }
-            }
-
             // Read results FIRST before cleanup
             val error = instance.execute("globalThis.__tsundoku_error_$token") as? String
             val jsonResult = instance.execute("globalThis.__tsundoku_result_$token") as? String
@@ -385,6 +381,10 @@ class JsSource(
                 }
                 """.trimIndent(),
             )
+
+            if (attempts >= maxAttempts) {
+                throw java.util.concurrent.TimeoutException("Plugin call timed out after ${maxAttempts * 50}ms")
+            }
 
             // Check for errors - "null" string from error means no error, not "Plugin error: null"
             if (!error.isNullOrEmpty() && error != "null") {
@@ -959,7 +959,7 @@ class JsSource(
             return MangasPage(mangas, hasNext)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to parse mangas: $jsonResult" }
-            return MangasPage(emptyList(), false)
+            throw e
         }
     }
 
@@ -990,7 +990,7 @@ class JsSource(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "Next-page probe failed for ${plugin.name}; paging stays open" }
+            logcat(LogPriority.WARN) { "Next-page probe failed for ${plugin.name} (${e::class.simpleName}); paging stays open" }
             MangasPage(current.mangas, true)
         }
     }
