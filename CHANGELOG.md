@@ -16,6 +16,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Add dictionary to context menu [@wasu-code](https://github.com/wasu-code) [#473](https://github.com/tsundoku-otaku/tsundoku/pull/473)
 - Filter presets can save the search text [@mrissaoussama](https://github.com/mrissaoussama) [#448](https://github.com/tsundoku-otaku/tsundoku/pull/448)
 - Change a category's content type [@mrissaoussama](https://github.com/mrissaoussama) [#465](https://github.com/tsundoku-otaku/tsundoku/pull/465)
+- Drag the read-from-here button to start TTS at any point [@mrissaoussama](https://github.com/mrissaoussama) [#492](https://github.com/tsundoku-otaku/tsundoku/pull/492)
+- Optional setting to drop dead pooled connections sooner [@mrissaoussama](https://github.com/mrissaoussama) [#489](https://github.com/tsundoku-otaku/tsundoku/pull/489)
 - Search box in long browse filter groups [@mrissaoussama](https://github.com/mrissaoussama) [#487](https://github.com/tsundoku-otaku/tsundoku/pull/487)
 
 
@@ -44,6 +46,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - TTS no longer replays the finished chapter while the next one renders [@mrissaoussama](https://github.com/mrissaoussama) [#458](https://github.com/tsundoku-otaku/tsundoku/pull/458)
 - Novel reader theme colors match across text, WebView and paged modes [@mrissaoussama](https://github.com/mrissaoussama) [#470](https://github.com/tsundoku-otaku/tsundoku/pull/470)
 - Plugin browse errors show an error instead of an empty page [@mrissaoussama](https://github.com/mrissaoussama) [#501](https://github.com/tsundoku-otaku/tsundoku/pull/501)
+- Reader selection toolbar shows in immersive fullscreen [@mrissaoussama](https://github.com/mrissaoussama) [#503](https://github.com/tsundoku-otaku/tsundoku/pull/503)
+- Custom sources work with multi-language extensions, chapter list pagination and the setup wizard [@mrissaoussama](https://github.com/mrissaoussama) [#468](https://github.com/tsundoku-otaku/tsundoku/pull/468)
+- Duplicate detection preselects categories for uncategorized entries [@mrissaoussama](https://github.com/mrissaoussama) [#500](https://github.com/tsundoku-otaku/tsundoku/pull/500)
 - Fix duplicate app folders created by concurrent storage lookups [@mrissaoussama](https://github.com/mrissaoussama) [#504](https://github.com/tsundoku-otaku/tsundoku/pull/504)
 
 ### Other

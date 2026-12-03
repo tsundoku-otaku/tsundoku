@@ -17,6 +17,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -207,6 +208,8 @@ class ReaderActivity : BaseActivity() {
     private var loadingIndicator: ReaderProgressIndicator? = null
     private var adjacentChapterProgressIndicator: ReaderProgressIndicator? = null
     private var ttsNotificationSyncJob: Job? = null
+
+    private var activeActionModes = 0
 
     private val ttsNotificationControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -814,9 +817,24 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
+        if (hasFocus && activeActionModes == 0) {
             setMenuVisibility(viewModel.state.value.menuVisible)
         }
+    }
+
+    override fun onActionModeStarted(mode: ActionMode?) {
+        activeActionModes++
+        updateSystemBarIcons(viewModel.state.value.menuVisible)
+        windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+        super.onActionModeStarted(mode)
+    }
+
+    override fun onActionModeFinished(mode: ActionMode?) {
+        activeActionModes = (activeActionModes - 1).coerceAtLeast(0)
+        if (activeActionModes == 0) {
+            setMenuVisibility(viewModel.state.value.menuVisible)
+        }
+        super.onActionModeFinished(mode)
     }
 
     override fun onProvideAssistContent(outContent: AssistContent) {
@@ -1272,19 +1290,19 @@ class ReaderActivity : BaseActivity() {
                         else -> {}
                     }
                 },
-                onTtsStartFromViewport = {
+                onTtsStartFromViewport = { point ->
                     val viewer = state.viewer
                     when (viewer) {
                         is NovelViewer -> {
                             startBackgroundTtsIfEnabled()
-                            viewer.startTtsFromViewport()
+                            if (point != null) viewer.startTtsAt(point.x, point.y) else viewer.startTtsFromViewport()
                             isTtsActive = true
                             isTtsPaused = false
                             syncBackgroundTtsState()
                         }
                         is NovelWebViewViewer -> {
                             startBackgroundTtsIfEnabled()
-                            viewer.startTtsFromViewport()
+                            if (point != null) viewer.startTtsAt(point.x, point.y) else viewer.startTtsFromViewport()
                             isTtsActive = true
                             isTtsPaused = false
                             syncBackgroundTtsState()
@@ -1484,7 +1502,7 @@ class ReaderActivity : BaseActivity() {
     private fun setMenuVisibility(visible: Boolean) {
         viewModel.showMenus(visible)
         updateSystemBarIcons(visible)
-        if (visible) {
+        if (visible || activeActionModes > 0) {
             windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
         } else if (readerPreferences.fullscreen.get()) {
             windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
