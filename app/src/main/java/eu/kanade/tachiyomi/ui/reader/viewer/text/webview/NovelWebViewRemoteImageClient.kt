@@ -1,0 +1,101 @@
+package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
+
+import okhttp3.Cache
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import java.io.File
+
+// Responses served from shouldInterceptRequest bypass the WebView's HTTP cache, so proxied images need their own.
+internal object NovelWebViewRemoteImageClient {
+    const val DIR_NAME = "novel_webview_remote_images"
+    private const val CACHE_SIZE = 100L * 1024 * 1024
+    const val MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+
+    // One Cache per directory: each source's client is wrapped around this same instance.
+    @Volatile private var cache: Cache? = null
+
+    private fun cache(cacheDir: File): Cache =
+        cache ?: synchronized(this) {
+            cache ?: Cache(File(cacheDir, DIR_NAME), CACHE_SIZE).also { cache = it }
+        }
+
+    fun get(base: OkHttpClient, cacheDir: File): OkHttpClient = build(base, cache(cacheDir))
+
+    // Returns the bytes freed. Deleting files under an open Cache corrupts its journal, so evict through it.
+    fun clear(cacheDir: File): Long {
+        val dir = File(cacheDir, DIR_NAME)
+        val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val open = cache
+        if (open != null) open.evictAll() else dir.deleteRecursively()
+        return size
+    }
+
+    fun build(base: OkHttpClient, dir: File, maxSize: Long): OkHttpClient = build(base, Cache(dir, maxSize))
+
+    private fun build(base: OkHttpClient, cache: Cache): OkHttpClient =
+        base.newBuilder()
+            .cache(cache)
+            .addNetworkInterceptor(ForceImageCacheInterceptor)
+            .build()
+
+    class ProxiedImage(
+        val mimeType: String,
+        val statusCode: Int,
+        val reasonPhrase: String,
+        val headers: Map<String, String>,
+    )
+
+    // Only real image responses are handed to the page, with CORS added only then, so page scripts
+    // cannot use the proxy to read other content through the cookie-carrying client.
+    fun toProxiedImage(
+        statusCode: Int,
+        message: String,
+        contentType: String?,
+        headers: Map<String, String>,
+    ): ProxiedImage? {
+        if (statusCode !in 200..299) return null
+        val mime = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        if (!mime.startsWith("image/") || mime.length == "image/".length) return null
+        val mapped = headers.toMutableMap()
+        if (mapped.keys.none { it.equals("Access-Control-Allow-Origin", ignoreCase = true) }) {
+            mapped["Access-Control-Allow-Origin"] = "*"
+        }
+        return ProxiedImage(mime, statusCode, message.ifBlank { "OK" }, mapped)
+    }
+
+    private val ipv4Regex = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
+
+    // Literal addresses and well-known local names only; no DNS lookup is done here.
+    fun isPrivateHost(host: String): Boolean {
+        val h = host.trim().trimEnd('.').removeSurrounding("[", "]").lowercase()
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
+        if (h.endsWith(".internal") || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true
+        val v4 = ipv4Regex.matchEntire(h)
+        if (v4 != null) {
+            val (a, b) = v4.groupValues[1].toInt() to v4.groupValues[2].toInt()
+            return a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 100 && b in 64..127)
+        }
+        if (h.contains(':')) {
+            return h == "::1" || h == "::" || h.startsWith("fc") || h.startsWith("fd") ||
+                h.startsWith("fe80") || h.startsWith("::ffff:")
+        }
+        return false
+    }
+
+    // Image hosts often send no-cache or nothing at all; images rarely change, so keep them for a week.
+    object ForceImageCacheInterceptor : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val response = chain.proceed(chain.request())
+            if (!response.isSuccessful) return response
+            val type = response.header("Content-Type") ?: return response
+            if (!type.trim().startsWith("image/", ignoreCase = true)) return response
+            return response.newBuilder()
+                .header("Cache-Control", "public, max-age=$MAX_AGE_SECONDS")
+                .removeHeader("Pragma")
+                .removeHeader("Expires")
+                .build()
+        }
+    }
+}

@@ -31,7 +31,9 @@ import android.widget.FrameLayout
 import androidx.annotation.Keep
 import androidx.lifecycle.Lifecycle
 import eu.kanade.presentation.util.chapterTitleOrNumber
+import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -115,11 +117,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.injectLazy
+import java.io.File
 import kotlin.math.ceil
 
 class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
@@ -378,7 +384,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private var attachListener: View.OnAttachStateChangeListener? = null
     private var currentPage: ReaderPage? = null
     private var currentChapters: ViewerChapters? = null
-    private val imageCache = NovelWebViewImageCache(activity.cacheDir, scope)
+    private val imageCache = NovelWebViewImageCache(
+        File(activity.cacheDir, NovelWebViewImageCache.DIR_NAME),
+        scope,
+    )
+    private val networkHelper: NetworkHelper by injectLazy()
+
+    // The source's client keeps its rate limit and interceptors for images it serves.
+    private val remoteImageClient by lazy {
+        val base = (activity.viewModel.getSource() as? HttpSource)?.client ?: networkHelper.client
+        NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
+    }
 
     private var lastSavedProgress = 0f
 
@@ -1366,6 +1382,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         currentPage?.chapter?.chapter?.id ?: currentChapters?.currChapter?.chapter?.id
                     val fallbackLoader = activity.viewModel.state.value.viewerChapters?.currChapter?.pageLoader
                     imageCache.intercept(url, fallbackChapterId, fallbackLoader)?.let { return it }
+                    interceptRemoteImage(url, request)?.let { return it }
                     return super.shouldInterceptRequest(view, request)
                 }
 
@@ -2412,6 +2429,53 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private fun resolveWebViewBaseUrl(chapterUrl: String?): String? =
         NovelWebViewChapterMeta.resolveWebViewBaseUrl(chapterUrl, resolvedMangaUrl(), sourceBaseUrl())
+
+    // Proxies image requests through a disk-cached OkHttp client for sources whose images fail in WebView's own stack.
+    private fun interceptRemoteImage(
+        url: String,
+        request: android.webkit.WebResourceRequest,
+    ): android.webkit.WebResourceResponse? {
+        if (request.method?.uppercase() != "GET") return null
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        val headers = request.requestHeaders
+        val accept = headers.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value
+        if (accept?.contains("image/") != true) return null
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+            ?: sourceBaseUrl()?.let { "${it.trimEnd('/')}/" }
+
+        val httpUrl = url.toHttpUrlOrNull() ?: return null
+        if (NovelWebViewRemoteImageClient.isPrivateHost(httpUrl.host)) return null
+
+        var response: Response? = null
+        return try {
+            val call = Request.Builder().url(httpUrl).header("Accept", accept)
+                .apply { referer?.let { header("Referer", it) } }
+                .build()
+            val result = remoteImageClient.newCall(call).execute().also { response = it }
+            val proxied = NovelWebViewRemoteImageClient.toProxiedImage(
+                statusCode = result.code,
+                message = result.message,
+                contentType = result.header("Content-Type"),
+                headers = result.headers.names().associateWith { result.header(it).orEmpty() },
+            )
+            if (proxied == null) {
+                result.close()
+                return null
+            }
+            android.webkit.WebResourceResponse(
+                proxied.mimeType,
+                null,
+                proxied.statusCode,
+                proxied.reasonPhrase,
+                proxied.headers,
+                result.body.byteStream(),
+            )
+        } catch (e: Exception) {
+            response?.close()
+            logcat(LogPriority.DEBUG) { "NovelWebViewViewer: remote image proxy failed for $url (${e.message})" }
+            null
+        }
+    }
 
     private fun emptyNotFound(): android.webkit.WebResourceResponse =
         android.webkit.WebResourceResponse(
