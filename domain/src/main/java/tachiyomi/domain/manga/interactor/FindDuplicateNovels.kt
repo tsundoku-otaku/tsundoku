@@ -2,6 +2,8 @@ package tachiyomi.domain.manga.interactor
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.repository.DuplicateGroup
 import tachiyomi.domain.manga.repository.DuplicatePair
@@ -63,6 +65,7 @@ class FindDuplicateNovels(
 
         val pairs = mutableListOf<DuplicatePair>()
         for (i in normalized.indices) {
+            currentCoroutineContext().ensureActive()
             val (idA, titleA, normA) = normalized[i]
             for (j in i + 1 until normalized.size) {
                 val (idB, titleB, normB) = normalized[j]
