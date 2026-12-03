@@ -5,7 +5,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.TriState
+import tachiyomi.core.common.preference.toCommonCheckboxState
+import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 
@@ -448,5 +451,27 @@ class DuplicateDetectionViewModelTest {
             },
             filtersOffButEnabled.mapValues { it.value.map { m -> m.manga.id } },
         )
+    }
+
+    @Test
+    fun `manga without categories map to the uncategorized id`() {
+        val category = Category(id = 5L, name = "Five", order = 0L, flags = 0L)
+
+        val result = DuplicateDetectionViewModel.categoryIdSets(
+            listOf(1L, 2L, 3L),
+            mapOf(1L to listOf(category), 2L to emptyList()),
+        )
+
+        assertEquals(mapOf(1L to setOf(5L), 2L to setOf(0L), 3L to setOf(0L)), result)
+    }
+
+    @Test
+    fun `mixed selection with an uncategorized manga leaves the category mixed`() {
+        val category = Category(id = 5L, name = "Five", order = 0L, flags = 0L)
+        val idSets = DuplicateDetectionViewModel.categoryIdSets(listOf(1L, 2L), mapOf(1L to listOf(category)))
+
+        val result = listOf(category).toCommonCheckboxState({ it.id }, idSets.values.toList())
+
+        assertTrue(result.single() is CheckboxState.TriState.None<Category>)
     }
 }

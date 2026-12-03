@@ -59,25 +59,6 @@ class MangaRepositoryImpl(
     private val driver: SqlDriver,
 ) : MangaRepository {
 
-    private data class UrlMaintenanceRow(
-        val id: Long,
-        val source: Long,
-        val url: String,
-        val title: String,
-        val favorite: Boolean,
-    )
-
-    private fun normalizeUrlForMaintenance(url: String, removeDoubleSlashes: Boolean): String {
-        var normalizedUrl = url.trimEnd('/').substringBefore('#')
-        if (removeDoubleSlashes) {
-            val placeholder = "###PROTOCOL###"
-            normalizedUrl = normalizedUrl.replace("://", placeholder)
-            normalizedUrl = normalizedUrl.replace("//", "/")
-            normalizedUrl = normalizedUrl.replace(placeholder, "://")
-        }
-        return normalizedUrl
-    }
-
     override suspend fun getMangaById(id: Long): Manga {
         return database.mangasQueries.getMangaById(id) {
                 id,
@@ -1189,6 +1170,7 @@ class MangaRepositoryImpl(
                 totalCount,
                 readCount,
                 categories,
+                isNovel,
             ->
             MangaMapper.mapLibraryMangaForUpdate(
                 id = id,
@@ -1203,6 +1185,7 @@ class MangaRepositoryImpl(
                 totalCount = totalCount,
                 readCount = readCount,
                 categories = categories,
+                isNovel = isNovel,
             )
         }.awaitAsList()
         val queryDuration = System.currentTimeMillis() - queryStart
@@ -2102,186 +2085,6 @@ class MangaRepositoryImpl(
         invalidateLibraryCacheInternal()
         if (mangaUpdates.any { it.favorite != null }) {
             invalidateFavoriteUrlCache()
-        }
-    }
-
-    override suspend fun normalizeAllUrls(): Int {
-        return try {
-            // First check for potential duplicates
-            val duplicates = database.mangasQueries.getPotentialNormalizationDuplicates().awaitAsList()
-
-            if (duplicates.isNotEmpty()) {
-                logcat(LogPriority.WARN) {
-                    "Found ${duplicates.size} potential duplicate URL conflicts - skipping normalization"
-                }
-                return 0
-            }
-
-            database.transaction {
-                database.mangasQueries.normalizeUrls()
-            }
-
-            // Return approximate count (we don't have exact count from UPDATE)
-            // Could query before/after but that's additional overhead
-            logcat(LogPriority.INFO) { "URL normalization completed" }
-            1 // Return 1 to indicate success
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to normalize URLs" }
-            0
-        }
-    }
-
-    override suspend fun normalizeAllUrlsAdvanced(
-        removeDoubleSlashes: Boolean,
-        allowedSourceIds: Set<Long>,
-    ): Pair<Int, List<MangaRepository.DuplicateUrlInfo>> {
-        return try {
-            var count = 0
-            val duplicates = mutableListOf<MangaRepository.DuplicateUrlInfo>()
-            val seen = mutableSetOf<Pair<Long, String>>()
-            database.transaction {
-                val allManga = database.mangasQueries.getAllMangaUrlMaintenanceRows {
-                        id,
-                        source,
-                        url,
-                        title,
-                        favorite,
-                    ->
-                    UrlMaintenanceRow(
-                        id = id,
-                        source = source,
-                        url = url,
-                        title = title,
-                        favorite = favorite,
-                    )
-                }.awaitAsList().filter { it.source in allowedSourceIds }
-
-                allManga.forEach { manga ->
-                    val normalizedUrl = normalizeUrlForMaintenance(manga.url, removeDoubleSlashes)
-
-                    if (normalizedUrl != manga.url) {
-                        val key = manga.source to normalizedUrl
-                        if (key in seen) {
-                            // This would create a duplicate - include manga ID for direct deletion
-                            duplicates.add(
-                                MangaRepository.DuplicateUrlInfo(manga.id, manga.title, manga.url, normalizedUrl),
-                            )
-                            logcat(LogPriority.WARN) {
-                                "Skipping duplicate: ${manga.title} (${manga.url}) would conflict with existing normalized URL"
-                            }
-                        } else {
-                            database.mangasQueries.update(
-                                source = null,
-                                url = normalizedUrl,
-                                artist = null,
-                                author = null,
-                                description = null,
-                                genre = null,
-                                title = null,
-                                alternativeTitles = null,
-                                status = null,
-                                thumbnailUrl = null,
-                                favorite = null,
-                                lastUpdate = null,
-                                nextUpdate = null,
-                                calculateInterval = null,
-                                initialized = null,
-                                viewer = null,
-                                chapterFlags = null,
-                                coverLastModified = null,
-                                dateAdded = null,
-                                mangaId = manga.id,
-                                updateStrategy = null,
-                                version = null,
-                                isSyncing = null,
-                                notes = null,
-                                isNovel = null,
-                                memo = null,
-                            )
-                            seen.add(key)
-                            count++
-                        }
-                    } else {
-                        seen.add(manga.source to manga.url)
-                    }
-                }
-            }
-            Pair(count, duplicates)
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to normalize URLs" }
-            Pair(0, emptyList())
-        }
-    }
-
-    override suspend fun removePotentialDuplicates(
-        removeDoubleSlashes: Boolean,
-        allowedSourceIds: Set<Long>,
-    ): Pair<Int, List<Triple<String, String, String>>> {
-        return try {
-            var removedCount = 0
-            val removedItems = mutableListOf<Triple<String, String, String>>()
-            val seenNormalizedUrls = mutableMapOf<Pair<Long, String>, Long>()
-            val idsToDelete = mutableListOf<Long>()
-
-            database.transaction {
-                val allManga = database.mangasQueries.getAllMangaUrlMaintenanceRows {
-                        id,
-                        source,
-                        url,
-                        title,
-                        favorite,
-                    ->
-                    UrlMaintenanceRow(
-                        id = id,
-                        source = source,
-                        url = url,
-                        title = title,
-                        favorite = favorite,
-                    )
-                }.awaitAsList().filter { it.source in allowedSourceIds }
-
-                // First pass: identify which manga would be kept (first occurrence of each normalized URL)
-                allManga.forEach { manga ->
-                    val normalizedUrl = normalizeUrlForMaintenance(manga.url, removeDoubleSlashes)
-
-                    val key = manga.source to normalizedUrl
-                    if (key !in seenNormalizedUrls) {
-                        seenNormalizedUrls[key] = manga.id
-                    }
-                }
-
-                // Second pass: collect manga IDs that are duplicates (not the first occurrence)
-                allManga.forEach { manga ->
-                    if (!manga.favorite) return@forEach // Skip non-favorites
-
-                    val normalizedUrl = normalizeUrlForMaintenance(manga.url, removeDoubleSlashes)
-
-                    val key = manga.source to normalizedUrl
-                    val firstOccurrenceId = seenNormalizedUrls[key]
-
-                    // If this manga is not the first occurrence of this normalized URL, mark for deletion
-                    if (firstOccurrenceId != null && firstOccurrenceId != manga.id) {
-                        idsToDelete.add(manga.id)
-                        removedItems.add(Triple(manga.title, manga.url, normalizedUrl))
-                        removedCount++
-                        logcat(LogPriority.INFO) {
-                            "Marked for deletion: ${manga.title} (${manga.url}) - conflicts with normalized URL"
-                        }
-                    }
-                }
-
-                // Delete all duplicate manga in one batch
-                // Chapters and categories are automatically deleted via ON DELETE CASCADE
-                if (idsToDelete.isNotEmpty()) {
-                    database.mangasQueries.deleteByIds(idsToDelete)
-                }
-            }
-
-            logcat(LogPriority.INFO) { "Deleted $removedCount duplicate manga entries" }
-            Pair(removedCount, removedItems)
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to remove potential duplicates" }
-            Pair(0, emptyList())
         }
     }
 
