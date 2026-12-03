@@ -224,4 +224,31 @@ class EpubReaderTocParseTest {
         assertEquals(listOf("Chapter 1"), toc.map { it.title })
         assertEquals(listOf(0), toc.map { it.depth })
     }
+
+    @Test
+    fun `toc nav is found by its epub type among other navs`() {
+        val doc = Jsoup.parse(
+            """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+              <nav epub:type="landmarks"><ol><li><a href="cover.xhtml">Cover</a></li></ol></nav>
+              <nav epub:type="toc"><ol><li><a href="c1.xhtml">Arrival</a></li></ol></nav>
+            </body></html>
+            """.trimIndent(),
+            "",
+            Parser.xmlParser(),
+        )
+
+        assertEquals("Arrival", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
+    }
+
+    @Test
+    fun `toc nav falls back to id toc`() {
+        val doc = Jsoup.parse(
+            """<html><body><nav id="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav></body></html>""",
+            "",
+            Parser.xmlParser(),
+        )
+
+        assertEquals("One", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
+    }
 }

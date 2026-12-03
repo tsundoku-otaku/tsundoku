@@ -435,7 +435,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         return getInputStream(navPath)?.use { inputStream ->
             val doc = Jsoup.parse(inputStream, null, "", Parser.xmlParser())
             // EPUB 3 NAV uses <nav epub:type="toc"> or <nav id="toc">
-            val navElement = doc.selectFirst("nav[*|type=toc], nav#toc, nav[epub\\:type=toc]")
+            val navElement = findTocNav(doc)
             val rootList: Element? = navElement?.selectFirst("> ol") ?: navElement?.selectFirst("ol")
             if (rootList == null) {
                 emptyList()
@@ -882,6 +882,15 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         /** Returns the manifest item href for the EPUB 3 NAV document, or empty if absent. */
         fun findNavHref(document: Document): String =
             document.select("manifest > item[properties*=nav]").attr("href")
+
+        fun findTocNav(document: Document): Element? {
+            val navs = document.select("nav")
+            return navs.firstOrNull { nav ->
+                nav.attributes().any { attr ->
+                    (attr.key == "type" || attr.key.endsWith(":type")) && "toc" in attr.value.split(' ')
+                }
+            } ?: navs.firstOrNull { it.id() == "toc" }
+        }
 
         /** Returns the manifest item href for the EPUB 2 NCX document, or empty if absent. */
         fun findNcxHref(document: Document): String =
