@@ -2326,6 +2326,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     private fun onChapterTextSet(loaded: LoadedChapter) {
         loaded.isTextSet = true
         narration.prefetch(loaded.chapter.chapter.url)
+        loaded.chapter.chapter.id?.let(narration::onChapterRendered)
         if (pendingNarrationChapterId == loaded.chapter.chapter.id) {
             pendingNarrationChapterId = null
             startNarration(loaded)

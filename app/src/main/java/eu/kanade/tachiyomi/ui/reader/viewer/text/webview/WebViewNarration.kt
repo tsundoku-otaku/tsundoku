@@ -25,10 +25,18 @@ internal class WebViewNarration(
 
     private var controller: NarrationController? = null
     private var activeClass: String = DEFAULT_ACTIVE_CLASS
+    private var playbackActiveClass: String? = null
     private var lookupToken = 0
     private var autoPlayOnReady = false
     private var pars: List<Par> = emptyList()
     private var boundChapterUrl: String? = null
+
+    // What the user asked for, kept across the controller a re-render or handoff replaces.
+    private var wantsToPlay = false
+    private var selectedRate: Float? = null
+
+    // Last par of the bound chapter, kept while a replacement controller is being looked up.
+    private var resumePar: Int? = null
 
     var available = false
         private set
@@ -44,10 +52,10 @@ internal class WebViewNarration(
     val paused: Boolean get() = sessionActive && controller?.wantsToPlay != true
 
     /** Fragment ids of the loaded overlay in reading order. */
-    val fragmentIds: List<String> get() = pars.map { it.fragmentId }.distinct()
+    val fragmentIds: List<String> get() = pars.map { it.fragmentId }.filter { it.isNotEmpty() }.distinct()
 
     val currentFragmentId: String?
-        get() = controller?.currentPar?.let { pars.getOrNull(it) }?.fragmentId
+        get() = controller?.currentPar?.let { pars.getOrNull(it) }?.fragmentId?.takeIf { it.isNotEmpty() }
 
     val progress: Pair<Int, Int> get() = (controller?.currentPar?.coerceAtLeast(0) ?: 0) to (controller?.parCount ?: 0)
 
@@ -59,21 +67,17 @@ internal class WebViewNarration(
     /** Looks up the overlay of the freshly rendered chapter. Disabled when the content pipeline rewrites text. */
     fun onChapterReady(chapterUrl: String?, narrationBlocked: Boolean) {
         val token = ++lookupToken
-        val wasSession = sessionActive
-        // A re-render of the same chapter mid-session continues where it was instead of leaving the
-        // session active with a fresh player that never starts.
         val sameChapter = chapterUrl != null && chapterUrl == boundChapterUrl
-        val resumePar = controller?.currentPar?.takeIf { wasSession && sameChapter && it >= 0 }
-        val resumePlaying = wasSession && sameChapter && (playing || controller?.isLoaded == false)
-        release(keepSession = autoPlayOnReady || wasSession)
+        resumePar = if (sameChapter) controller?.currentPar?.takeIf { it >= 0 } ?: resumePar else null
+        // A same-chapter re-render or an armed handoff carries the session; any other chapter change ends it.
+        val keepSession = autoPlayOnReady || (sessionActive && sameChapter)
+        if (!keepSession) wantsToPlay = false
+        release(keepSession = keepSession)
         boundChapterUrl = chapterUrl
 
         val source = localSource()
         if (chapterUrl == null || source == null || narrationBlocked) {
-            autoPlayOnReady = false
-            endSession()
-            pushState(available = false)
-            onSessionChanged()
+            markUnavailable()
             return
         }
 
@@ -81,15 +85,13 @@ internal class WebViewNarration(
             val info = source.getNarrationInfo(chapterUrl)
             if (token != lookupToken) return@launch
             if (info == null) {
-                autoPlayOnReady = false
-                endSession()
-                pushState(available = false)
-                onSessionChanged()
+                markUnavailable()
                 return@launch
             }
 
             available = true
             activeClass = info.overlay.activeClass
+            playbackActiveClass = info.overlay.playbackActiveClass
             pars = info.overlay.pars
             val narrationController = NarrationController(
                 context = context,
@@ -98,18 +100,31 @@ internal class WebViewNarration(
                 callbacks = callbacks,
             )
             controller = narrationController
-            narrationController.load(info.overlay, resumePar ?: 0)
-            pushState(available = true, parCount = info.overlay.pars.size)
+            selectedRate?.let(narrationController::setRate)
+            narrationController.prepare(info.overlay, resumePar ?: 0)
+            pushState(available = true, parCount = info.overlay.pars.size, rate = narrationController.rate)
             onSessionChanged()
 
-            if (autoPlayOnReady || resumePlaying) {
-                autoPlayOnReady = false
-                play()
-            }
+            val startNow = (autoPlayOnReady || sessionActive) && wantsToPlay
+            autoPlayOnReady = false
+            if (startNow) play()
         }
     }
 
+    private fun markUnavailable() {
+        autoPlayOnReady = false
+        wantsToPlay = false
+        resumePar = null
+        endSession()
+        evaluateJs(
+            "window.__tdNarration && window.__tdNarration.setState(" +
+                "{ available: false, playing: false, parId: null, position: 0, duration: 0 });",
+        )
+        onSessionChanged()
+    }
+
     fun play() {
+        wantsToPlay = true
         val narrationController = controller ?: return
         sessionActive = true
         narrationController.play()
@@ -122,16 +137,22 @@ internal class WebViewNarration(
     }
 
     fun pause() {
+        wantsToPlay = false
         controller?.pause()
     }
 
     fun resume() {
+        wantsToPlay = true
         controller?.play()
     }
 
     fun stop() {
+        autoPlayOnReady = false
+        wantsToPlay = false
+        resumePar = null
         controller?.pause()
         endSession()
+        setPlaybackClass(false)
         controller?.seekToPar(0)
         evaluateJs("window.__tdNarration && window.__tdNarration.clear();")
         evaluateJs(
@@ -152,6 +173,7 @@ internal class WebViewNarration(
     }
 
     fun setRate(rate: Float) {
+        selectedRate = rate
         controller?.setRate(rate)
         pushState(rate = controller?.rate ?: rate)
     }
@@ -185,16 +207,21 @@ internal class WebViewNarration(
 
     private val callbacks = object : NarrationController.Callbacks {
         override fun onParChanged(parIndex: Int, par: Par) {
-            evaluateJs(
-                "window.__tdNarration && window.__tdNarration.setActive(" +
-                    "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, ${sessionActive});",
-            )
+            resumePar = parIndex
+            // Idle narration marks nothing; a stop during loading must not bring the mark back.
+            if (sessionActive) {
+                evaluateJs(
+                    "window.__tdNarration && window.__tdNarration.setActive(" +
+                        "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, true);",
+                )
+            }
             pushState(parId = par.fragmentId, position = parIndex)
             onSessionChanged()
         }
 
         override fun onPlayingChanged(playing: Boolean) {
             this@WebViewNarration.playing = playing
+            setPlaybackClass(playing)
             pushState(playing = playing)
             onSessionChanged()
         }
@@ -205,11 +232,20 @@ internal class WebViewNarration(
 
         override fun onError(error: Throwable) {
             playing = false
+            wantsToPlay = false
             val reason = error.message ?: error.javaClass.simpleName
             context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
             endSession()
+            setPlaybackClass(false)
+            evaluateJs("window.__tdNarration && window.__tdNarration.clear();")
             pushState(playing = false)
         }
+    }
+
+    /** The book's playback-active class goes on the document root while audio plays. */
+    private fun setPlaybackClass(on: Boolean) {
+        val cls = playbackActiveClass ?: return
+        evaluateJs("document.documentElement.classList.toggle(${JSONObject.quote(cls)}, $on);")
     }
 
     private fun pushState(

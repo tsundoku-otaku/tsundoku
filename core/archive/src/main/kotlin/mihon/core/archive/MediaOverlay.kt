@@ -5,7 +5,7 @@ import org.jsoup.nodes.Element
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-/** SMIL media overlay of one spine document, with zip entry paths and pars in document order. */
+/** SMIL media overlay of one spine document, with normalized zip entry paths and pars in document order. */
 data class MediaOverlay(
     val documentPath: String,
     val activeClass: String,
@@ -90,8 +90,9 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
         val audio = par.getElementsByTag("audio").firstOrNull() ?: continue
         val textSrc = text.attrIgnoreCase("src").orEmpty()
         val audioSrc = audio.attrIgnoreCase("src").orEmpty()
-        val fragment = textSrc.substringAfter('#', "")
-        if (fragment.isEmpty() || audioSrc.isEmpty()) continue
+        // An empty fragment targets the whole document.
+        val fragment = urlDecodePath(textSrc.substringAfter('#', ""))
+        if (audioSrc.isEmpty()) continue
 
         raw += Par(
             textHref = resolve(textSrc.substringBefore('#')),
@@ -128,8 +129,10 @@ fun findMediaOverlayItem(
     packageDir: String,
     resolve: (base: String, relative: String) -> String,
 ): Element? =
-    opf.select("manifest > item").firstOrNull {
-        it.hasAttr("media-overlay") && resolve(packageDir, urlDecodePath(it.attr("href"))) == documentPath
+    resolve("", urlDecodePath(documentPath)).let { target ->
+        opf.select("manifest > item").firstOrNull {
+            it.hasAttr("media-overlay") && resolve(packageDir, urlDecodePath(it.attr("href"))) == target
+        }
     }
 
 fun buildMediaOverlay(
@@ -151,7 +154,7 @@ fun buildMediaOverlay(
     if (pars.isEmpty()) return null
 
     return MediaOverlay(
-        documentPath = documentPath,
+        documentPath = resolve("", urlDecodePath(documentPath)),
         activeClass = opf.opfMetaProperty("media:active-class") ?: DEFAULT_ACTIVE_CLASS,
         playbackActiveClass = opf.opfMetaProperty("media:playback-active-class"),
         pars = pars,

@@ -89,6 +89,8 @@ class EpubWriterNarrationTest {
 
         assertArrayEquals(byteArrayOf(1, 2, 3), entries["OEBPS/audio/a0.mp3"])
         assertArrayEquals(byteArrayOf(4, 5), entries["OEBPS/audio/a1.mp3"])
+        val manifestHrefs = opf.select("manifest > item").map { it.attr("href") }
+        overlay.pars.map { it.audioHref.removePrefix("OEBPS/") }.distinct().forEach { assertTrue(it in manifestHrefs) }
         assertTrue(opf.select("manifest > item").any { it.attr("href") == "audio/a0.mp3" && it.attr("media-type") == "audio/mpeg" })
         assertEquals("0:00:05.500", opf.getElementsByTag("meta").first { it.attr("property") == "media:duration" && !it.hasAttr("refines") }.text())
     }
@@ -125,7 +127,40 @@ class EpubWriterNarrationTest {
     }
 
     @Test
-    fun `open ended pars skip the duration metadata`() {
+    fun `open ended pars use the audio length for duration metadata`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration(
+            activeClass = "hl",
+            playbackActiveClass = null,
+            pars = listOf(par("p", "x", 500, -1)),
+            audio = mapOf("x" to a),
+            audioDurationsMs = mapOf("x" to 3000L),
+        )
+
+        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p">t</p>""", narration = narration)))
+
+        val opf = entries.getValue("OEBPS/content.opf").decodeToString()
+        assertTrue("""<meta property="media:duration">0:00:02.500</meta>""" in opf)
+        assertTrue("""refines="#smil-chapter0000">0:00:02.500</meta>""" in opf)
+    }
+
+    @Test
+    fun `skippable pars keep a skippable type`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration(
+            activeClass = "hl",
+            playbackActiveClass = null,
+            pars = listOf(par("p", "x", 0, 1000).copy(skippable = true)),
+            audio = mapOf("x" to a),
+        )
+
+        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p">t</p>""", narration = narration)))
+
+        assertTrue("""epub:type="note"""" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
+    }
+
+    @Test
+    fun `open ended pars without a known audio length skip the duration metadata`() {
         val a = audioFile("one.mp3", byteArrayOf(1))
         val narration = EpubWriter.Narration("hl", null, listOf(par("p", "x", 0, -1)), mapOf("x" to a))
 
@@ -140,6 +175,17 @@ class EpubWriterNarrationTest {
         val entries = write(listOf(EpubWriter.Chapter("C", "<p>t</p>")))
 
         assertFalse("media-overlay" in entries.getValue("OEBPS/content.opf").decodeToString())
+    }
+
+    @Test
+    fun `clock formatting ignores the default locale`() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            assertEquals("1:02:03.250", EpubWriter.formatClock(3_723_250))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
     }
 
     @Test

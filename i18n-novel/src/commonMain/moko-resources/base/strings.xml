@@ -425,6 +425,7 @@
     <string name="epub_export_job_complete_title">EPUB Export Complete</string>
     <string name="epub_export_job_complete">Exported %1$d novel(s)</string>
     <string name="epub_export_job_complete_with_skipped">Exported %1$d novel(s), %2$d skipped</string>
+    <string name="epub_export_narration_audio_missing">%d read aloud audio file(s) could not be exported</string>
     <string name="epub_export_job_failed_title">EPUB Export Failed</string>
     <string name="epub_export_job_error_no_novels">No novels found to export</string>
     <string name="epub_export_job_error_no_files">No novels could be exported. Check chapter availability (downloaded, local, or translated).</string>

@@ -2,8 +2,12 @@ package eu.kanade.tachiyomi.ui.reader.narration
 
 import android.content.Context
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import mihon.core.archive.ArchiveReader
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -18,7 +22,11 @@ class EpubNarrationAudioSource(
     private val epubUri: Uri,
 ) : NarrationAudioSource {
 
-    private val cacheDir = File(context.cacheDir, "$CACHE_DIR/${sha1(epubUri.toString())}")
+    // A replaced EPUB at the same URI gets its own folder, so its audio is never mixed with the old one's.
+    private val cacheDir: File by lazy {
+        val version = DocumentFile.fromSingleUri(context, epubUri)?.let { "${it.length()}:${it.lastModified()}" }.orEmpty()
+        File(context.cacheDir, "$CACHE_DIR/${sha1("$epubUri|$version")}")
+    }
 
     override fun fileFor(audioHref: String): File {
         val extension = audioHref.substringAfterLast('.', "audio")
@@ -29,8 +37,12 @@ class EpubNarrationAudioSource(
         }
         // A cancelled load keeps extracting while the next load starts, so both must not share a file.
         synchronized(locks.getOrPut(target.path) { Any() }) {
-            if (target.length() > 0) return target
+            if (target.length() > 0) {
+                cacheDir.setLastModified(System.currentTimeMillis())
+                return target
+            }
 
+            trimCache(File(context.cacheDir, CACHE_DIR), keep = cacheDir)
             cacheDir.mkdirs()
             val partial = File.createTempFile(target.name, ".part", cacheDir)
             try {
@@ -39,8 +51,9 @@ class EpubNarrationAudioSource(
                 descriptor.use {
                     ArchiveReader(it).use { reader ->
                         val expected = reader.getEntry(audioHref)?.size ?: -1L
+                        if (expected > MAX_AUDIO_BYTES) throw IOException("Audio entry $audioHref is too large")
                         val input = reader.getInputStream(audioHref) ?: error("Missing audio entry $audioHref")
-                        input.use { stream -> partial.outputStream().use { out -> stream.copyTo(out) } }
+                        input.use { stream -> partial.outputStream().use { out -> stream.copyLimited(out) } }
                         check(expected < 0 || partial.length() == expected) {
                             "Truncated audio entry $audioHref: ${partial.length()} of $expected bytes"
                         }
@@ -58,6 +71,22 @@ class EpubNarrationAudioSource(
         // Bumped when files written by an older version may be incomplete.
         private const val CACHE_DIR = "narration-v2"
 
+        /** Largest audio entry extracted; also bounds a crafted entry that inflates without end. */
+        const val MAX_AUDIO_BYTES = 512L * 1024 * 1024
+        private const val MAX_CACHE_BYTES = 1024L * 1024 * 1024
+
+        /** Removes the least recently used books' audio until the cache is under its limit. */
+        private fun trimCache(root: File, keep: File) {
+            val books = root.listFiles()?.filter { it.isDirectory && it != keep } ?: return
+            var total = books.sumOf { dir -> dir.walk().filter { it.isFile }.sumOf { it.length() } } +
+                keep.walk().filter { it.isFile }.sumOf { it.length() }
+            for (dir in books.sortedBy { it.lastModified() }) {
+                if (total <= MAX_CACHE_BYTES) break
+                total -= dir.walk().filter { it.isFile }.sumOf { it.length() }
+                dir.deleteRecursively()
+            }
+        }
+
         private val locks = ConcurrentHashMap<String, Any>()
 
         @Volatile
@@ -66,4 +95,17 @@ class EpubNarrationAudioSource(
 
     private fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+/** Copies at most [EpubNarrationAudioSource.MAX_AUDIO_BYTES], failing on anything longer. */
+fun InputStream.copyLimited(out: OutputStream, limit: Long = EpubNarrationAudioSource.MAX_AUDIO_BYTES): Long {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var total = 0L
+    while (true) {
+        val read = read(buffer)
+        if (read < 0) return total
+        total += read
+        if (total > limit) throw IOException("Audio entry is larger than $limit bytes")
+        out.write(buffer, 0, read)
+    }
 }

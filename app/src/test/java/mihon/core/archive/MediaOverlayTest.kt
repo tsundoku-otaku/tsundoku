@@ -162,7 +162,7 @@ class MediaOverlayTest {
     }
 
     @Test
-    fun `pars without fragment or audio are dropped`() {
+    fun `pars without audio are dropped and fragmentless pars target the document`() {
         val smil = """
             <smil><body>
               <par><text src="../text/ch1.xhtml"/><audio src="../a.mp3"/></par>
@@ -171,7 +171,18 @@ class MediaOverlayTest {
             </body></smil>
         """.trimIndent()
 
-        assertEquals(listOf("p2"), overlay(opf, smil)!!.pars.map { it.fragmentId })
+        assertEquals(listOf("", "p2"), overlay(opf, smil)!!.pars.map { it.fragmentId })
+    }
+
+    @Test
+    fun `percent encoded fragments are decoded`() {
+        val smil = """
+            <smil><body>
+              <par><text src="../text/ch1.xhtml#p%C3%A91"/><audio src="../a.mp3" clipBegin="0s" clipEnd="1s"/></par>
+            </body></smil>
+        """.trimIndent()
+
+        assertEquals(listOf("pé1"), overlay(opf, smil)!!.pars.map { it.fragmentId })
     }
 
     // Manifest lookup.

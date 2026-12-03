@@ -3,6 +3,7 @@ package mihon.core.archive
 import org.jsoup.Jsoup
 import java.io.File
 import java.io.OutputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -35,6 +36,8 @@ class EpubWriter(
         val playbackActiveClass: String?,
         val pars: List<Par>,
         val audio: Map<String, File>,
+        /** Length of each [audio] file in ms, for clips that run to the end of their file. */
+        val audioDurationsMs: Map<String, Long> = emptyMap(),
     )
 
     data class Chapter(
@@ -345,7 +348,7 @@ $navPoints
             }
             overlays.audioFiles.forEachIndexed { audioIdx, audio ->
                 appendLine(
-                    """        <item id="audio-$audioIdx" href="audio/${audio.name}" media-type="${audio.mimeType}"/>""",
+                    """        <item id="audio-$audioIdx" href="audio/${escapeXml(audio.name)}" media-type="${audio.mimeType}"/>""",
                 )
             }
             chapters.forEachIndexed { chIdx, chapter ->
@@ -429,22 +432,29 @@ $spineItems
             val prefix = chapterFilePrefix(index)
             val ids = Jsoup.parseBodyFragment(chapter.content).getElementsByAttribute("id")
                 .mapTo(hashSetOf()) { it.id() }
-            val pars = narration.pars.filter { it.fragmentId in ids && it.audioHref in narration.audio }
+            val pars = narration.pars
+                .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }
+                .map { par ->
+                    val fileEnd = narration.audioDurationsMs[par.audioHref]
+                    if (par.clipEndMs < 0 && fileEnd != null) par.copy(clipEndMs = fileEnd) else par
+                }
             if (pars.isEmpty()) return@forEachIndexed
 
             val smilBody = StringBuilder()
             pars.forEachIndexed { parIdx, par ->
                 val file = narration.audio.getValue(par.audioHref)
                 val audio = audioNames.getOrPut(file.absolutePath) {
-                    val extension = file.extension.ifEmpty { "mp3" }
+                    val extension = file.extension.lowercase().takeIf { it in AUDIO_EXTENSIONS } ?: "mp3"
                     audioSources[file.absolutePath] = file
                     AudioOutput("a${audioNames.size}.$extension", audioMimeType(extension))
                 }
                 val clipEnd = if (par.clipEndMs >= 0) " clipEnd=\"${formatClock(par.clipEndMs)}\"" else ""
+                val type = if (par.skippable) " epub:type=\"note\"" else ""
+                val fragment = if (par.fragmentId.isEmpty()) "" else "#${escapeXml(par.fragmentId)}"
                 smilBody.append(
-                    """            <par id="par$parIdx">
-                <text src="../$prefix.xhtml#${escapeXml(par.fragmentId)}"/>
-                <audio src="../audio/${audio.name}" clipBegin="${formatClock(par.clipBeginMs)}"$clipEnd/>
+                    """            <par id="par$parIdx"$type>
+                <text src="../$prefix.xhtml$fragment"/>
+                <audio src="../audio/${escapeXml(audio.name)}" clipBegin="${formatClock(par.clipBeginMs)}"$clipEnd/>
             </par>
 """,
                 )
@@ -563,8 +573,10 @@ $smilBody        </seq>
             val hours = ms / 3_600_000
             val minutes = ms / 60_000 % 60
             val seconds = ms / 1000 % 60
-            return "%d:%02d:%02d.%03d".format(hours, minutes, seconds, ms % 1000)
+            return String.format(Locale.ROOT, "%d:%02d:%02d.%03d", hours, minutes, seconds, ms % 1000)
         }
+
+        private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav")
 
         private fun audioMimeType(extension: String): String = when (extension.lowercase()) {
             "mp3" -> "audio/mpeg"

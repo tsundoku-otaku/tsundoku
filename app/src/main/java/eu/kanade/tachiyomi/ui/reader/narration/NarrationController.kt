@@ -9,6 +9,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +76,16 @@ class NarrationController(
         }
     }
 
+    /** Keeps [overlay] ready at [startPar]; its audio is extracted on the first [play]. */
+    fun prepare(overlay: MediaOverlay, startPar: Int = 0) {
+        release()
+        val timeline = NarrationTimeline(overlay.pars)
+        if (timeline.pars.isEmpty()) return
+        lastOverlay = overlay
+        this.timeline = timeline
+        startParWhenLoaded = startPar.coerceIn(timeline.pars.indices)
+    }
+
     /** Extracts the audio and prepares playback at [startPar] without starting it. */
     fun load(overlay: MediaOverlay, startPar: Int = 0) {
         release()
@@ -97,7 +110,11 @@ class NarrationController(
 
             val start = startParWhenLoaded ?: 0
             startParWhenLoaded = null
-            val exo = ExoPlayer.Builder(context)
+            // MP3s without a seek table are otherwise unseekable, so a clip starting past 0 could not play.
+            val extractors = DefaultExtractorsFactory()
+                .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+                .setConstantBitrateSeekingEnabled(true)
+            val exo = ExoPlayer.Builder(context, DefaultMediaSourceFactory(context, extractors))
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
@@ -138,13 +155,14 @@ class NarrationController(
         if (loaded == null) {
             val overlay = lastOverlay
             if (loadJob?.isActive != true && overlay != null) {
-                // The previous extraction failed; try again from the current position.
-                val resumeAt = currentPar.coerceAtLeast(0)
-                load(overlay, resumeAt)
+                // Not extracted yet, or the extraction failed: start from the requested or current position.
+                load(overlay, startParWhenLoaded ?: currentPar.coerceAtLeast(0))
             }
             playWhenLoaded = loadJob?.isActive == true
             return
         }
+        // A player stays idle after an error until it is prepared again.
+        if (loaded.playbackState == Player.STATE_IDLE) loaded.prepare()
         loaded.play()
     }
 

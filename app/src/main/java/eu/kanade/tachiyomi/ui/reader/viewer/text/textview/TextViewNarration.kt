@@ -123,7 +123,14 @@ internal class TextViewNarration(
         controller?.play()
     }
 
+    /** Text offsets of [chapterId] are recomputed after it is rendered again. */
+    fun onChapterRendered(chapterId: Long) {
+        if (chapterId == boundChapterId) parRanges = null
+    }
+
     fun stop() {
+        playToken++
+        pausedBeforeLoad = false
         controller?.pause()
         endSession()
         controller?.seekToPar(0)

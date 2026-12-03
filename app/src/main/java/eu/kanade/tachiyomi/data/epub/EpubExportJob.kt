@@ -21,6 +21,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.narration.copyLimited
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.epub.EpubExportNaming
 import eu.kanade.tachiyomi.util.system.cancelNotification
@@ -190,6 +191,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
 
         var successCount = 0
         var skippedCount = 0
+        var narrationAudioFailures = 0
         val totalCount = mangaList.size
         val deflateLevel = downloadPreferences.epubCompressionLevel.get()
 
@@ -301,6 +303,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                             chapterHref = resolvedLocalChapterHref,
                                             audioDir = File(tempDir, "narration-audio"),
                                             extracted = extractedNarrationAudio,
+                                            onAudioFailed = { narrationAudioFailures++ },
                                         )
                                     } else {
                                         originalContent = readOriginalContent(manga, chapter, source)
@@ -654,7 +657,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                 }
             }
 
-            showCompleteNotification(successCount, skippedCount)
+            showCompleteNotification(successCount, skippedCount, narrationAudioFailures)
         } finally {
             // Cleanup
             tempDir.deleteRecursively()
@@ -838,10 +841,11 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         chapterHref: String?,
         audioDir: File,
         extracted: MutableMap<String, File>,
+        onAudioFailed: () -> Unit,
     ): EpubWriter.Narration? {
         val entryPath = chapterHref?.substringBefore('#')?.takeIf { it.isNotBlank() } ?: return null
         val overlay = runCatching { localContext.reader.getMediaOverlay(entryPath) }.getOrNull() ?: return null
-        val pars = overlay.pars.filter { it.textHref == entryPath }
+        val pars = overlay.pars.filter { it.textHref == overlay.documentPath }
         if (pars.isEmpty()) return null
 
         audioDir.mkdirs()
@@ -851,12 +855,13 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             val file = extracted[cacheKey] ?: runCatching {
                 val target = File(audioDir, "${extracted.size}.${href.substringAfterLast('.', "mp3")}")
                 localContext.reader.getInputStream(href)?.use { input ->
-                    target.outputStream().use { input.copyTo(it) }
+                    target.outputStream().use { input.copyLimited(it) }
                 } ?: return@runCatching null
                 target
             }.onFailure {
                 logcat(LogPriority.WARN, it) { "Failed to extract narration audio $href" }
             }.getOrNull()
+            if (file == null) onAudioFailed()
             if (file != null) {
                 extracted[cacheKey] = file
                 audio[href] = file
@@ -869,7 +874,21 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             playbackActiveClass = overlay.playbackActiveClass,
             pars = pars.filter { it.audioHref in audio },
             audio = audio,
+            audioDurationsMs = audio.mapNotNull { (href, file) -> audioDurationMs(file)?.let { href to it } }.toMap(),
         )
+    }
+
+    private fun audioDurationMs(file: File): Long? {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Could not read narration audio length of ${file.name}" }
+            null
+        } finally {
+            retriever.release()
+        }
     }
 
     private fun resolveExportChapterTitle(
@@ -1259,12 +1278,18 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         )
     }
 
-    private fun showCompleteNotification(success: Int, skipped: Int) {
+    private fun showCompleteNotification(success: Int, skipped: Int, narrationAudioFailures: Int) {
         context.cancelNotification(Notifications.ID_EPUB_EXPORT_PROGRESS)
-        val message = if (skipped > 0) {
+        val summary = if (skipped > 0) {
             context.stringResource(TDMR.strings.epub_export_job_complete_with_skipped, success, skipped)
         } else {
             context.stringResource(TDMR.strings.epub_export_job_complete, success)
+        }
+        val message = if (narrationAudioFailures > 0) {
+            summary + "\n" +
+                context.stringResource(TDMR.strings.epub_export_narration_audio_missing, narrationAudioFailures)
+        } else {
+            summary
         }
         context.notify(
             Notifications.ID_EPUB_EXPORT_COMPLETE,

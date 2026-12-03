@@ -117,8 +117,16 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         )
     }
 
-    fun hasAnyMediaOverlay(): Boolean =
-        getPackageDocument(getPackageHref()).selectFirst("manifest > item[media-overlay]") != null
+    /** True when at least one spine document has an overlay with playable pars. */
+    fun hasAnyMediaOverlay(): Boolean {
+        val packageHref = getPackageHref()
+        val packageDir = getParentDirectory(packageHref)
+        return getPackageDocument(packageHref).select("manifest > item[media-overlay]").any { item ->
+            val documentPath = resolveZipPath(packageDir, item.attr("href"))
+            runCatching { getMediaOverlay(documentPath) }.getOrNull()
+                ?.pars?.any { reader.getEntry(it.audioHref) != null } == true
+        }
+    }
 
     /**
      * Returns the path to the package document.

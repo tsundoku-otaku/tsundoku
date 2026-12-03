@@ -21,6 +21,7 @@ import mihon.core.archive.archiveReader
 import mihon.core.archive.epubReader
 import nl.adaptivity.xmlutil.core.AndroidXmlReader
 import nl.adaptivity.xmlutil.serialization.XML
+import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.extension
 import tachiyomi.core.common.storage.nameWithoutExtension
@@ -537,14 +538,22 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
     suspend fun getNarrationInfo(chapterUrl: String): NarrationInfo? = withIOContext {
         try {
             val urlParts = chapterUrl.split("#", limit = 2)
-            val entryPath = urlParts.getOrNull(1)?.substringBefore('#')?.takeIf { it.isNotBlank() }
-                ?: return@withIOContext null
+            val chapterHref = urlParts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return@withIOContext null
+            val entryPath = chapterHref.substringBefore('#').takeIf { it.isNotBlank() } ?: return@withIOContext null
             val file = resolveChapterFile(urlParts[0]) ?: return@withIOContext null
             if (!file.extension.equals("epub", true)) return@withIOContext null
             file.epubReader(context).use { epub ->
-                epub.getMediaOverlay(entryPath)
-                    ?.let { overlay -> overlay.copy(pars = overlay.pars.filter { it.textHref == entryPath }) }
-                    ?.takeIf { it.pars.isNotEmpty() }
+                val overlay = epub.getMediaOverlay(entryPath) ?: return@use null
+                var pars = overlay.pars.filter { it.textHref == overlay.documentPath }
+                if ('#' in chapterHref) {
+                    // When the file is split into several chapters, only the rendered section is narrated.
+                    val renderedIds = Jsoup.parse(epub.getChapterContent(chapterHref))
+                        .select("[id]").mapTo(HashSet()) { it.id() }
+                    val sectionPars = pars.filter { it.fragmentId in renderedIds }
+                    if (sectionPars.size < pars.count { it.fragmentId.isNotEmpty() }) pars = sectionPars
+                }
+                overlay.copy(pars = pars)
+                    .takeIf { it.pars.isNotEmpty() }
                     ?.let { NarrationInfo(it, file.uri) }
             }
         } catch (e: Exception) {
@@ -613,7 +622,9 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
         return if (filePath.contains('/')) {
             val (novelDirName, chapterName) = filePath.split('/', limit = 2)
-            base.findFile(novelDirName)?.findFile(chapterName)
+            val novelEntry = base.findFile(novelDirName) ?: resolveNovelEntry(novelDirName)
+            // A single-file novel's chapters carry the file itself as the chapter name.
+            if (novelEntry?.isDirectory == false) novelEntry else novelEntry?.findFile(chapterName)
         } else {
             resolveNovelEntry(filePath)
         }
