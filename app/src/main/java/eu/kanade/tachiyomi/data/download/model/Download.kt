@@ -32,6 +32,7 @@ data class Download(
     val chapterNumber: Double,
     val chapterMemo: JsonObject = JsonObject.EMPTY,
 ) {
+
     var pages: List<Page>? = null
 
     /**
