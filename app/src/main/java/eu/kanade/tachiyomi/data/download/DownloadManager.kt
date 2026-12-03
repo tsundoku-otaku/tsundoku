@@ -345,14 +345,15 @@ class DownloadManager(
      * Deletes the directories of several downloaded manga from the same source. Manga belonging to
      * another source are ignored.
      */
-    suspend fun deleteMangas(mangas: List<Manga>, source: Source, removeQueued: Boolean = true) {
+    /** @return false if a download folder of [mangas] could not be deleted. */
+    suspend fun deleteMangas(mangas: List<Manga>, source: Source, removeQueued: Boolean = true): Boolean {
         val (fromSource, otherSources) = mangas.partition { it.source == source.id }
         if (otherSources.isNotEmpty()) {
             logcat(LogPriority.ERROR) {
                 "Skipped ${otherSources.size} manga not belonging to source ${source.id}"
             }
         }
-        if (fromSource.isEmpty()) return
+        if (fromSource.isEmpty()) return otherSources.isEmpty()
         if (removeQueued) {
             downloader.removeMangasFromQueue(fromSource)
         }
@@ -362,8 +363,7 @@ class DownloadManager(
             .toMap()
         val deleted = fromSource.filter { manga ->
             try {
-                dirsByName[provider.getMangaDirName(manga.title)]?.delete()
-                true
+                dirsByName[provider.getMangaDirName(manga.title)]?.delete() != false
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to delete download folder for ${manga.title}" }
                 false
@@ -374,6 +374,7 @@ class DownloadManager(
             sourceDir.delete()
             cache.removeSource(source)
         }
+        return otherSources.isEmpty() && deleted.size == fromSource.size
     }
 
     private fun removeFromDownloadQueue(chapters: List<Chapter>) {
