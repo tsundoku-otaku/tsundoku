@@ -1257,8 +1257,15 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val words = text.split(NARRATION_SEPARATOR).filter { it.isNotEmpty() }
         if (words.isEmpty() || from >= fullText.length) return null
         val pattern = Regex(words.joinToString(NARRATION_SEPARATOR.pattern) { Regex.escape(it) })
-        return pattern.find(fullText, from.coerceAtLeast(0))?.range
+        val match = pattern.find(fullText, from.coerceAtLeast(0))?.range ?: return null
+        var start = match.first
+        var end = match.last
+        while (start > from && fullText[start - 1].isNarrationPunctuation()) start--
+        while (end + 1 < fullText.length && fullText[end + 1].isNarrationPunctuation()) end++
+        return start..end
     }
+
+    private fun Char.isNarrationPunctuation() = !isWhitespace() && !isLetterOrDigit()
 
     private fun currentNarrationTarget(): LoadedChapter? {
         syncCurrentChapterIndexWithCurrentPage()
