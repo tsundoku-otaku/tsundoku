@@ -117,7 +117,7 @@ internal class WebViewNarration(
         resumePar = null
         endSession()
         evaluateJs(
-            "window.__tdNarration && window.__tdNarration.setState(" +
+            "window.__tsundokuNarration && window.__tsundokuNarration.setState(" +
                 "{ available: false, playing: false, parId: null, position: 0, duration: 0 });",
         )
         onSessionChanged()
@@ -154,9 +154,9 @@ internal class WebViewNarration(
         endSession()
         setPlaybackClass(false)
         controller?.seekToPar(0)
-        evaluateJs("window.__tdNarration && window.__tdNarration.clear();")
+        evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
         evaluateJs(
-            "window.__tdNarration && window.__tdNarration.setState({ playing: false, parId: null, position: 0 });",
+            "window.__tsundokuNarration && window.__tsundokuNarration.setState({ playing: false, parId: null, position: 0 });",
         )
     }
 
@@ -211,7 +211,7 @@ internal class WebViewNarration(
             // Idle narration marks nothing; a stop during loading must not bring the mark back.
             if (sessionActive) {
                 evaluateJs(
-                    "window.__tdNarration && window.__tdNarration.setActive(" +
+                    "window.__tsundokuNarration && window.__tsundokuNarration.setActive(" +
                         "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, true);",
                 )
             }
@@ -237,7 +237,7 @@ internal class WebViewNarration(
             context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
             endSession()
             setPlaybackClass(false)
-            evaluateJs("window.__tdNarration && window.__tdNarration.clear();")
+            evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
             pushState(playing = false)
         }
     }
@@ -265,7 +265,7 @@ internal class WebViewNarration(
             rate?.let { add("rate: $it") }
         }
         if (fields.isEmpty()) return
-        evaluateJs("window.__tdNarration && window.__tdNarration.setState({ ${fields.joinToString(", ")} });")
+        evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.setState({ ${fields.joinToString(", ")} });")
     }
 
     private companion object {

@@ -29,14 +29,14 @@
     };
     T.actions.setNarrationRate = function (rate) { send('rate', rate); };
 
-    if (window.__tdNarration) return;
+    if (window.__tsundokuNarration) return;
 
     var state = { el: null, cls: null };
     // Also set on the narrated element: the reader theme clears paragraph backgrounds except under this class.
-    var MARK = 'td-narration-active';
+    var MARK = 'tsundoku-narration-active';
 
     function ensureStyle(cls) {
-        var id = 'td-narration-style-' + cls.replace(/[^A-Za-z0-9_-]/g, '_');
+        var id = 'tsundoku-narration-style-' + cls.replace(/[^A-Za-z0-9_-]/g, '_');
         if (document.getElementById(id)) return;
         var style = document.createElement('style');
         style.id = id;
@@ -54,7 +54,7 @@
         state.el = null;
     }
 
-    window.__tdNarration = {
+    window.__tsundokuNarration = {
         // Marks the element with [id] as narrated, a missing id just clears the previous mark.
         setActive: function (id, cls, keepInView) {
             clear();
