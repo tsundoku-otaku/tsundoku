@@ -12,7 +12,10 @@ import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.removeCovers
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -154,6 +157,8 @@ class DuplicateDetectionViewModel(
         val precheckProgress: Pair<Int, Int>? = null,
         val hiddenTailCapped: Boolean = false,
         val hiddenTailSkipped: Boolean = false,
+        /** The automatic hidden-tail reload failed; it is not retried until the next explicit analysis. */
+        val hiddenTailLoadFailed: Boolean = false,
     ) {
 
         /**
@@ -425,11 +430,22 @@ class DuplicateDetectionViewModel(
     }
 
     private fun recomputeFiltered() {
-        mutableState.update { it.copy(filteredDuplicateGroups = it.computeFilteredGroups()) }
+        mutableState.update { state ->
+            val updated = state.copy(filteredDuplicateGroups = state.computeFilteredGroups())
+            // Entries the current filters exclude drop out of the selection, so bulk actions match the notice.
+            if (updated.isLoading || updated.selection.isEmpty()) {
+                updated
+            } else {
+                val eligible = selectionItemGroups(updated).flatten().mapTo(HashSet()) { it.id }
+                updated.copy(selection = updated.selection.filterTo(HashSet()) { it in eligible })
+            }
+        }
         // The hidden tail is only hydrated while filters allow selecting it; a load that ran under a
         // filter skipped it, so re-run the load once the filter clears.
-        // A rehydration already in flight (isLoading) re-checks this flag when it finishes, so skip starting another.
-        if (state.value.hiddenTailSkipped && state.value.canIncludeHiddenTail && !state.value.isLoading) {
+        val current = state.value
+        if (current.hiddenTailSkipped && current.canIncludeHiddenTail && !current.hiddenTailLoadFailed &&
+            !current.isLoading
+        ) {
             loadDuplicates(preserveDismissed = true)
         }
     }
@@ -439,28 +455,46 @@ class DuplicateDetectionViewModel(
         recomputeFiltered()
     }
 
+    private var loadJob: Job? = null
+    private val loadGeneration = AtomicLong()
+
+    /**
+     * [preserveDismissed] reloads to hydrate the hidden tail: the current result and its metadata stay
+     * in place until the new one is ready, and stay if the reload fails.
+     */
     fun loadDuplicates(preserveDismissed: Boolean = false) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val generation = loadGeneration.incrementAndGet()
+        loadJob?.cancel()
+        // Set before the coroutine starts so a second request sees the load in flight.
+        mutableState.update {
+            it.copy(
+                isLoading = true,
+                hasStartedAnalysis = true,
+                hiddenTailLoadFailed = if (preserveDismissed) it.hiddenTailLoadFailed else false,
+            )
+        }
+        loadJob = viewModelScope.launch(Dispatchers.IO) {
+            fun isCurrent() = generation == loadGeneration.get()
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
-            mutableState.update {
-                it.copy(
-                    isLoading = true,
-                    hasStartedAnalysis = true,
-                    duplicateGroups = if (preserveDismissed) it.duplicateGroups else emptyMap(),
-                    filteredDuplicateGroups = if (preserveDismissed) it.filteredDuplicateGroups else emptyMap(),
-                    mangaCategories = emptyMap(),
-                    mangaCategoryIdSets = emptyMap(),
-                    mangaDownloadCounts = emptyMap(),
-                    mangaReadCounts = emptyMap(),
-                    selectionGroups = emptyList(),
-                    allGroupIds = emptyMap(),
-                    truncatedGroupExtraItems = emptyMap(),
-                    precheckProgress = null,
-                    scanGroupsTruncated = false,
-                    scanTotalGroups = 0,
-                    hiddenTailCapped = false,
-                )
+            if (!preserveDismissed) {
+                mutableState.update {
+                    it.copy(
+                        duplicateGroups = emptyMap(),
+                        filteredDuplicateGroups = emptyMap(),
+                        mangaCategories = emptyMap(),
+                        mangaCategoryIdSets = emptyMap(),
+                        mangaDownloadCounts = emptyMap(),
+                        mangaReadCounts = emptyMap(),
+                        selectionGroups = emptyList(),
+                        allGroupIds = emptyMap(),
+                        truncatedGroupExtraItems = emptyMap(),
+                        precheckProgress = null,
+                        scanGroupsTruncated = false,
+                        scanTotalGroups = 0,
+                        hiddenTailCapped = false,
+                    )
+                }
             }
             try {
                 var truncated = false
@@ -674,6 +708,7 @@ class DuplicateDetectionViewModel(
                     }
                 }
 
+                if (!isCurrent()) return@launch
                 mutableState.update {
                     it.copy(
                         duplicateGroups = groups,
@@ -699,11 +734,20 @@ class DuplicateDetectionViewModel(
                     )
                 }
                 recomputeFiltered()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (!isCurrent()) return@launch
+                logcat(LogPriority.ERROR, e) { "loadDuplicates failed" }
+                if (preserveDismissed) {
+                    mutableState.update { it.copy(isLoading = false, hiddenTailLoadFailed = true) }
+                    recomputeFiltered()
+                    return@launch
+                }
                 mutableState.update {
                     it.copy(
-                        duplicateGroups = if (preserveDismissed) it.duplicateGroups else emptyMap(),
-                        filteredDuplicateGroups = if (preserveDismissed) it.filteredDuplicateGroups else emptyMap(),
+                        duplicateGroups = emptyMap(),
+                        filteredDuplicateGroups = emptyMap(),
                         isLoading = false,
                         precheckProgress = null,
                         listingTruncated = false,
@@ -756,6 +800,8 @@ class DuplicateDetectionViewModel(
     }
 
     private fun selectionItemGroups(state: State): List<List<SelItem>> {
+        // A reload replaces the groups and hidden tail; selecting from the old ones could miss entries.
+        if (state.isLoading) return emptyList()
         return if (state.listingMode) {
             val novelIds = state.novelSourceIds
             val downloadCounts = state.mangaDownloadCounts

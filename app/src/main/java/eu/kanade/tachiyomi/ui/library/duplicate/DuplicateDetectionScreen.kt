@@ -973,8 +973,10 @@ class DuplicateDetectionScreen : Screen {
                             )
                         }
 
-                        if (!state.canIncludeHiddenTail &&
-                            state.allGroupIds.any { (key, ids) -> ids.size > (state.duplicateGroups[key]?.size ?: 0) }
+                        if ((!state.canIncludeHiddenTail || state.hiddenTailSkipped || state.hiddenTailLoadFailed) &&
+                            state.allGroupIds.any { (key, ids) ->
+                                ids.size > (state.filteredDuplicateGroups[key]?.size ?: 0)
+                            }
                         ) {
                             item(key = "hidden_entries_excluded") {
                                 Text(
