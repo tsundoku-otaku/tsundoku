@@ -1241,10 +1241,6 @@
     <string name="pref_reset_settings">Reset settings to default</string>
     <string name="pref_reset_settings_confirm">Are you sure you want to reset all app settings to their default values? This will not delete your library data, downloads, or backups. The app will restart afterwards.</string>
     <string name="pref_reset_settings_action">Reset</string>
-    <string name="pref_normalize_urls">Normalize manga URLs</string>
-    <string name="pref_normalize_urls_subtitle">Removes trailing slashes from all manga URLs in database</string>
-    <string name="pref_remove_duplicate_urls">Remove duplicate URL entries</string>
-    <string name="pref_remove_duplicate_urls_subtitle">Unfavorite manga that would conflict after URL normalization</string>
     <string name="pref_db_statistics">Database statistics</string>
     <string name="pref_db_statistics_subtitle">Show detailed database size breakdown</string>
     <string name="pref_db_maintenance">Database maintenance</string>
