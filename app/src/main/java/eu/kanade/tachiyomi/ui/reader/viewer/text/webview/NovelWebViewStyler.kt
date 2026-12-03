@@ -94,7 +94,7 @@ internal class NovelWebViewStyler(
                 "p", "div", "section", "article", "blockquote",
                 "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "table", "thead", "tbody", "tr", "td", "th",
                 "center",
-            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not([class*=\"spoiler\" i]):not(.td-tts-highlight-bg)" } +
+            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not([class*=\"spoiler\" i]):not(.td-tts-highlight-bg):not(.td-narration-active)" } +
                 " { background-color: transparent !important; }"
         }
 

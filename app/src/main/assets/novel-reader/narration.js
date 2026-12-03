@@ -32,6 +32,8 @@
     if (window.__tdNarration) return;
 
     var state = { el: null, cls: null };
+    // Also set on the narrated element: the reader theme clears paragraph backgrounds except under this class.
+    var MARK = 'td-narration-active';
 
     function ensureStyle(cls) {
         var id = 'td-narration-style-' + cls.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -40,12 +42,15 @@
         style.id = id;
         // :where() keeps specificity at zero so a book's own rule for the class wins.
         style.textContent = ':where(.' + cls.replace(/([^A-Za-z0-9_-])/g, '\\$1') +
-            '){background-color:rgba(255,213,79,0.35);border-radius:2px;}';
+            '){background-color:var(--td-tts-highlight-bg,rgba(255,213,79,0.35));border-radius:2px;}';
         (document.head || document.documentElement).appendChild(style);
     }
 
     function clear() {
-        if (state.el && state.cls) state.el.classList.remove(state.cls);
+        if (state.el) {
+            if (state.cls) state.el.classList.remove(state.cls);
+            state.el.classList.remove(MARK);
+        }
         state.el = null;
     }
 
@@ -57,7 +62,7 @@
             var el = document.getElementById(id);
             if (!el) return;
             ensureStyle(cls);
-            el.classList.add(cls);
+            el.classList.add(cls, MARK);
             state.el = el;
             state.cls = cls;
             if (!keepInView) return;
