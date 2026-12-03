@@ -11,6 +11,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NavigateBefore
@@ -60,19 +62,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
@@ -81,6 +90,7 @@ import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Slider
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import kotlin.math.roundToInt
 
 private val readerBarsSlideAnimationSpec = tween<IntOffset>(200)
 private val readerBarsFadeAnimationSpec = tween<Float>(150)
@@ -148,7 +158,7 @@ fun NovelReaderAppBars(
     onToggleTtsControls: () -> Unit,
     onToggleTts: () -> Unit,
     onLongPressTts: () -> Unit,
-    onTtsStartFromViewport: () -> Unit = {},
+    onTtsStartFromViewport: (Offset?) -> Unit = {},
     onTtsPreviousParagraph: () -> Unit = {},
     onTtsNextParagraph: () -> Unit = {},
 
@@ -675,7 +685,7 @@ private fun NovelTtsControlsOverlay(
     onPauseResume: () -> Unit,
     onPrevParagraph: () -> Unit,
     onNextParagraph: () -> Unit,
-    onStartFromViewport: () -> Unit,
+    onStartFromViewport: (Offset?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -686,13 +696,7 @@ private fun NovelTtsControlsOverlay(
         horizontalArrangement = Arrangement.spacedBy(0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onStartFromViewport) {
-            Icon(
-                Icons.Outlined.Visibility,
-                contentDescription = "Read from here",
-                modifier = Modifier.size(22.dp),
-            )
-        }
+        DraggableReadFromHereButton(onStart = onStartFromViewport)
         IconButton(onClick = onPrevParagraph) {
             Icon(
                 Icons.Outlined.FastRewind,
@@ -716,6 +720,69 @@ private fun NovelTtsControlsOverlay(
         }
     }
 }
+
+@Composable
+private fun DraggableReadFromHereButton(onStart: (Offset?) -> Unit) {
+    var buttonOrigin by remember { mutableStateOf(Offset.Zero) }
+    var dragPosition by remember { mutableStateOf<Offset?>(null) }
+    val liftPx = with(LocalDensity.current) { DRAG_EYE_LIFT.toPx() }
+    val haptic = LocalHapticFeedback.current
+    // The drag handler outlives recompositions; read the latest callback when the drag ends.
+    val currentOnStart by rememberUpdatedState(onStart)
+
+    Box(
+        modifier = Modifier
+            .onGloballyPositioned { buttonOrigin = it.positionInWindow() }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        dragPosition = it
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        dragPosition = change.position
+                    },
+                    onDragEnd = {
+                        dragPosition?.let { currentOnStart(buttonOrigin + it - Offset(0f, liftPx)) }
+                        dragPosition = null
+                    },
+                    onDragCancel = { dragPosition = null },
+                )
+            },
+    ) {
+        IconButton(onClick = { onStart(null) }) {
+            Icon(
+                Icons.Outlined.Visibility,
+                contentDescription = "Read from here",
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        dragPosition?.let { position ->
+            val eyeSize = with(LocalDensity.current) { DRAG_EYE_SIZE.roundToPx() }
+            Popup(
+                offset = IntOffset(
+                    (position.x - eyeSize / 2f).roundToInt(),
+                    (position.y - liftPx - eyeSize / 2f).roundToInt(),
+                ),
+                properties = PopupProperties(focusable = false, clippingEnabled = false),
+            ) {
+                Icon(
+                    Icons.Outlined.Visibility,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .size(DRAG_EYE_SIZE)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                        .padding(6.dp),
+                )
+            }
+        }
+    }
+}
+
+private val DRAG_EYE_SIZE = 36.dp
+private val DRAG_EYE_LIFT = 56.dp
 
 // Resolves display icon + label per item — keeps the when() out of the sheet
 @Composable

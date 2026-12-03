@@ -122,6 +122,35 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             })()
         """
 
+        // Index of the first TTS paragraph on the current page that reaches below y, or the first visible one
+        // when y is null. A fragment in the dropped column wins over one at the same height in another column.
+        const val READING_TARGET_JS = """
+            function(x, y) {
+                var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
+                var vh = window.innerHeight || document.documentElement.clientHeight;
+                var vw = window.innerWidth || document.documentElement.clientWidth;
+                function hit(el, useX) {
+                    // getClientRects (per fragment), not getBoundingClientRect: a paragraph split
+                    // across a page break has a bounding box spanning both pages.
+                    var rects = el.getClientRects();
+                    for (var j = 0; j < rects.length; j++) {
+                        var r = rects[j];
+                        if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
+                        if (useX && (x < r.left || x > r.right)) continue;
+                        if (y == null || r.bottom > y) return true;
+                    }
+                    return false;
+                }
+                var passes = x == null ? [false] : [true, false];
+                for (var p = 0; p < passes.length; p++) {
+                    for (var i = 0; i < paragraphs.length; i++) {
+                        if (hit(paragraphs[i], passes[p])) return i;
+                    }
+                }
+                return 0;
+            }
+        """
+
         const val TTS_TEXT_EXTRACTION_JS = """
             (function() {
                 var els = $TTS_COLLECT_PARAGRAPHS_JS;
@@ -399,7 +428,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 override fun onInitialized(pendingRequest: TtsController.StartRequest?) {
                     when (pendingRequest) {
                         TtsController.StartRequest.NORMAL -> startTts()
-                        TtsController.StartRequest.VIEWPORT -> startTtsFromViewport()
+                        TtsController.StartRequest.VIEWPORT -> replayPendingPointStart()
                         null -> {}
                     }
                 }
@@ -1183,7 +1212,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         ttsController.pendingStartRequest = null
                         when (request) {
                             TtsController.StartRequest.NORMAL -> startTts()
-                            TtsController.StartRequest.VIEWPORT -> startTtsFromViewport()
+                            TtsController.StartRequest.VIEWPORT -> replayPendingPointStart()
                         }
                     }
                     // A full reload replaces window, dropping the autoscroll rAF loop; re-arm it
@@ -3552,6 +3581,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         setChapters(chapters)
     }
 
+    // The dragged point of a start waiting for TTS or the page; null for a tap.
+    private var pendingTtsPoint: Pair<Float, Float>? = null
+
+    // Bumped by every point start and by stopTts, so a JavaScript callback only speaks for its own request.
+    private var ttsPointStartGeneration = 0
+
+    private fun replayPendingPointStart() {
+        val point = pendingTtsPoint
+        pendingTtsPoint = null
+        readFromPoint(point?.first, point?.second)
+    }
+
     private fun ensureTtsInitialized() {
         ttsController.ensureInitialized()
     }
@@ -3654,6 +3695,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         resumeTtsAfterRestore = false
         pendingTtsAutoStartOnLoad = false
+        pendingTtsPoint = null
+        ttsPointStartGeneration++
         // A chapter load in flight still has to finish setting up the reader, so docState stays as is.
         ttsController.stop()
         handoffState = TtsHandoffState.Idle
@@ -3735,7 +3778,19 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
     fun seekTtsToParagraph(paragraphIndex: Int) = ttsController.seekToParagraph(paragraphIndex)
 
-    fun startTtsFromViewport() {
+    fun startTtsFromViewport() = readFromPoint(null, null)
+
+    fun startTtsAt(windowX: Float, windowY: Float) {
+        val origin = IntArray(2)
+        webView.getLocationInWindow(origin)
+        @Suppress("DEPRECATION")
+        val scale = webView.scale.takeIf { it > 0f } ?: 1f
+        readFromPoint((windowX - origin[0]) / scale, (windowY - origin[1]) / scale)
+    }
+
+    private fun readFromPoint(x: Float?, y: Float?) {
+        val generation = ++ttsPointStartGeneration
+        pendingTtsPoint = if (x != null && y != null) x to y else null
         ensureTtsInitialized()
 
         if (!ttsController.ttsInitialized) {
@@ -3752,52 +3807,26 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             return
         }
-        val (chapterIdx, chapterId) = getTtsChapterContext()
-        evaluateJavascriptSafe(
-            """
-            (function() {
-                var selectors = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
-                var elements = Array.from(document.querySelectorAll(selectors)).filter(function(el) {
-                    return !!el && !!el.innerText && el.innerText.trim().length > 0;
-                });
-                if (!elements.length) {
-                    elements = Array.from(document.body.children).filter(function(el) {
-                        return !!el && !!el.innerText && el.innerText.trim().length > 0;
-                    });
-                }
-                var viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-                var viewportWidth = window.innerWidth || document.documentElement.clientWidth;
-                function onCurrentPage(el) {
-                    // getClientRects (per fragment), not getBoundingClientRect: a paragraph split
-                    // across a page break has a bounding box spanning both pages.
-                    var rects = el.getClientRects();
-                    for (var j = 0; j < rects.length; j++) {
-                        var r = rects[j];
-                        if (r.bottom > 0 && r.top < viewportHeight && r.right > 0 && r.left < viewportWidth) {
-                            return true;
-                        }
-                    }
-                    return false;
-                }
-                for (var i = 0; i < elements.length; i++) {
-                    if (onCurrentPage(elements[i])) return i;
-                }
-                return 0;
-            })();
-            """.trimIndent(),
-        ) { rawIndex ->
-            val firstVisibleParagraphIndex = rawIndex.trim('"').toIntOrNull() ?: 0
-            evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
-                val text = unescapeJsResult(result)
+        pendingTtsPoint = null
+        evaluateJavascriptSafe("($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"});") { rawIndex ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            speakFromParagraph(rawIndex.trim('"').toIntOrNull() ?: 0, generation)
+        }
+    }
 
-                if (text.isNotBlank() && text != "null") {
-                    ttsController.ttsViewportParagraphIndex = firstVisibleParagraphIndex.coerceAtLeast(0)
-                    ttsController.hasViewportStartOverride = true
-                    ttsController.speak(text, chapterIdx, chapterId)
-                    resolveTtsMidpointChunk(chapterId)
-                } else {
-                    logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
-                }
+    private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
+        val (chapterIdx, chapterId) = getTtsChapterContext()
+        evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            val text = unescapeJsResult(result)
+
+            if (text.isNotBlank() && text != "null") {
+                ttsController.ttsViewportParagraphIndex = paragraphIndex.coerceAtLeast(0)
+                ttsController.hasViewportStartOverride = true
+                ttsController.speak(text, chapterIdx, chapterId)
+                resolveTtsMidpointChunk(chapterId)
+            } else {
+                logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
             }
         }
     }
