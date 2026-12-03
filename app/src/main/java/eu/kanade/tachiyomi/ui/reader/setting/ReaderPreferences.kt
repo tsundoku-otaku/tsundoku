@@ -13,6 +13,12 @@ import tachiyomi.core.common.preference.getEnum
 import tachiyomi.core.common.preference.getEnumSet
 import tachiyomi.i18n.MR
 
+internal val VOLUME_KEYS_SCROLL_AMOUNT_RANGE = 0..10
+
+// 0 keeps each viewer's own step: a full page in TextView, 30% in WebView.
+internal fun volumeKeysScrollFraction(amount: Int): Float? =
+    if (amount <= 0) null else amount.coerceAtMost(VOLUME_KEYS_SCROLL_AMOUNT_RANGE.last) / 10f
+
 class ReaderPreferences(
     preferenceStore: PreferenceStore,
 ) {
@@ -244,6 +250,10 @@ class ReaderPreferences(
     // Resolve the stored half-step Int to the speed level the viewers scroll at (1.0..10.0).
     fun novelAutoScrollLevel(): Float = novelAutoScrollSpeed.get().coerceIn(2, 20) / 2f
     val novelVolumeKeysScroll: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_volume_keys_scroll", false)
+
+    // 1..10 maps to 10%..100% of the viewport.
+    val novelVolumeKeysScrollAmount: Preference<Int> = preferenceStore.getInt("pref_novel_volume_keys_scroll_amount", 0)
+    fun novelVolumeKeysScrollFraction(): Float? = volumeKeysScrollFraction(novelVolumeKeysScrollAmount.get())
     val novelTapToScroll: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_tap_to_scroll", false)
     val novelTextSelectable: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_text_selectable", true)
 

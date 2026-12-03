@@ -8,6 +8,7 @@ import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.setting.VOLUME_KEYS_SCROLL_AMOUNT_RANGE
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -37,6 +38,7 @@ object SettingsNovelReaderScreen : SearchableSettings {
             readerPref.novelTtsSpeed,
             readerPref.novelTtsPitch,
             readerPref.novelStatusBarOrder,
+            readerPref.novelVolumeKeysScrollAmount,
         )
     }
 
@@ -249,17 +251,37 @@ object SettingsNovelReaderScreen : SearchableSettings {
 
     @Composable
     private fun getNavigationGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
+        val volumeKeys = readerPreferences.novelVolumeKeysScroll.collectAsState().value
+        val volumeKeysAmount = readerPreferences.novelVolumeKeysScrollAmount.collectAsState().value
+
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_reader_navigation),
             // This screen is a global default with no per-series rendering-mode context (see the
             // Content group below), and paged mode only ever applies to WebView-rendered novels -
             // so Swipe navigation stays visible regardless of the paged-mode toggle, since it
             // remains fully functional for TextView-rendered novels either way.
-            preferenceItems = listOf(
+            preferenceItems = listOfNotNull(
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelVolumeKeysScroll,
                     title = stringResource(TDMR.strings.pref_novel_volume_keys_scroll),
                 ),
+                if (volumeKeys) {
+                    Preference.PreferenceItem.SliderPreference(
+                        value = volumeKeysAmount,
+                        valueRange = VOLUME_KEYS_SCROLL_AMOUNT_RANGE,
+                        title = stringResource(TDMR.strings.pref_novel_volume_keys_scroll_amount),
+                        valueString = if (volumeKeysAmount <= 0) {
+                            stringResource(MR.strings.label_default)
+                        } else {
+                            "${volumeKeysAmount * 10}%"
+                        },
+                        onValueChanged = {
+                            readerPreferences.novelVolumeKeysScrollAmount.set(it)
+                        },
+                    )
+                } else {
+                    null
+                },
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelTapToScroll,
                     title = stringResource(TDMR.strings.pref_novel_tap_to_scroll),
