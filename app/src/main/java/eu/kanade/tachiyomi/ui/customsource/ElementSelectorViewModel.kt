@@ -261,16 +261,7 @@ class ElementSelectorViewModel(
         return rel.ifBlank { null }
     }
 
-    private fun insertQueryPlaceholder(url: String, query: String): String? {
-        if (query.isBlank()) return null
-        val enc = java.net.URLEncoder.encode(query, "UTF-8")
-        val candidates = listOf(enc, enc.replace("+", "%20"), query).distinct().filter { it.isNotBlank() }
-        for (cand in candidates) {
-            val idx = url.indexOf(cand, ignoreCase = true)
-            if (idx >= 0) return url.substring(0, idx) + "{query}" + url.substring(idx + cand.length)
-        }
-        return null
-    }
+    private fun insertQueryPlaceholder(url: String, query: String): String? = deriveSearchUrl(url, "", query)
 
     fun testConfig(
         selectorConfig: SelectorConfig,

@@ -274,7 +274,13 @@ private fun createBaseUrlRewriteClient(
         val builder = request.newBuilder()
         val url = embeddedAbsoluteUrl(request.url) ?: request.url
         (rewriteToCustomBase(url, sourceBase, customBase) ?: url.takeIf { it != request.url })
-            ?.let { builder.url(it) }
+            ?.let {
+                builder.url(it)
+                // Credentials the extension set for its own origin must not reach another host.
+                if (!it.host.equals(request.url.host, ignoreCase = true)) {
+                    builder.removeHeader("Authorization").removeHeader("Cookie")
+                }
+            }
         // The extension builds Referer/Origin from its own baseUrl.
         for (name in listOf("Referer", "Origin")) {
             val value = request.header(name)?.toHttpUrlOrNull() ?: continue
@@ -786,7 +792,7 @@ class CustomNovelSource(
             var firstDoc: Document? = if (url == detailsUrl) detailsDoc else null
             while (url != null && visited.add(url)) {
                 val firstPage = ++guard == 1
-                val doc = firstDoc ?: fetchChapterListPage(url, firstPage) ?: break
+                val doc = firstDoc ?: fetchChapterListPage(url, firstPage, endOnMissing = false) ?: break
                 firstDoc = null
                 val parsed = parseChapterElements(doc, selectors)
                 val fresh = addNew(parsed)
@@ -819,11 +825,11 @@ class CustomNovelSource(
         return if (config.reverseChapters) all.reversed() else all
     }
 
-    // Many sites answer 404 past the last page.
-    private suspend fun fetchChapterListPage(url: String, firstPage: Boolean): Document? {
+    // Many sites answer 404 past the last numbered page; a linked next page that is missing is an error.
+    private suspend fun fetchChapterListPage(url: String, firstPage: Boolean, endOnMissing: Boolean = true): Document? {
         if (firstPage) return client.newCall(GET(url, headers)).awaitSuccess().asJsoup()
         val response = client.newCall(GET(url, headers)).await()
-        if (response.code == 404 || response.code == 410) {
+        if (endOnMissing && (response.code == 404 || response.code == 410)) {
             response.close()
             return null
         }
