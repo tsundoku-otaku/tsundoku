@@ -7,6 +7,7 @@ data class UpdatesWithRelations(
     val mangaTitle: String,
     val chapterId: Long,
     val chapterName: String,
+    val chapterNumber: Double,
     val scanlator: String?,
     val chapterUrl: String,
     val read: Boolean,

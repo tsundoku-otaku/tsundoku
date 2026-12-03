@@ -540,71 +540,6 @@ WHERE _id = :mangaId;
 selectLastInsertedRowId:
 SELECT last_insert_rowid();
 
--- Batch normalize URLs: remove trailing slashes and fragments
--- Returns count of updated rows
-normalizeUrls:
-UPDATE mangas
-SET url =
-    CASE
-        WHEN instr(url, '#') > 0 THEN
-            rtrim(substr(url, 1, instr(url, '#') - 1), '/')
-        ELSE
-            rtrim(url, '/')
-    END
-WHERE url LIKE '%/' OR url LIKE '%#%';
-
--- Batch normalize URLs with double slash removal
--- First removes trailing slashes and fragments, then removes double slashes (preserving protocol ://)
-normalizeUrlsAdvanced:
-UPDATE mangas
-SET url =
-    replace(
-        replace(
-            CASE
-                WHEN instr(url, '#') > 0 THEN
-                    rtrim(substr(url, 1, instr(url, '#') - 1), '/')
-                ELSE
-                    rtrim(url, '/')
-            END,
-            '://', '###PROTOCOL###'
-        ),
-        '//', '/'
-    )
-WHERE url LIKE '%/' OR url LIKE '%#%' OR url LIKE '%//%';
-
--- Fix protocol placeholder after normalizeUrlsAdvanced
-fixProtocolPlaceholder:
-UPDATE mangas
-SET url = replace(url, '###PROTOCOL###', '://')
-WHERE url LIKE '%###PROTOCOL###%';
-
--- Get potential duplicates after normalization (source, normalized_url pairs that would conflict)
-getPotentialNormalizationDuplicates:
-SELECT
-    m1._id AS id1,
-    m1.title AS title1,
-    m1.url AS url1,
-    m2._id AS id2,
-    m2.title AS title2,
-    m2.url AS url2,
-    m1.source
-FROM mangas m1
-INNER JOIN mangas m2 ON m1.source = m2.source AND m1._id < m2._id
-WHERE
-    rtrim(
-        CASE
-            WHEN instr(m1.url, '#') > 0 THEN substr(m1.url, 1, instr(m1.url, '#') - 1)
-            ELSE m1.url
-        END,
-        '/'
-    ) = rtrim(
-        CASE
-            WHEN instr(m2.url, '#') > 0 THEN substr(m2.url, 1, instr(m2.url, '#') - 1)
-            ELSE m2.url
-        END,
-        '/'
-    );
-
 insertNetworkManga {
     -- Insert the manga if it doesn't exist already
     INSERT INTO mangas(
@@ -790,7 +725,8 @@ SELECT
     M.update_strategy,
     M.total_count AS totalCount,
     CAST(M.read_count AS REAL) AS readCount,
-    coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0') AS categories
+    coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0') AS categories,
+    M.is_novel
 FROM mangas M
 WHERE M.favorite = 1;
 
@@ -967,8 +903,3 @@ WHERE favorite = 1
     )
   );
 
--- Lightweight row shape for URL maintenance operations
--- (avoids decoding heavy text/list columns for large libraries)
-getAllMangaUrlMaintenanceRows:
-SELECT _id, source, url, title, favorite
-FROM mangas;
