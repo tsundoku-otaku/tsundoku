@@ -437,6 +437,7 @@ object MassImportStore {
             runCatching {
                 dir.findFile(urlsName(batchId))?.delete()
                 dir.findFile(urlsBackupName(batchId))?.delete()
+                dir.findFile(urlsName(batchId) + ".tmp")?.delete()
                 dir.findFile(metaName(batchId))?.delete()
                 dir.findFile(metaName(batchId) + NEW_SUFFIX)?.delete()
                 dir.findFile(errorsName(batchId))?.delete()

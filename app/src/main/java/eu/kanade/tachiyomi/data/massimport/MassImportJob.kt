@@ -1349,6 +1349,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         private val lastMetaWrite = ConcurrentHashMap<String, Long>()
         private const val META_WRITE_THROTTLE_MS = 2000L
 
+        // Removal is terminal: a resume still converting a removed batch must not write it back.
+        private val removedBatchIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
         // Live error lists of running workers, so mid-run copy/export sees more than the
         // 10-entry batch preview plus the not-yet-flushed disk log.
         private val liveErroredUrls = ConcurrentHashMap<String, MutableList<String>>()
@@ -2042,6 +2045,12 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     return@launch abortResume("no persisted urls")
                 }
                 var progress = batch.progress.coerceIn(0, tokenCount)
+                fun dropIfRemoved(): Boolean {
+                    if (batchId !in removedBatchIds) return false
+                    runCatching { cacheFile.delete() }
+                    deleteBatchFiles(appContext, batchId)
+                    return true
+                }
                 if (!batch.tokenized) {
                     // The total check covers batches an earlier build converted without setting progressInTokens.
                     val metaInTokens = batch.progressInTokens ||
@@ -2060,16 +2069,19 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     )
                     _sharedQueue.update { list -> list.map { b -> if (b.id == batchId) migrated(b) else b } }
                     val updated = _sharedQueue.value.find { it.id == batchId } ?: migrated(batch)
+                    if (dropIfRemoved()) return@launch
                     // Without the converted progress on disk a rewritten list would resume at the wrong place.
                     if (!saveMetaInOrder(appContext, updated)) {
                         runCatching { cacheFile.delete() }
                         return@launch abortResume("could not save converted progress")
                     }
+                    if (dropIfRemoved()) return@launch
                     val saved = runCatching {
                         cacheFile.bufferedReader().useLines { lines ->
                             MassImportStore.saveUrlsStreaming(appContext, batchId, lines)
                         }
                     }.getOrDefault(-1)
+                    if (dropIfRemoved()) return@launch
                     if (saved != tokenCount) {
                         runCatching { cacheFile.delete() }
                         return@launch abortResume("could not rewrite persisted urls")
@@ -2078,7 +2090,12 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         list.map { b -> if (b.id == batchId) b.copy(tokenized = true) else b }
                     }
                     val marked = _sharedQueue.value.find { it.id == batchId } ?: updated.copy(tokenized = true)
-                    saveMetaInOrder(appContext, marked)
+                    // Without the marker a later resume would tokenize the converted list a second time.
+                    if (!saveMetaInOrder(appContext, marked) && !saveMetaInOrder(appContext, marked)) {
+                        runCatching { cacheFile.delete() }
+                        return@launch abortResume("could not record converted url list")
+                    }
+                    if (dropIfRemoved()) return@launch
                 }
 
                 // Restart a bit before the saved progress, not exactly at it: URLs finish out
@@ -2101,6 +2118,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 }
                 batch.preferredSourceId?.let { payload += KEY_PREFERRED_SOURCE_ID to it }
 
+                if (dropIfRemoved()) return@launch
                 // REPLACE: any stale/zombie entry for this batch is swapped for a worker that runs now.
                 enqueueBatchWorker(appContext, batchId, payload, ExistingWorkPolicy.REPLACE, initialDelayMinutes)
             }
@@ -2155,6 +2173,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
 
         fun removeBatch(context: Context, batchId: String) {
             val appContext = context.applicationContext
+            removedBatchIds += batchId
             context.workManager.cancelUniqueWork("${TAG}_$batchId")
             // Drop from the live queue immediately (in-memory only), then delete the on-disk
             // batch off the main thread: MassImportStore.delete does several SAF round-trips
@@ -2174,6 +2193,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             // disk on the main thread; the per-batch SAF deletes below would ANR with many
             // completed batches (e.g. after a split-by-domain import).
             val doneSet = doneIds.toHashSet()
+            removedBatchIds += doneSet
             _sharedQueue.update { list -> list.filterNot { it.id in doneSet } }
             persistScope.launch { doneIds.forEach { deleteBatchFiles(appContext, it) } }
         }
