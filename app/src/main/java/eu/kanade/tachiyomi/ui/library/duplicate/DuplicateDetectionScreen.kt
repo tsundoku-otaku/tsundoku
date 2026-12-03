@@ -141,7 +141,7 @@ class DuplicateDetectionScreen : Screen {
                         }
                     },
                     actions = {
-                        if (state.selection.isNotEmpty()) {
+                        if (state.selection.isNotEmpty() && !state.isLoading) {
                             // Copy links
                             IconButton(onClick = {
                                 scope.launch {
@@ -182,7 +182,7 @@ class DuplicateDetectionScreen : Screen {
             },
             snackbarHost = { SnackbarHost(snackbarHostState) },
             floatingActionButton = {
-                if (state.filteredDuplicateGroups.isNotEmpty()) {
+                if (state.filteredDuplicateGroups.isNotEmpty() && !state.isLoading) {
                     var showMenu by remember { mutableStateOf(false) }
                     Box {
                         FloatingActionButton(
