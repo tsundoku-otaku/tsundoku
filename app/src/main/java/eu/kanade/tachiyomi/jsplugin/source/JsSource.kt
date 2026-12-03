@@ -366,6 +366,8 @@ class JsSource(
                 instance.execute("null")
             }
 
+            val finished = instance.execute("globalThis.__tsundoku_done_$token") as? Boolean ?: false
+
             // Read results FIRST before cleanup
             val error = instance.execute("globalThis.__tsundoku_error_$token") as? String
             val jsonResult = instance.execute("globalThis.__tsundoku_result_$token") as? String
@@ -382,7 +384,7 @@ class JsSource(
                 """.trimIndent(),
             )
 
-            if (attempts >= maxAttempts) {
+            if (!finished) {
                 throw java.util.concurrent.TimeoutException("Plugin call timed out after ${maxAttempts * 50}ms")
             }
 
@@ -978,6 +980,7 @@ class JsSource(
         return try {
             val probeCall = methodCallForPage(probePage)
             val nextResult = executePluginMethod(probeCall)
+            val nextParsed = parseMangasPage(nextResult, probePage)
             // Save so paging to probePage serves this result instead of refetching it.
             // Evict oldest under lock so a concurrent probe's fresh entry isn't wiped.
             synchronized(browseProbeCache) {
@@ -987,7 +990,6 @@ class JsSource(
                 }
                 browseProbeCache[probeCall] = nextResult to System.currentTimeMillis()
             }
-            val nextParsed = parseMangasPage(nextResult, probePage)
             MangasPage(current.mangas, nextParsed.mangas.isNotEmpty())
         } catch (e: CancellationException) {
             throw e
