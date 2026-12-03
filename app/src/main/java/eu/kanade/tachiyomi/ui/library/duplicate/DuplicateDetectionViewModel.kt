@@ -829,6 +829,11 @@ class DuplicateDetectionViewModel(
         val typed = members.filter { passesContentType(it) }
         if (typed.size < 2) return false
         if (selectedCategoryFilters.isEmpty() && excludedCategoryFilters.isEmpty()) return true
+        // Members past the hydration cap were never checked, so an all-members test can't pass.
+        if (!filterByGroupCategory) {
+            val allIds = allGroupIds[key]
+            if (allIds != null && allIds.size > members.size && allIds.toHashSet().size > members.size) return false
+        }
         fun passes(item: SelItem): Boolean {
             val passesInclude = selectedCategoryFilters.isEmpty() || when (categoryIncludeMode) {
                 CategoryIncludeMode.ANY -> item.categoryIds.any { it in selectedCategoryFilters }
