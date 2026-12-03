@@ -1748,11 +1748,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         if (!ttsController.ttsInitialized) {
             logcat(LogPriority.WARN) { "TTS: Not initialized yet" }
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
-            val resolved = if (alignToSentence && offset != null) {
-                target?.chapter?.chapter?.id?.let { it to offset }
-            } else {
-                null
-            }
+            // Keep the resolved position, or a start waiting for TTS falls back to the viewport.
+            val resolved = offset?.let { start -> target?.chapter?.chapter?.id?.let { it to start } }
             pendingTtsTextTarget = resolved
             pendingTtsPoint = if (resolved == null) point else null
             pendingInitStartChapterId = currentPage?.chapter?.chapter?.id ?: currentChapters?.currChapter?.chapter?.id
