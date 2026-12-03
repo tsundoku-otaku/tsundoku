@@ -87,6 +87,7 @@ import eu.kanade.tachiyomi.network.PREF_DOH_QUAD9
 import eu.kanade.tachiyomi.network.PREF_DOH_SHECAN
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewStorage
 import eu.kanade.tachiyomi.util.CrashLogUtil
 import eu.kanade.tachiyomi.util.system.GLUtil
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -99,6 +100,7 @@ import kotlinx.coroutines.launch
 import logcat.LogPriority
 import okhttp3.Headers
 import tachiyomi.core.common.util.lang.launchNonCancellable
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
@@ -237,8 +239,37 @@ object SettingsAdvancedScreen : SearchableSettings {
 
     @Composable
     private fun getNovelReaderGroup(): Preference.PreferenceGroup {
+        val context = LocalContext.current
+        val clearScope = rememberCoroutineScope()
         val readerPreferences = remember { Injekt.get<ReaderPreferences>() }
         val devToolsEnabled by readerPreferences.novelWebViewDevTools.collectAsState()
+        var showClearReaderDataDialog by remember { mutableStateOf(false) }
+
+        if (showClearReaderDataDialog) {
+            AlertDialog(
+                onDismissRequest = { showClearReaderDataDialog = false },
+                title = { Text(text = stringResource(TDMR.strings.pref_clear_webview_reader_data)) },
+                text = { Text(text = stringResource(TDMR.strings.pref_clear_webview_reader_data_confirm)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            clearScope.launch {
+                                withIOContext { NovelWebViewStorage.create(context).clearAll() }
+                                context.toast(TDMR.strings.webview_reader_data_cleared)
+                            }
+                            showClearReaderDataDialog = false
+                        },
+                    ) {
+                        Text(text = stringResource(MR.strings.action_delete))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearReaderDataDialog = false }) {
+                        Text(text = stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
 
         return Preference.PreferenceGroup(
             title = stringResource(TDMR.strings.pref_category_novel_webview),
@@ -258,6 +289,11 @@ object SettingsAdvancedScreen : SearchableSettings {
                     preference = readerPreferences.novelTtsLegacyNotification,
                     title = stringResource(TDMR.strings.pref_novel_tts_legacy_notification),
                     subtitle = stringResource(TDMR.strings.pref_novel_tts_legacy_notification_summary),
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(TDMR.strings.pref_clear_webview_reader_data),
+                    subtitle = stringResource(TDMR.strings.pref_clear_webview_reader_data_summary),
+                    onClick = { showClearReaderDataDialog = true },
                 ),
             ),
         )
@@ -365,8 +401,9 @@ object SettingsAdvancedScreen : SearchableSettings {
                                 if (prefsDir.exists()) {
                                     prefsDir.listFiles()?.forEach { file ->
                                         val prefName = file.nameWithoutExtension
-                                        // Skip source-specific preferences
+                                        // Skip source-specific preferences and script data
                                         if (prefName.startsWith("source_")) return@forEach
+                                        if (prefName == NovelWebViewStorage.PREFS_NAME) return@forEach
                                         context.getSharedPreferences(prefName, 0)
                                             .edit()
                                             .clear()
