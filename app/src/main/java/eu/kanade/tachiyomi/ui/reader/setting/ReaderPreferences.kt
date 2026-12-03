@@ -242,7 +242,8 @@ class ReaderPreferences(
     val novelAutoScrollSpeed: Preference<Int> = preferenceStore.getInt("pref_novel_auto_scroll_speed_half", 6)
 
     // Resolve the stored half-step Int to the speed level the viewers scroll at (1.0..10.0).
-    fun novelAutoScrollLevel(): Float = novelAutoScrollSpeed.get().coerceIn(2, 20) / 2f
+    fun novelAutoScrollLevel(): Float = novelAutoScrollSpeed.get().coerceIn(NovelReaderLimits.AUTO_SCROLL_HALF_STEPS) /
+        NovelReaderLimits.AUTO_SCROLL_SCALE.toFloat()
     val novelVolumeKeysScroll: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_volume_keys_scroll", false)
     val novelTapToScroll: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_tap_to_scroll", false)
     val novelTextSelectable: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_text_selectable", true)
