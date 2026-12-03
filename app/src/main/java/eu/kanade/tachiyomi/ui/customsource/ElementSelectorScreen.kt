@@ -557,7 +557,9 @@ fun ElementSelectorScreen(
 
                     // Dynamic search capture: if the user gave a probe word and it shows up in the
                     // resulting URL (raw or percent-encoded), derive the {query} pattern.
-                    if (currentStep == SelectorWizardStep.SEARCH && searchProbeQuery.isNotBlank()) {
+                    // This client is remembered once, so the step must be read from the model.
+                    val step = screenModel.currentStepState.value ?: steps.first()
+                    if (step == SelectorWizardStep.SEARCH && searchProbeQuery.isNotBlank()) {
                         val derived = deriveSearchUrl(newUrl, config.baseUrl, searchProbeQuery)
                         if (derived != null) {
                             config.searchUrl = derived
@@ -569,6 +571,11 @@ fun ElementSelectorScreen(
                             // the user knows to run the search (and that case must match).
                             searchStatus = "fail"
                         }
+                    }
+                }
+                if (screenModel.detectedLanguageState.value.isBlank()) {
+                    view.evaluateJavascript("document.documentElement.lang || ''") { result ->
+                        screenModel.detectedLanguageState.value = decodeJsString(result)
                     }
                 }
                 injectSelectionScript()
@@ -2171,6 +2178,13 @@ internal val ELEMENT_SELECTOR_JS = """
     }
 
     // Build the shortest selector segment that is unique among siblings.
+    // jsoup matches class names case-insensitively
+    function hasClassesCI(e, nodeName, cls) {
+        if (e.nodeName !== nodeName) return false;
+        const own = Array.from(e.classList).map(x => x.toLowerCase());
+        return cls.every(c => own.includes(c.toLowerCase()));
+    }
+
     function segmentFor(element) {
         let tag = element.nodeName.toLowerCase();
         let classes = cleanClasses(element);
@@ -2179,7 +2193,7 @@ internal val ELEMENT_SELECTOR_JS = """
         if (element.parentNode) {
             for (let c of classes) {
                 let sel = tag + '.' + CSS.escape(c);
-                let matches = Array.from(element.parentNode.children).filter(e => e.matches(sel));
+                let matches = Array.from(element.parentNode.children).filter(e => hasClassesCI(e, element.nodeName, [c]));
                 if (matches.length === 1) return sel;
             }
         }
@@ -2191,7 +2205,7 @@ internal val ELEMENT_SELECTOR_JS = """
         // Disambiguate with nth-of-type only when still ambiguous.
         if (element.parentNode) {
             let sameTag = Array.from(element.parentNode.children).filter(e => e.nodeName === element.nodeName);
-            if (sameTag.length > 1 && classes.length === 0) {
+            if (sameTag.length > 1 && sameTag.filter(e => hasClassesCI(e, element.nodeName, classes.slice(0, 2))).length > 1) {
                 tag += ':nth-of-type(' + (sameTag.indexOf(element) + 1) + ')';
             }
         }
@@ -2456,6 +2470,26 @@ internal val ELEMENT_SELECTOR_JS = """
         return tighten(els[0], self0);
     };
 
+    window.relativeSelector = function(sel, listSel) {
+        let el, item;
+        try { el = document.querySelector(sel); item = el ? el.closest(listSel) : null; } catch (e) { return sel; }
+        if (!el || !item) return sel;
+        if (el === item) return ':root';
+        let path = [];
+        for (let cur = el; cur && cur !== item; cur = cur.parentElement) path.unshift(segmentFor(cur));
+        const rel = path.join(' > ');
+        // A same-named element nested deeper but earlier would win a plain descendant match.
+        try {
+            const clone = item.cloneNode(true);
+            const nodes = [item, ...item.querySelectorAll('*')];
+            const cloned = [clone, ...clone.querySelectorAll('*')];
+            cloned.forEach(n => { const c = n.getAttribute('class'); if (c) n.setAttribute('class', c.toLowerCase()); });
+            const relLower = rel.toLowerCase();
+            if (!clone.matches(relLower) && clone.querySelector(relLower) === cloned[nodes.indexOf(el)]) return rel;
+        } catch (e) { return rel; }
+        return '> ' + rel;
+    };
+
     // Returns the parent selector + child elements of a selector, so the confirm dialog can walk up
     // AND down the DOM when the tap wasn't precise.
     window.relatives = function(sel) {
@@ -2489,9 +2523,14 @@ internal val ELEMENT_SELECTOR_JS = """
             let p = el.closest('a[href]'); if (p) return p.href;
             return '';
         }
+        // jsoup reads a leading '>' as a child of the item, the DOM needs :scope.
+        function inItem(scope, sel) {
+            if (scope.nodeType === 1 && sel.trim() === ':root') return scope;
+            return scope.querySelector(sel.trim().startsWith('>') ? ':scope ' + sel : sel);
+        }
         function txtIn(scope, sel) {
             if (!sel) return '';
-            try { let e = scope.querySelector(sel); return e ? (e.innerText || '').trim() : ''; } catch (x) { return ''; }
+            try { let e = inItem(scope, sel); return e ? (e.innerText || '').trim() : ''; } catch (x) { return ''; }
         }
         function q(sel) { try { return sel ? document.querySelectorAll(sel) : []; } catch (e) { return []; } }
         // Mirror CustomNovelSource.resolveImageUrl so the preview matches what the source will parse.
@@ -2506,7 +2545,7 @@ internal val ELEMENT_SELECTOR_JS = """
             if (style) { const m = style.match(/url\(\s*['"]?([^'")]+)/); if (m) return m[1]; }
             return el.src || '';
         }
-        function imgIn(scope, sel) { try { return sel ? imgUrl(scope.querySelector(sel)) : ''; } catch (e) { return ''; } }
+        function imgIn(scope, sel) { try { return sel ? imgUrl(inItem(scope, sel)) : ''; } catch (e) { return ''; } }
 
         try {
             if (kind === 'list' || kind === 'chapters') {
@@ -2549,6 +2588,11 @@ internal val ELEMENT_SELECTOR_JS = """
 })();
 """
 
+internal fun decodeJsString(result: String?): String = runCatching {
+    (kotlinx.serialization.json.Json.parseToJsonElement(result ?: "null") as? kotlinx.serialization.json.JsonPrimitive)
+        ?.takeIf { it.isString }?.content
+}.getOrNull().orEmpty()
+
 /**
  * Derives a {query} template from a URL produced by searching for [userQuery]. Handles raw and
  * percent-encoded occurrences (incl. '+' for spaces), any param/path segment. Null if not found.
@@ -2570,11 +2614,22 @@ internal fun deriveSearchUrl(url: String, baseUrl: String, userQuery: String): S
         .distinct()
         .filter { it.isNotBlank() }
 
+    // The host can contain the search word too.
+    val schemeEnd = url.indexOf("://").let { if (it < 0) 0 else it + 3 }
+    val pathStart = url.indexOfAny(charArrayOf('/', '?', '#'), schemeEnd).let { if (it < 0) url.length else it }
+    fun template(idx: Int, length: Int) = url.substring(0, idx) + "{query}" + url.substring(idx + length)
     for (candidate in candidates) {
-        val idx = url.indexOf(candidate, ignoreCase = true)
-        if (idx >= 0) {
-            return url.substring(0, idx) + "{query}" + url.substring(idx + candidate.length)
+        val escaped = Regex.escape(candidate)
+        Regex("[?&][^=&#]*=($escaped)(?=[&#]|$)", RegexOption.IGNORE_CASE).find(url, pathStart)?.let {
+            return template(it.groups[1]!!.range.first, candidate.length)
         }
+        Regex("/($escaped)(?=[/?#]|$)", RegexOption.IGNORE_CASE).find(url, pathStart)?.let {
+            return template(it.groups[1]!!.range.first, candidate.length)
+        }
+    }
+    for (candidate in candidates) {
+        val idx = url.indexOf(candidate, pathStart, ignoreCase = true)
+        if (idx >= 0) return template(idx, candidate.length)
     }
     return null
 }
