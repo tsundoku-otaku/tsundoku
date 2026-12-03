@@ -611,9 +611,11 @@ class JsSource(
         try {
             // parseNovelCached dedupes the fetch with getChapterList; parsing the raw JSON is cheap.
             parseNovelDetails(parseNovelCached(manga.url), manga)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getMangaDetails for ${plugin.name}" }
-            manga
+            throw e
         }
     }
 
@@ -1043,7 +1045,7 @@ class JsSource(
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to parse novel details: $jsonResult" }
-            return existing
+            throw e
         }
     }
 
