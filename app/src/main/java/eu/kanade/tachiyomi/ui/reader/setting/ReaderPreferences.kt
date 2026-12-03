@@ -334,6 +334,11 @@ class ReaderPreferences(
         true,
     )
 
+    val novelHideWebViewScrollbar: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_novel_hide_webview_scrollbar",
+        false,
+    )
+
     // Show the platform vertical scrollbar in novel readers.
     val novelVerticalScrollbar: Preference<Boolean> = preferenceStore.getBoolean(
         "pref_novel_vertical_scrollbar",

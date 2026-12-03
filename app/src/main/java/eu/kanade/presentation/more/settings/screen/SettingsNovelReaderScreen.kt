@@ -7,6 +7,8 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.presentation.reader.settings.NovelScrollbarMode
+import eu.kanade.presentation.reader.settings.applyScrollbarMode
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
@@ -37,6 +39,11 @@ object SettingsNovelReaderScreen : SearchableSettings {
             readerPref.novelTtsSpeed,
             readerPref.novelTtsPitch,
             readerPref.novelStatusBarOrder,
+            readerPref.novelHideWebViewScrollbar,
+            readerPref.novelShowProgressSlider,
+            readerPref.novelVerticalScrollbar,
+            readerPref.novelVerticalScrollbarPosition,
+            readerPref.novelVerticalProgressSliderSize,
         )
     }
 
@@ -133,9 +140,14 @@ object SettingsNovelReaderScreen : SearchableSettings {
 
     @Composable
     private fun getDisplayGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
+        val showSlider = readerPreferences.novelShowProgressSlider.collectAsState().value
+        val vertical = readerPreferences.novelVerticalScrollbar.collectAsState().value
+        val position = readerPreferences.novelVerticalScrollbarPosition.collectAsState().value
+        val mode = NovelScrollbarMode.from(showSlider, vertical, position)
+
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_display),
-            preferenceItems = listOf(
+            preferenceItems = listOfNotNull(
                 Preference.PreferenceItem.ListPreference(
                     preference = readerPreferences.novelTheme,
                     entries = mapOf(
@@ -161,10 +173,41 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     preference = readerPreferences.fullscreen,
                     title = stringResource(MR.strings.pref_fullscreen),
                 ),
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = readerPreferences.novelShowProgressSlider,
-                    title = "Show progress slider",
+                Preference.PreferenceItem.BasicListPreference(
+                    value = mode.key,
+                    entries = mapOf(
+                        NovelScrollbarMode.NONE.key to stringResource(TDMR.strings.novel_scrollbar_none),
+                        NovelScrollbarMode.HORIZONTAL.key to stringResource(TDMR.strings.novel_scrollbar_horizontal),
+                        NovelScrollbarMode.VERTICAL_LEFT.key to
+                            stringResource(TDMR.strings.novel_vertical_scrollbar_left),
+                        NovelScrollbarMode.VERTICAL_RIGHT.key to
+                            stringResource(TDMR.strings.novel_vertical_scrollbar_right),
+                    ),
+                    title = stringResource(TDMR.strings.pref_novel_scrollbar_mode),
+                    onValueChanged = { key ->
+                        readerPreferences.applyScrollbarMode(NovelScrollbarMode.entries.first { it.key == key })
+                    },
                 ),
+                if (mode.isVertical) {
+                    Preference.PreferenceItem.ListPreference(
+                        preference = readerPreferences.novelVerticalProgressSliderSize,
+                        entries = mapOf(
+                            "half" to stringResource(TDMR.strings.novel_vertical_progress_slider_half),
+                            "full" to stringResource(TDMR.strings.novel_vertical_progress_slider_full),
+                        ),
+                        title = stringResource(TDMR.strings.pref_novel_vertical_progress_slider_size),
+                    )
+                } else {
+                    null
+                },
+                if (mode != NovelScrollbarMode.NONE) {
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = readerPreferences.novelHideWebViewScrollbar,
+                        title = stringResource(TDMR.strings.pref_novel_hide_webview_scrollbar),
+                    )
+                } else {
+                    null
+                },
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelKeepScreenOn,
                     title = "Keep screen on",

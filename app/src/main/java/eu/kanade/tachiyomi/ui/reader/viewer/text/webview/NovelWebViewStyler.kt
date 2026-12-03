@@ -42,7 +42,8 @@ internal class NovelWebViewStyler(
     )
 
     fun applyScrollbarSettings(target: WebView = webView) {
-        target.isVerticalScrollBarEnabled = preferences.novelShowProgressSlider.get()
+        target.isVerticalScrollBarEnabled =
+            preferences.novelShowProgressSlider.get() && !preferences.novelHideWebViewScrollbar.get()
         target.isHorizontalScrollBarEnabled = false
         target.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
         target.isScrollbarFadingEnabled = true

@@ -681,51 +681,25 @@ internal fun ColumnScope.NovelControlsTab(viewModel: ReaderSettingsViewModel, re
     val showProgressSlider by viewModel.preferences.novelShowProgressSlider.collectAsState()
     val showVerticalScrollbar by viewModel.preferences.novelVerticalScrollbar.collectAsState()
     val verticalScrollbarPosition by viewModel.preferences.novelVerticalScrollbarPosition.collectAsState()
-    val scrollbarMode = when {
-        !showProgressSlider -> "none"
-        showVerticalScrollbar && verticalScrollbarPosition == "left" -> "vertical_left"
-        showVerticalScrollbar && verticalScrollbarPosition == "right" -> "vertical_right"
-        else -> "horizontal"
-    }
+    val scrollbarMode = NovelScrollbarMode.from(showProgressSlider, showVerticalScrollbar, verticalScrollbarPosition)
     val scrollbarModeOptions = listOf(
-        stringResource(TDMR.strings.novel_scrollbar_none) to "none",
-        stringResource(TDMR.strings.novel_scrollbar_horizontal) to "horizontal",
-        stringResource(TDMR.strings.novel_vertical_scrollbar_left) to "vertical_left",
-        stringResource(TDMR.strings.novel_vertical_scrollbar_right) to "vertical_right",
+        NovelScrollbarMode.NONE to TDMR.strings.novel_scrollbar_none,
+        NovelScrollbarMode.HORIZONTAL to TDMR.strings.novel_scrollbar_horizontal,
+        NovelScrollbarMode.VERTICAL_LEFT to TDMR.strings.novel_vertical_scrollbar_left,
+        NovelScrollbarMode.VERTICAL_RIGHT to TDMR.strings.novel_vertical_scrollbar_right,
     )
     SettingsChipRow(TDMR.strings.pref_novel_scrollbar_mode) {
-        scrollbarModeOptions.forEach { (label, value) ->
+        scrollbarModeOptions.forEach { (mode, labelRes) ->
             FilterChip(
-                selected = scrollbarMode == value,
-                onClick = {
-                    when (value) {
-                        "none" -> {
-                            viewModel.preferences.novelShowProgressSlider.set(false)
-                            viewModel.preferences.novelVerticalScrollbar.set(false)
-                        }
-                        "horizontal" -> {
-                            viewModel.preferences.novelShowProgressSlider.set(true)
-                            viewModel.preferences.novelVerticalScrollbar.set(false)
-                        }
-                        "vertical_left" -> {
-                            viewModel.preferences.novelShowProgressSlider.set(true)
-                            viewModel.preferences.novelVerticalScrollbarPosition.set("left")
-                            viewModel.preferences.novelVerticalScrollbar.set(true)
-                        }
-                        "vertical_right" -> {
-                            viewModel.preferences.novelShowProgressSlider.set(true)
-                            viewModel.preferences.novelVerticalScrollbarPosition.set("right")
-                            viewModel.preferences.novelVerticalScrollbar.set(true)
-                        }
-                    }
-                },
-                label = { Text(label) },
+                selected = scrollbarMode == mode,
+                onClick = { viewModel.preferences.applyScrollbarMode(mode) },
+                label = { Text(stringResource(labelRes)) },
             )
         }
     }
 
     val verticalProgressSliderSize by viewModel.preferences.novelVerticalProgressSliderSize.collectAsState()
-    if (scrollbarMode == "vertical_left" || scrollbarMode == "vertical_right") {
+    if (scrollbarMode.isVertical) {
         val verticalSizeOptions = listOf(
             stringResource(TDMR.strings.novel_vertical_progress_slider_half) to "half",
             stringResource(TDMR.strings.novel_vertical_progress_slider_full) to "full",
