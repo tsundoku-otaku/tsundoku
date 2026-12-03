@@ -1224,7 +1224,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 val fullText = loaded.block.fullText ?: return null
                 var from = 0
                 return texts.map { text ->
-                    text?.let { findNarrationText(fullText, it, from) }?.also { from = it.last + 1 }
+                    when {
+                        text == null -> null
+                        text == TextViewNarration.WHOLE_DOCUMENT -> fullText.indices.takeUnless { it.isEmpty() }
+                        else -> findNarrationText(fullText, text, from)?.also { from = it.last + 1 }
+                    }
                 }
             }
 

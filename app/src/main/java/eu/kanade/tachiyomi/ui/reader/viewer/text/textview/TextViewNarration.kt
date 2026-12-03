@@ -186,7 +186,7 @@ internal class TextViewNarration(
         if (html.isNullOrBlank()) return emptyList()
         val document = Jsoup.parse(html)
         return pars.map { par ->
-            if (par.fragmentId.isEmpty()) return@map null
+            if (par.fragmentId.isEmpty()) return@map WHOLE_DOCUMENT
             document.getElementById(par.fragmentId)?.text()?.trim()?.takeIf { it.isNotEmpty() }
         }
     }
@@ -215,5 +215,10 @@ internal class TextViewNarration(
             host.clearHighlight()
             endSession()
         }
+    }
+
+    companion object {
+        /** Stands for a par that targets its whole document rather than a fragment. */
+        const val WHOLE_DOCUMENT = "\u0000document"
     }
 }

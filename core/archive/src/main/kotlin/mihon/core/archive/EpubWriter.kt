@@ -427,7 +427,7 @@ $spineItems
         var activeClass: String? = null
         var playbackActiveClass: String? = null
         // Chapters split from one source document share its document-wide pars; only the first keeps them.
-        val writtenDocumentPars = HashSet<Triple<String, Long, Long>>()
+        val writtenDocumentPars = HashSet<List<Any>>()
 
         chapters.forEachIndexed { index, chapter ->
             val narration = chapter.narration ?: return@forEachIndexed
@@ -439,7 +439,12 @@ $spineItems
                 .filter { par ->
                     par.fragmentId.isNotEmpty() ||
                         writtenDocumentPars.add(
-                            Triple(narration.audio.getValue(par.audioHref).absolutePath, par.clipBeginMs, par.clipEndMs),
+                            listOf(
+                                par.textHref,
+                                narration.audio.getValue(par.audioHref).absolutePath,
+                                par.clipBeginMs,
+                                par.clipEndMs,
+                            ),
                         )
                 }
                 .map { par ->
