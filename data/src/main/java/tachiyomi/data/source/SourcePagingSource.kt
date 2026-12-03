@@ -13,6 +13,7 @@ import mihon.domain.manga.model.toDomainManga
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.trailingSlashKey
 import tachiyomi.domain.source.repository.SourcePagingSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -87,7 +88,7 @@ abstract class BaseSourcePagingSource(
 
             val manga = mangasPage.mangas
                 .map { it.toDomainManga(source.id, source.isNovelSource()) }
-                .filter { seenManga.add(it.url) }
+                .filter { seenManga.add(trailingSlashKey(it.url)) }
                 .let { networkToLocalManga(it) }
 
             LoadResult.Page(

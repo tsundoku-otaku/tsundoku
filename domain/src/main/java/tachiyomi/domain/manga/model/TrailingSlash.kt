@@ -6,3 +6,10 @@ fun trailingSlashVariant(url: String): String {
     val path = url.substring(0, end)
     return (if (path.endsWith('/')) path.dropLast(1) else "$path/") + url.substring(end)
 }
+
+/** One key for both trailing-slash forms of a URL, without its fragment. */
+fun trailingSlashKey(url: String): String {
+    val withoutFragment = url.substringBefore('#')
+    val end = withoutFragment.indexOf('?').takeIf { it >= 0 } ?: withoutFragment.length
+    return withoutFragment.substring(0, end).trimEnd('/') + withoutFragment.substring(end)
+}

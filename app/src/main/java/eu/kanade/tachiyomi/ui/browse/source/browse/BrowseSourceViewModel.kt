@@ -63,6 +63,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.model.toMangaUpdate
+import tachiyomi.domain.manga.model.trailingSlashKey
 import tachiyomi.domain.manga.model.trailingSlashVariant
 import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.domain.source.service.SourceManager
@@ -240,11 +241,7 @@ class BrowseSourceViewModel(
      * to force recomposition, but we only want new Pagers when filters actually change.
      */
     private val hideInLibraryItems = sourcePreferences.hideInLibraryItems.get()
-    private fun normalizeUrl(url: String): String {
-        val withoutFragment = url.substringBefore('#')
-        val query = withoutFragment.indexOf('?').takeIf { it >= 0 } ?: withoutFragment.length
-        return withoutFragment.substring(0, query).trimEnd('/') + withoutFragment.substring(query)
-    }
+    private fun normalizeUrl(url: String): String = trailingSlashKey(url)
     private fun normalizeUrlForLookup(url: String): String =
         normalizeUrl(eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, url))
 
@@ -266,12 +263,21 @@ class BrowseSourceViewModel(
             getRemoteManga(sourceId, query ?: "", filters)
         }.flow.map { pagingData ->
             pagingData.map { manga ->
+                // Same order as insertNetworkManga: a favorite first, then the URL an insert would use.
+                val insertUrl = eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, manga.url)
                 val lookupUrl = normalizeUrlForLookup(manga.url)
-                val urls = listOf(manga.url, lookupUrl, trailingSlashVariant(lookupUrl), trailingSlashVariant(manga.url)).distinct()
-                combine(urls.map { getManga.subscribe(it, sourceId) }) { rows ->
+                val urls = listOf(insertUrl, manga.url, lookupUrl)
+                    .flatMap { listOf(it, trailingSlashVariant(it)) }
+                    .distinct()
+                val fallback = manga.copy(url = insertUrl)
+                fun resolve(rows: List<Manga?>): Manga {
                     val found = rows.filterNotNull()
-                    found.firstOrNull { it.favorite } ?: found.firstOrNull() ?: manga.copy(url = eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, manga.url))
-                }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), manga)
+                    return found.firstOrNull { it.favorite } ?: found.firstOrNull() ?: fallback
+                }
+                // Resolved before the hide-in-library filter below reads it.
+                val initial = resolve(urls.map { getManga.await(it, sourceId) })
+                combine(urls.map { getManga.subscribe(it, sourceId) }) { rows -> resolve(rows.toList()) }
+                    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
             }
                 .filter { !hideInLibraryItems || !it.value.favorite }
         }
@@ -473,7 +479,10 @@ class BrowseSourceViewModel(
      */
     fun changeMangaFavorite(manga: Manga) {
         viewModelScope.launch {
-            val normalizedUrl = normalizeUrl(manga.url)
+            // Keep the stored URL when another entry of this source already uses the normalized one.
+            val normalizedUrl = normalizeUrl(manga.url).takeIf { url ->
+                url == manga.url || getManga.await(url, manga.source).let { it == null || it.id == manga.id }
+            } ?: manga.url
             var new = manga.copy(
                 favorite = !manga.favorite,
                 dateAdded = when (manga.favorite) {

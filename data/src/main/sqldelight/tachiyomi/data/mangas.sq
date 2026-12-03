@@ -633,7 +633,8 @@ insertNetworkManga {
         update_strategy = CASE WHEN :updateDetails THEN :updateStrategy ELSE update_strategy END,
         initialized = :updateDetails,
         is_novel = :isNovel,
-        memo = :memo
+        -- A row matched by its other slash form keeps its own memo.
+        memo = CASE WHEN url = :url THEN :memo ELSE memo END
     WHERE source = :source
     AND url = (
         SELECT url FROM mangas

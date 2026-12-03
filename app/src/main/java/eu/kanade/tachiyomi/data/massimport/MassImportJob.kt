@@ -56,6 +56,7 @@ import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.manga.interactor.GetMangaByUrlAndSourceId
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.model.trailingSlashVariant
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
@@ -968,7 +969,11 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             finalUrl = eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, resolvedUrl)
         }
 
-        val existingManga = getMangaByUrlAndSourceId.await(finalUrl, source.id)
+        // Same row the insert below resolves to: a favorite under either trailing-slash form first.
+        val existingManga = listOfNotNull(
+            getMangaByUrlAndSourceId.await(finalUrl, source.id),
+            getMangaByUrlAndSourceId.await(trailingSlashVariant(finalUrl), source.id),
+        ).let { rows -> rows.firstOrNull { it.favorite } ?: rows.firstOrNull() }
         if (existingManga != null && existingManga.favorite) {
             return false
         }
