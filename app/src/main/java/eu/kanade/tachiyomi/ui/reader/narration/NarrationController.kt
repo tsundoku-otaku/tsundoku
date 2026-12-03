@@ -186,7 +186,8 @@ class NarrationController(
 
     fun step(delta: Int, skipSkippable: Boolean = false) {
         val timeline = timeline ?: return
-        timeline.step(currentPar.coerceAtLeast(0), delta, skipSkippable)?.let(::seekToPar)
+        val from = (if (player == null) startParWhenLoaded ?: currentPar else currentPar).coerceAtLeast(0)
+        timeline.step(from, delta, skipSkippable)?.let(::seekToPar)
     }
 
     fun seekToFragment(fragmentId: String) {

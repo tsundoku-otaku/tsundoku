@@ -426,6 +426,8 @@ $spineItems
         val durations = LinkedHashMap<Int, Long?>()
         var activeClass: String? = null
         var playbackActiveClass: String? = null
+        // Chapters split from one source document share its document-wide pars; only the first keeps them.
+        val writtenDocumentPars = HashSet<Triple<String, Long, Long>>()
 
         chapters.forEachIndexed { index, chapter ->
             val narration = chapter.narration ?: return@forEachIndexed
@@ -434,6 +436,12 @@ $spineItems
                 .mapTo(hashSetOf()) { it.id() }
             val pars = narration.pars
                 .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }
+                .filter { par ->
+                    par.fragmentId.isNotEmpty() ||
+                        writtenDocumentPars.add(
+                            Triple(narration.audio.getValue(par.audioHref).absolutePath, par.clipBeginMs, par.clipEndMs),
+                        )
+                }
                 .map { par ->
                     val fileEnd = narration.audioDurationsMs[par.audioHref]
                     if (par.clipEndMs < 0 && fileEnd != null) par.copy(clipEndMs = fileEnd) else par
@@ -450,7 +458,7 @@ $spineItems
                 }
                 val clipEnd = if (par.clipEndMs >= 0) " clipEnd=\"${formatClock(par.clipEndMs)}\"" else ""
                 val type = if (par.skippable) " epub:type=\"note\"" else ""
-                val fragment = if (par.fragmentId.isEmpty()) "" else "#${escapeXml(par.fragmentId)}"
+                val fragment = if (par.fragmentId.isEmpty()) "" else "#${escapeXml(encodeFragment(par.fragmentId))}"
                 smilBody.append(
                     """            <par id="par$parIdx"$type>
                 <text src="../$prefix.xhtml$fragment"/>
@@ -528,6 +536,17 @@ $smilBody        </seq>
         zip.closeEntry()
     }
 
+    private fun encodeFragment(fragment: String): String = buildString {
+        for (byte in fragment.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xFF
+            if (c < 0x80 && (c.toChar().isLetterOrDigit() || c.toChar() in FRAGMENT_SAFE)) {
+                append(c.toChar())
+            } else {
+                append('%').append("%02X".format(c))
+            }
+        }
+    }
+
     private fun escapeXml(text: String): String {
         return text
             .replace("&", "&amp;")
@@ -577,6 +596,7 @@ $smilBody        </seq>
         }
 
         private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav")
+        private const val FRAGMENT_SAFE = "-._~!$&'()*+,;=:@/?"
 
         private fun audioMimeType(extension: String): String = when (extension.lowercase()) {
             "mp3" -> "audio/mpeg"

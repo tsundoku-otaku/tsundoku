@@ -186,6 +186,7 @@ internal class TextViewNarration(
         if (html.isNullOrBlank()) return emptyList()
         val document = Jsoup.parse(html)
         return pars.map { par ->
+            if (par.fragmentId.isEmpty()) return@map null
             document.getElementById(par.fragmentId)?.text()?.trim()?.takeIf { it.isNotEmpty() }
         }
     }
