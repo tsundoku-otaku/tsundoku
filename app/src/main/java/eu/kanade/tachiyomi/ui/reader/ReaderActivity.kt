@@ -526,7 +526,7 @@ class ReaderActivity : BaseActivity() {
                         null
                     }
                     val nameStr = if (novelStatusBarShowChapterTitle) {
-                        ch.name.ifEmpty { if (numStr == null) chapterTitleOrNumber("", ch.chapter_number.toDouble()) else null }
+                        ch.name.ifBlank { if (numStr == null) chapterTitleOrNumber("", ch.chapter_number.toDouble()) else null }
                     } else {
                         null
                     }
@@ -1008,7 +1008,11 @@ class ReaderActivity : BaseActivity() {
                                         it.toString()
                                     }
                                 }
-                                if (chapter.name.isBlank()) "Ch. $numStr" else "Ch. $numStr: ${chapter.name}"
+                                if (chapter.name.isBlank()) {
+                                    chapterTitleOrNumber("", chapter.chapter_number.toDouble())
+                                } else {
+                                    "Ch. $numStr: ${chapter.name}"
+                                }
                             } else {
                                 chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                             }

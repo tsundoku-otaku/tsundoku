@@ -1290,7 +1290,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                     if (loadedChapters.any { it.chapter.chapter.id == nextId }) return@withContext
 
                     val headerView = TextView(activity).apply {
-                        text = preparedChapter.chapter.name
+                        text = activity.chapterTitleOrNumber(
+                            preparedChapter.chapter.name,
+                            preparedChapter.chapter.chapter_number.toDouble(),
+                        )
                         textSize = 18f
                         themed(ChromeColor.MUTED)
                         gravity = Gravity.CENTER

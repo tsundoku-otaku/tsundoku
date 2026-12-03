@@ -828,7 +828,11 @@ private fun NovelDownloadCard(
                 val currentDownload = item.currentDownload
                 if (currentDownload != null) {
                     Text(
-                        text = "Chapter: ${currentDownload.chapterDisplayName(context)}",
+                        text = if (currentDownload.chapterName.isBlank()) {
+                            currentDownload.chapterDisplayName(context)
+                        } else {
+                            "Chapter: ${currentDownload.chapterName}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

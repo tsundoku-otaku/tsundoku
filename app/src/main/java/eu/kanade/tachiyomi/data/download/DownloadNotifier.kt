@@ -105,10 +105,10 @@ internal class DownloadNotifier(private val context: Context) {
             } else {
                 val title = download.mangaTitle.chop(15)
                 val quotedTitle = Pattern.quote(title)
-                val chapter = download.chapterDisplayName(context).replaceFirst(
+                val chapter = download.chapterName.replaceFirst(
                     "$quotedTitle[\\s]*[-]*[\\s]*".toRegex(RegexOption.IGNORE_CASE),
                     "",
-                )
+                ).ifBlank { download.chapterDisplayName(context) }
                 setContentTitle("$title - $chapter".chop(30))
                 setContentText(downloadingProgressText)
             }
