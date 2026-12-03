@@ -44,7 +44,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.domain.manga.model.toDomainManga
@@ -80,6 +82,10 @@ private const val MAX_MEMORY_WAIT_ITERATIONS = 20
 
 // Upper bound on parallel fetches; matches the settings slider max.
 private const val MAX_CONCURRENCY = 30
+
+// OkHttp's default per-host limit for async calls. More same-host imports than this queue inside
+// the dispatcher, and that queueing would count against FETCH_TIMEOUT_MS.
+private const val MAX_IN_FLIGHT_PER_HOST = 5
 
 // How many URLs to look ahead when spreading same-host URLs apart (see interleaveByHost).
 // Caps the reorder buffer so a huge file stays small in memory.
@@ -679,18 +685,20 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                                             updateNotification(completedCount.get(), totalCount, status)
                                         },
                                     ) {
-                                        BackgroundRateLimitGuard.active(host) {
-                                            processUrlWithSource(
-                                                url,
-                                                source,
-                                                addToLibrary,
-                                                fetchDetails,
-                                                categoryId,
-                                                fetchChapters,
-                                                pendingAddIds,
-                                                flushBatchSize,
-                                                deeplinkResolver,
-                                            )
+                                        withHostPermit(host, enabled = fetchDetails || fetchChapters) {
+                                            BackgroundRateLimitGuard.active(host) {
+                                                processUrlWithSource(
+                                                    url,
+                                                    source,
+                                                    addToLibrary,
+                                                    fetchDetails,
+                                                    categoryId,
+                                                    fetchChapters,
+                                                    pendingAddIds,
+                                                    flushBatchSize,
+                                                    deeplinkResolver,
+                                                )
+                                            }
                                         }
                                     }
                                 } finally {
@@ -967,7 +975,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         )
         if (rawPath.isEmpty()) throw IllegalStateException("Could not extract a path from URL")
 
-        val normalizedPath = massImportInteractor.normalizeUrl(rawPath)
+        val normalizedPath = massImportInteractor.normalizeUrl(rawPath, keepTrailingSlash = source is JsSource)
 
         var finalUrl = normalizedPath
         val resolvedManga = resolveDeeplinkManga(source, url, deeplinkResolver, FETCH_TIMEOUT_MS)
@@ -1302,6 +1310,16 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
 
     companion object {
         private const val TAG = "MassImportJob"
+
+        // Shared across batches: two batches on one host still share its dispatcher slots.
+        private val hostSemaphores = ConcurrentHashMap<String, Semaphore>()
+
+        private suspend fun <T> withHostPermit(host: String?, enabled: Boolean, block: suspend () -> T): T {
+            if (!enabled) return block()
+            return hostSemaphores.computeIfAbsent(host.orEmpty()) { Semaphore(MAX_IN_FLIGHT_PER_HOST) }
+                .withPermit { block() }
+        }
+
         const val KEY_URLS = "urls"
         const val KEY_URLS_FILE = "urlsFile"
         const val KEY_RAW_TEXT_FILE = "rawTextFile"

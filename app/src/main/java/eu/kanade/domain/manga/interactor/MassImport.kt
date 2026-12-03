@@ -513,7 +513,7 @@ class MassImport(
         }
 
         val rawPath = source?.let { normalizeSourcePath(it, extractedPath) } ?: extractedPath
-        return normalizeUrl(rawPath)
+        return normalizeUrl(rawPath, keepTrailingSlash = source is JsSource)
     }
 
     /**
@@ -537,8 +537,9 @@ class MassImport(
         return if (slashIndex >= 0) normalizedUrl.substring(slashIndex) else normalizedUrl
     }
 
-    fun normalizeUrl(url: String): String {
-        return url.trimEnd('/')
+    // LNReader plugins validate their own path shapes, often with a trailing slash.
+    fun normalizeUrl(url: String, keepTrailingSlash: Boolean = false): String {
+        return url.let { if (keepTrailingSlash) it else it.trimEnd('/') }
             .substringBefore('#')
             .replace(Regex("(?<!:)//+"), "/")
     }

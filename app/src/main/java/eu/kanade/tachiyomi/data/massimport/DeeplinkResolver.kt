@@ -27,10 +27,13 @@ class PackageManagerDeeplinkResolver(
     private val lookupPkgName: (sourceId: Long) -> String? = { sourceId ->
         Injekt.get<ExtensionManager>().getExtensionPackage(sourceId)
     },
+    // Since Android 12 an implicit web intent only resolves to verified or user-approved apps, so
+    // extensions are only found when the query is scoped to their package.
     private val queryHostSupported: (pkgName: String, url: String) -> Boolean = { pkgName, url ->
         runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri()).setPackage(pkgName)
             Injekt.get<Application>().packageManager
-                .queryIntentActivities(Intent(Intent.ACTION_VIEW, url.toUri()), PackageManager.MATCH_DEFAULT_ONLY)
+                .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
                 .any { it.activityInfo.packageName == pkgName }
         }.getOrDefault(false)
     },
