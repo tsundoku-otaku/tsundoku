@@ -44,6 +44,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - TTS no longer replays the finished chapter while the next one renders [@mrissaoussama](https://github.com/mrissaoussama) [#458](https://github.com/tsundoku-otaku/tsundoku/pull/458)
 - Novel reader theme colors match across text, WebView and paged modes [@mrissaoussama](https://github.com/mrissaoussama) [#470](https://github.com/tsundoku-otaku/tsundoku/pull/470)
 - Custom sources work with multi-language extensions, chapter list pagination and the setup wizard [@mrissaoussama](https://github.com/mrissaoussama) [#468](https://github.com/tsundoku-otaku/tsundoku/pull/468)
+- Duplicate detection preselects categories for uncategorized entries [@mrissaoussama](https://github.com/mrissaoussama) [#500](https://github.com/tsundoku-otaku/tsundoku/pull/500)
 - Fix duplicate app folders created by concurrent storage lookups [@mrissaoussama](https://github.com/mrissaoussama) [#504](https://github.com/tsundoku-otaku/tsundoku/pull/504)
 
 ### Other
