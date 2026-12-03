@@ -748,10 +748,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val novelDirName = pathParts[0]
         val epubFileName = pathParts[1]
 
-        val epubFile = localNovelFileSystem.getBaseDirectory()
-            ?.findFile(novelDirName)
-            ?.findFile(epubFileName)
-            ?: return null
+        val novelEntry = localNovelFileSystem.getBaseDirectory()?.findFile(novelDirName) ?: return null
+        // A single-file novel's chapters name the file itself as both parts of the key.
+        val epubFile = (if (novelEntry.isFile) novelEntry else novelEntry.findFile(epubFileName)) ?: return null
 
         val reader = runCatching { epubFile.epubReader(context) }
             .onFailure { error ->
