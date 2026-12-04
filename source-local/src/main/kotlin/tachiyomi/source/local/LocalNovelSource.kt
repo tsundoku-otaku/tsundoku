@@ -534,32 +534,37 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     data class NarrationInfo(val overlay: MediaOverlay, val epubUri: android.net.Uri)
 
-    /** Media overlay for a chapter of a local EPUB, or null when the chapter has none. */
-    suspend fun getNarrationInfo(chapterUrl: String): NarrationInfo? = withIOContext {
-        try {
-            val urlParts = chapterUrl.split("#", limit = 2)
-            val chapterHref = urlParts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return@withIOContext null
-            val entryPath = chapterHref.substringBefore('#').takeIf { it.isNotBlank() } ?: return@withIOContext null
-            val file = resolveChapterFile(urlParts[0]) ?: return@withIOContext null
-            if (!file.extension.equals("epub", true)) return@withIOContext null
-            file.epubReader(context).use { epub ->
-                val overlay = epub.getMediaOverlay(entryPath) ?: return@use null
-                val entries = epub.entryNames()
-                var pars = overlay.pars.filter { it.textHref == overlay.documentPath && it.audioHref in entries }
-                if ('#' in chapterHref) {
-                    // When the file is split into several chapters, only the rendered section is narrated.
-                    val renderedIds = Jsoup.parse(epub.getChapterContent(chapterHref))
-                        .select("[id]").mapTo(HashSet()) { it.id() }
-                    val sectionPars = pars.filter { it.fragmentId.isEmpty() || it.fragmentId in renderedIds }
-                    if (sectionPars.size < pars.size) pars = sectionPars
-                }
-                overlay.copy(pars = pars)
-                    .takeIf { it.pars.isNotEmpty() }
-                    ?.let { NarrationInfo(it, file.uri) }
+    /** Media overlay for a chapter of a local EPUB, null when it has none, a failure when it could not be read. */
+    suspend fun getNarrationInfo(chapterUrl: String): Result<NarrationInfo?> = withIOContext {
+        runCatching { findNarrationInfo(chapterUrl) }
+            .onFailure { logcat(LogPriority.WARN, it) { "Narration lookup failed for $chapterUrl" } }
+    }
+
+    private fun findNarrationInfo(chapterUrl: String): NarrationInfo? {
+        val urlParts = chapterUrl.split("#", limit = 2)
+        val chapterHref = urlParts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+        val entryPath = chapterHref.substringBefore('#').takeIf { it.isNotBlank() } ?: return null
+        val file = resolveChapterFile(urlParts[0]) ?: return null
+        if (!file.extension.equals("epub", true)) return null
+        return file.epubReader(context).use { epub ->
+            val overlay = epub.getMediaOverlay(entryPath) ?: return@use null
+            val entries = epub.entryNames()
+            var pars = overlay.pars.filter { it.textHref == overlay.documentPath && it.audioHref in entries }
+            if ('#' in chapterHref) {
+                // When the file is split into several chapters, only the rendered section is narrated.
+                val renderedIds = Jsoup.parse(epub.getChapterContent(chapterHref))
+                    .select("[id]").mapTo(HashSet()) { it.id() }
+                val sectionPars = pars.filter { it.fragmentId.isEmpty() || it.fragmentId in renderedIds }
+                if (sectionPars.size < pars.size) pars = sectionPars
             }
-        } catch (e: Exception) {
-            logcat(LogPriority.WARN, e) { "Narration lookup failed for $chapterUrl" }
-            null
+            val firstChapterHref = epub.getNormalizedTableOfContents()
+                .firstOrNull { it.href.substringBefore('#').trim() == entryPath }?.href?.trim()
+            if (firstChapterHref != null && firstChapterHref != chapterHref) {
+                pars = pars.filter { it.fragmentId.isNotEmpty() }
+            }
+            overlay.copy(pars = pars)
+                .takeIf { it.pars.isNotEmpty() }
+                ?.let { NarrationInfo(it, file.uri) }
         }
     }
 

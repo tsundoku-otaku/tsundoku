@@ -3772,9 +3772,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ttsController.ensureInitialized()
     }
 
+    private fun stopTtsForNarration() {
+        if (!ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused() &&
+            ttsController.pendingStartRequest == null
+        ) {
+            return
+        }
+        ttsController.stop()
+        dispatchTtsState()
+    }
+
     fun startTts() {
         if (awaitNarrationLookup(retry = ::startTts)) return
         if (narration.useNarration) {
+            stopTtsForNarration()
             narration.play()
             return
         }
@@ -4071,6 +4082,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 if (generation != ttsPointStartGeneration || narration.boundChapterId != boundId) {
                     return@evaluateJavascriptSafe
                 }
+                stopTtsForNarration()
                 val id = unescapeJsResult(raw).takeIf { it.isNotBlank() && it != "null" }
                 if (id != null) narration.playFrom(id) else narration.play()
             }

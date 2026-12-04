@@ -112,7 +112,7 @@ internal class WebViewNarration(
 
         lookupPending = true
         scope.launch {
-            val info = source.getNarrationInfo(chapterUrl)
+            val info = source.getNarrationInfo(chapterUrl).getOrNull()
             if (token != lookupToken) return@launch
             if (info == null) {
                 markUnavailable()

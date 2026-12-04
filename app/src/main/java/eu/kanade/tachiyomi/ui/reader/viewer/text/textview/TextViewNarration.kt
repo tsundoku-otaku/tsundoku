@@ -33,6 +33,7 @@ internal class TextViewNarration(
     }
 
     private val infoCache = HashMap<String, LocalNovelSource.NarrationInfo?>()
+    private val failedLookups = HashSet<String>()
     private var controller: NarrationController? = null
     private var boundChapterId: Long? = null
     private var parTexts: List<String?> = emptyList()
@@ -46,7 +47,8 @@ internal class TextViewNarration(
         private set
 
     // Buffering is not a pause, so this follows what the user asked for rather than isPlaying.
-    val paused: Boolean get() = sessionActive && (controller?.let { !it.wantsToPlay } ?: pausedBeforeLoad)
+    val paused: Boolean
+        get() = sessionActive && (controller?.takeUnless { switching }?.let { !it.wantsToPlay } ?: pausedBeforeLoad)
 
     val progress: Pair<Int, Int> get() = (controller?.currentPar?.coerceAtLeast(0) ?: 0) to (controller?.parCount ?: 0)
 
@@ -61,7 +63,8 @@ internal class TextViewNarration(
 
     fun isAvailable(chapterUrl: String): Boolean = infoCache[chapterUrl] != null
 
-    fun isLookupDone(chapterUrl: String): Boolean = chapterUrl in infoCache || localSource() == null
+    fun isLookupDone(chapterUrl: String): Boolean =
+        chapterUrl in infoCache || chapterUrl in failedLookups || localSource() == null
 
     /** Runs [action] once the overlay lookup of [chapterUrl] is done. */
     fun afterLookup(chapterUrl: String, action: () -> Unit) {
@@ -86,10 +89,12 @@ internal class TextViewNarration(
         }
 
     /** Starts narrating [chapterId], from the par at or after [startOffset] in the rendered text when given. */
-    fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null) {
+    fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null, keepPause: Boolean = false) {
         val token = ++playToken
         val bound = controller
         if (bound != null && boundChapterId == chapterId) {
+            switching = false
+            pausedBeforeLoad = false
             sessionActive = true
             startOffset?.let { parAt(it) }?.let(bound::seekToPar)
             bound.play()
@@ -98,13 +103,15 @@ internal class TextViewNarration(
         }
         // The previous chapter's audio must not go on while this chapter's overlay is looked up.
         bound?.pause()
+        switching = true
         sessionActive = true
-        pausedBeforeLoad = false
+        if (!keepPause) pausedBeforeLoad = false
         host.onSessionChanged()
         scope.launch {
             val info = narrationInfo(chapterUrl)
             if (token != playToken) return@launch
             if (info == null || !sessionActive) {
+                switching = false
                 host.clearHighlight()
                 endSession()
                 return@launch
@@ -112,6 +119,7 @@ internal class TextViewNarration(
             val texts = withIOContext { fragmentTexts(html, info.overlay.pars) }
             if (token != playToken || !sessionActive) return@launch
             releaseController()
+            switching = false
             boundChapterId = chapterId
             parTexts = texts
             parRanges = null
@@ -132,14 +140,16 @@ internal class TextViewNarration(
     // Pause and resume taps while the player is still being created apply once it exists.
     private var pausedBeforeLoad = false
 
+    private var switching = false
+
     fun pause() {
-        pausedBeforeLoad = controller == null
+        pausedBeforeLoad = controller == null || switching
         controller?.pause()
     }
 
     fun resume() {
         pausedBeforeLoad = false
-        controller?.play()
+        if (!switching) controller?.play()
     }
 
     /** Text offsets of [chapterId] are recomputed after it is rendered again. */
@@ -150,6 +160,7 @@ internal class TextViewNarration(
     fun stop() {
         playToken++
         pausedBeforeLoad = false
+        switching = false
         controller?.pause()
         endSession()
         controller?.seekToPar(0)
@@ -170,6 +181,7 @@ internal class TextViewNarration(
 
     fun release() {
         releaseController()
+        switching = false
         endSession()
     }
 
@@ -200,8 +212,14 @@ internal class TextViewNarration(
 
     private suspend fun narrationInfo(chapterUrl: String): LocalNovelSource.NarrationInfo? {
         if (chapterUrl in infoCache) return infoCache[chapterUrl]
-        val info = localSource()?.getNarrationInfo(chapterUrl)
-        infoCache[chapterUrl] = info
+        val result = localSource()?.getNarrationInfo(chapterUrl) ?: return null
+        val info = result.getOrNull()
+        if (result.isSuccess) {
+            infoCache[chapterUrl] = info
+            failedLookups -= chapterUrl
+        } else {
+            failedLookups += chapterUrl
+        }
         return info
     }
 
@@ -229,7 +247,9 @@ internal class TextViewNarration(
 
         override fun onEnded() {
             val chapterId = boundChapterId ?: return
-            if (sessionActive) host.onChapterEnded(chapterId)
+            if (!sessionActive) return
+            switching = true
+            host.onChapterEnded(chapterId)
         }
 
         override fun onError(error: Throwable) {

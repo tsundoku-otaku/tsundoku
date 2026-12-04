@@ -1282,11 +1282,20 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         return loadedChapters.getOrNull(currentChapterIndex) ?: loadedChapters.firstOrNull()
     }
 
-    private fun startNarration(target: LoadedChapter? = currentNarrationTarget(), startOffset: Int? = null) {
+    private fun startNarration(
+        target: LoadedChapter? = currentNarrationTarget(),
+        startOffset: Int? = null,
+        handoff: Boolean = false,
+    ) {
         target ?: return
         if (isNarrationBlocked()) {
             narration.stop()
             return
+        }
+        if (ttsController.isTtsAutoPlay || ttsController.isSpeaking() || ttsController.isPaused() ||
+            ttsController.pendingStartRequest != null
+        ) {
+            ttsController.stop()
         }
         currentChapterIndex = loadedChapters.indexOf(target).coerceAtLeast(0)
         // Chapter handoffs advance from the current page's chapter, so it must be the one narrated.
@@ -1302,6 +1311,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             chapterUrl = target.chapter.chapter.url,
             html = target.chapter.pages?.firstOrNull()?.text,
             startOffset = startOffset,
+            keepPause = handoff,
         )
     }
 
@@ -1309,7 +1319,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val endedIndex = loadedChapters.indexOfFirst { it.chapter.chapter.id == endedChapterId }
         val loadedNext = loadedChapters.getOrNull(endedIndex + 1)?.takeIf { endedIndex >= 0 && it.isTextSet }
         if (loadedNext != null) {
-            startNarration(loadedNext)
+            startNarration(loadedNext, handoff = true)
             return
         }
         val chapters = activity.viewModel.state.value.viewerChapters ?: currentChapters
@@ -2425,7 +2435,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         loaded.chapter.chapter.id?.let(narration::onChapterRendered)
         if (pendingNarrationChapterId == loaded.chapter.chapter.id) {
             pendingNarrationChapterId = null
-            startNarration(loaded)
+            startNarration(loaded, handoff = true)
         }
 
         val restoresScroll = loaded.chapter.chapter.id == pendingRestoreChapterId
