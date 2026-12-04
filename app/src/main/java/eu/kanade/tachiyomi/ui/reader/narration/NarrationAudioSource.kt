@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import mihon.core.archive.ArchiveReader
+import mihon.core.archive.EpubWriter
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -38,7 +39,8 @@ class EpubNarrationAudioSource(
 
     override fun fileFor(audioHref: String, isActive: () -> Boolean): File {
         val extension = audioHref.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
-            .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "audio"
+            .lowercase()
+            .takeIf { it in EpubWriter.AUDIO_EXTENSIONS } ?: "audio"
         val target = File(cacheDir, "${sha1(audioHref)}.$extension")
         if (!staleCacheCleared) {
             staleCacheCleared = true

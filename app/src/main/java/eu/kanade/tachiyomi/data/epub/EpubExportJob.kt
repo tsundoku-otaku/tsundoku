@@ -878,9 +878,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                 val ownExtension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
                     .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
                 val declared = mediaTypes[href]?.let(::narrationAudioExtension)
-                val extension = declared?.takeIf { it == "opus" }
+                val extension = declared
                     ?: ownExtension?.takeIf { it.lowercase() in EpubWriter.AUDIO_EXTENSIONS }
-                    ?: declared
                     ?: "mp3".takeIf { ownExtension == null && mediaTypes[href] == null }
                     ?: return@runCatching null
                 if (extension.lowercase() !in EpubWriter.EXPORT_AUDIO_EXTENSIONS) return@runCatching null

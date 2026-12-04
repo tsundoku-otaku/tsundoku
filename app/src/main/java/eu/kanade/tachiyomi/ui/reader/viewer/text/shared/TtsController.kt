@@ -219,6 +219,7 @@ class TtsController(
         val clampedStart = startIndex.coerceIn(0, (ttsChunks.size - 1).coerceAtLeast(0))
         cutChunkIndex = if (firstChunkCut > 0) clampedStart else -1
         cutChunkOffset = firstChunkCut
+        ttsCurrentChunkIndex = clampedStart
         speakChunksFrom(clampedStart, firstChunkCut)
     }
 
@@ -308,8 +309,9 @@ class TtsController(
 
     fun currentCharOffset(): Int? {
         if (ttsChunks.isEmpty()) return null
-        val current = if (ttsPaused) ttsResumeChunkIndex else ttsCurrentChunkIndex
-        return ttsChunkStartOffsets.getOrNull(current.coerceIn(0, ttsChunks.size - 1))
+        val current = (if (ttsPaused) ttsResumeChunkIndex else ttsCurrentChunkIndex).coerceIn(0, ttsChunks.size - 1)
+        val cut = if (current == cutChunkIndex) cutChunkOffset else 0
+        return ttsChunkStartOffsets.getOrNull(current)?.plus(cut)
     }
 
     fun isSpeaking(): Boolean = ttsInitialized && tts?.isSpeaking == true

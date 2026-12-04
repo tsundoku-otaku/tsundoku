@@ -219,7 +219,7 @@ internal class WebViewNarration(
     }
 
     fun playFrom(fragmentId: String) {
-        controller?.seekToFragment(fragmentId)
+        if (controller?.seekToFragment(fragmentId) == false) return
         play()
     }
 

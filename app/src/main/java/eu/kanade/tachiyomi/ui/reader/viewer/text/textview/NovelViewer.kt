@@ -1234,7 +1234,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     private var pendingNarrationChapterId: Long? = null
     private var narrationHandoffJob: Job? = null
-    private var pendingNarrationOffset: Pair<Long, Int>? = null
+    private var pendingNarrationOffset: Triple<Long, Int, Int>? = null
     private var pauseGeneration = 0
 
     private val narration = TextViewNarration(
@@ -1421,7 +1421,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     /** Flips between narration and TTS, continuing a running session from its sentence. Returns the new preference. */
     fun toggleNarrationMode(): Boolean {
         val location = when {
-            narration.sessionActive -> narration.currentLocation
+            narration.sessionActive -> narration.currentLocation ?: narration.pendingLocation
             isTtsActive() -> ttsController.ttsPlaybackChapterId?.let { id ->
                 ttsController.currentCharOffset()?.let { id to it }
             }
@@ -1897,7 +1897,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             val pendingId = narrationTarget?.chapter?.chapter?.id
             if (offset != null && pendingId != null && narrationTarget.isTextSet == false) {
                 cancelNarrationHandoff()
-                pendingNarrationOffset = pendingId to offset
+                pendingNarrationOffset = Triple(pendingId, offset, ttsStartGeneration)
                 return
             }
             startNarration(narrationTarget, offset)
@@ -2350,6 +2350,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val maxChapters = 3
         while (loadedChapters.size > maxChapters && currentChapterIndex > 0) {
             val toRemove = loadedChapters.first()
+            if (narration.sessionActive && toRemove.chapter.chapter.id == narration.requestedChapterId) break
             var removedHeight = toRemove.headerView.height + toRemove.block.container.height
 
             toRemove.separatorView?.let { sep ->
@@ -2542,9 +2543,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             pendingNarrationChapterId = null
             startNarration(loaded, handoff = true)
         }
-        pendingNarrationOffset?.takeIf { it.first == loaded.chapter.chapter.id }?.let { (_, offset) ->
+        pendingNarrationOffset?.takeIf { it.first == loaded.chapter.chapter.id }?.let { (_, offset, generation) ->
             pendingNarrationOffset = null
-            startNarration(loaded, offset)
+            if (generation == ttsStartGeneration && useNarration(loaded)) startNarration(loaded, offset)
         }
 
         val restoresScroll = loaded.chapter.chapter.id == pendingRestoreChapterId

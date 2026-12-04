@@ -194,31 +194,34 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
         """
 
-        const val FRAGMENT_END_FRACTION_JS = """
-            function(id, chapterId) {
+        const val FRAGMENT_TEXT_FRACTION_JS = """
+            function(id, chapterId, atEnd) {
                 var el = ($NARRATION_FRAGMENT_JS)(id, chapterId);
                 var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]') || document.body;
                 var total = root ? root.textContent.length : 0;
                 if (!el || !total) return null;
                 var range = document.createRange();
                 range.setStart(root, 0);
-                range.setEndAfter(el);
+                if (atEnd) range.setEndAfter(el); else range.setEndBefore(el);
                 return Math.min(1, range.toString().length / total);
             }
         """
 
         const val FRAGMENT_TO_PARAGRAPH_JS = """
             function(id, chapterId) {
-                var anchor = ($NARRATION_FRAGMENT_JS)(id, chapterId);
-                if (!anchor && chapterId != null) anchor = ($NARRATION_FRAGMENT_JS)('', chapterId);
+                var root = chapterId == null ? null : ($NARRATION_FRAGMENT_JS)('', chapterId);
+                var anchor = ($NARRATION_FRAGMENT_JS)(id, chapterId) || root;
                 if (!anchor) return null;
                 var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
+                var last = null;
                 for (var i = 0; i < paragraphs.length; i++) {
                     var el = paragraphs[i];
+                    if (root && !root.contains(el)) continue;
+                    last = i;
                     if (el === anchor || el.contains(anchor) || anchor.contains(el) ||
                         (anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) return i;
                 }
-                return null;
+                return last;
             }
         """
 
@@ -1699,11 +1702,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (!narration.sessionActive || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         val chapterId = narration.boundChapterId ?: return
         val par = narration.progress.first
-        val count = narration.overlayParCount
-        if (count <= 0 || lastSavedNarrationPar == (chapterId to par)) return
+        val fragment = narration.currentFragmentId ?: return
+        if (lastSavedNarrationPar == (chapterId to par)) return
         lastSavedNarrationPar = chapterId to par
         val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
-        activity.saveNovelProgress(page, ((par * 100f) / count).toInt().coerceIn(0, 100))
+        evaluateJavascriptSafe("($FRAGMENT_TEXT_FRACTION_JS)(${JSONObject.quote(fragment)}, $chapterId, false);") { raw ->
+            val fraction = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
+            activity.saveNovelProgress(page, (fraction * 100).toInt().coerceIn(0, 100))
+        }
     }
 
     private fun saveTtsProgressForChunk(chunkIndex: Int) {
@@ -2394,7 +2400,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             if (lastFragment.isNullOrEmpty()) {
                 activity.saveNovelProgress(page, 100)
             } else {
-                evaluateJavascriptSafe("($FRAGMENT_END_FRACTION_JS)(${JSONObject.quote(lastFragment)}, $endedId);") { raw ->
+                evaluateJavascriptSafe("($FRAGMENT_TEXT_FRACTION_JS)(${JSONObject.quote(lastFragment)}, $endedId, true);") { raw ->
                     val fraction = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
                     activity.saveNovelProgress(page, (fraction * 100).toInt().coerceIn(0, 100))
                 }
@@ -3825,7 +3831,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var pendingTtsParagraph: Int? = null
     private var pendingTtsResumeStart = false
     private var pendingTtsResumeParagraph: Int? = null
+    private var pendingTtsResumePoint: Pair<Float, Float>? = null
     private var requestedTtsParagraph: Int? = null
+    private var requestedTtsPoint: Pair<Float, Float>? = null
+
+    private fun clearPendingTtsResume() {
+        pendingTtsResumeStart = false
+        pendingTtsResumeParagraph = null
+        pendingTtsResumePoint = null
+    }
 
     // Bumped by every point start and by stopTts, so a JavaScript callback only speaks for its own request.
     private var ttsPointStartGeneration = 0
@@ -3857,6 +3871,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun startTts() {
+        clearPendingTtsResume()
         if (awaitNarrationLookup(retry = ::startTts)) return
         if (narration.useNarration) {
             stopTtsForNarration()
@@ -3973,9 +3988,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsAutoStartOnLoad = false
         pendingTtsPoint = null
         pendingTtsParagraph = null
-        pendingTtsResumeStart = false
-        pendingTtsResumeParagraph = null
+        clearPendingTtsResume()
         requestedTtsParagraph = null
+        requestedTtsPoint = null
         ttsPointStartGeneration++
         // A chapter load in flight still has to finish setting up the reader, so docState stays as is.
         ttsController.stop()
@@ -4015,6 +4030,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused()) {
             pendingTtsResumeStart = true
             pendingTtsResumeParagraph = requestedTtsParagraph
+            pendingTtsResumePoint = requestedTtsPoint.takeIf { requestedTtsParagraph == null }
             pendingTtsAutoStartOnLoad = false
         }
         ttsController.pause()
@@ -4027,10 +4043,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         if (pendingTtsResumeStart) {
-            pendingTtsResumeStart = false
             val paragraph = pendingTtsResumeParagraph
-            pendingTtsResumeParagraph = null
-            if (paragraph != null) readFromPoint(null, null, paragraph) else startTts()
+            val point = pendingTtsResumePoint
+            clearPendingTtsResume()
+            when {
+                paragraph != null -> readFromPoint(null, null, paragraph)
+                point != null -> readFromPoint(point.first, point.second)
+                else -> startTts()
+            }
             return
         }
         ttsController.resume()
@@ -4161,6 +4181,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun readFromPoint(x: Float?, y: Float?, paragraph: Int? = null, pointChapterId: Long? = null) {
         val generation = ++ttsPointStartGeneration
+        clearPendingTtsResume()
+        requestedTtsPoint = if (x != null && y != null) x to y else null
         if (!webChapterContentReady && preferences.novelNarrationPreferred.get()) {
             // The loading chapter's overlay decides between narration and TTS once it is rendered.
             pendingTtsPoint = if (x != null && y != null) x to y else null
@@ -4222,26 +4244,22 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
-        evaluateJavascriptSafe("($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)});") { raw ->
+        requestedTtsParagraph = paragraphIndex
+        val extraction = TTS_TEXT_EXTRACTION_JS.trim().removeSuffix(";")
+        val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)}), text: $extraction });"
+        evaluateJavascriptSafe(script) { raw ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
-            val paragraphChapterId = unescapeJsResult(raw).toLongOrNull()
+            requestedTtsParagraph = null
+            requestedTtsPoint = null
+            val json = runCatching { JSONObject(unescapeJsResult(raw)) }.getOrNull()
+            val paragraphChapterId = json?.optString("chapter")?.toLongOrNull()
             val paragraphChapterIndex = loadedChapters.indexOfFirst { it.chapter.id == paragraphChapterId }
-            val context = if (paragraphChapterIndex >= 0) {
+            val (chapterIdx, chapterId) = if (paragraphChapterIndex >= 0) {
                 paragraphChapterIndex to paragraphChapterId
             } else {
                 getTtsChapterContext()
             }
-            speakFromParagraph(paragraphIndex, generation, context)
-        }
-    }
-
-    private fun speakFromParagraph(paragraphIndex: Int, generation: Int, context: Pair<Int, Long?>) {
-        val (chapterIdx, chapterId) = context
-        requestedTtsParagraph = paragraphIndex
-        evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
-            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
-            requestedTtsParagraph = null
-            val text = unescapeJsResult(result)
+            val text = json?.optString("text").orEmpty()
 
             if (text.isNotBlank() && text != "null") {
                 ttsController.ttsViewportParagraphIndex = paragraphIndex.coerceAtLeast(0)

@@ -31,7 +31,7 @@
 
     if (window.__tsundokuNarration) return;
 
-    var state = { el: null, cls: null };
+    var state = { el: null, added: [] };
     // Also set on the narrated element: the reader theme clears paragraph backgrounds except under this class.
     var MARK = 'tsundoku-narration-active';
 
@@ -48,10 +48,10 @@
 
     function clear() {
         if (state.el) {
-            if (state.cls) state.el.classList.remove(state.cls);
-            state.el.classList.remove(MARK);
+            for (var i = 0; i < state.added.length; i++) state.el.classList.remove(state.added[i]);
         }
         state.el = null;
+        state.added = [];
     }
 
     function chapterRoot(chapterId) {
@@ -74,9 +74,10 @@
             var el = id ? find(id, chapterId) : chapterRoot(chapterId);
             if (!el) return;
             ensureStyle(cls);
-            el.classList.add(cls, MARK);
+            var added = [cls, MARK].filter(function (c) { return !el.classList.contains(c); });
+            for (var i = 0; i < added.length; i++) el.classList.add(added[i]);
             state.el = el;
-            state.cls = cls;
+            state.added = added;
             if (!keepInView || !id) return;
             if (T.runtime.pagingEnabled && window.__tdPagedGoToElement) {
                 window.__tdPagedGoToElement(el);

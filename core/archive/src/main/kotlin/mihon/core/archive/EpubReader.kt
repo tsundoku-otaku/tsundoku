@@ -164,14 +164,15 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val packageDir = getParentDirectory(packageHref)
         val opf = getPackageDocument(packageHref)
         val spineIds = opf.select("spine > itemref").mapTo(HashSet()) { it.attr("idref") }
-        val entries by lazy { entryNames() }
         val mediaTypes by lazy { getManifestMediaTypes() }
         return opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }.any { item ->
             val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
             runCatching { getMediaOverlay(documentPath) }.getOrNull()
-                ?.pars?.any {
-                    it.audioHref in entries && isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref])
-                } == true
+                ?.pars
+                ?.filter { isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref]) }
+                ?.mapTo(HashSet()) { it.audioHref }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { hrefs -> reader.useEntries { entries -> entries.any { it.name in hrefs } } } == true
         }
     }
 

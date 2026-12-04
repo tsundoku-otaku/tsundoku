@@ -39,6 +39,11 @@ internal class TextViewNarration(
 
     var requestedChapterId: Long? = null
         private set
+
+    private var requestedOffset: Int? = null
+
+    val pendingLocation: Pair<Long, Int>?
+        get() = requestedChapterId?.let { id -> requestedOffset?.let { id to it } }
     private var parTexts: List<String?> = emptyList()
     private var parRanges: List<IntRange?>? = null
     private var playToken = 0
@@ -99,12 +104,13 @@ internal class TextViewNarration(
     fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null, keepPause: Boolean = false) {
         val token = ++playToken
         requestedChapterId = chapterId
+        requestedOffset = startOffset
         val bound = controller
         if (bound != null && boundChapterId == chapterId) {
             switching = false
             pausedBeforeLoad = false
             sessionActive = true
-            startOffset?.let { parAt(it) }?.let(bound::seekToPar)
+            if (startOffset?.let { parAt(it) }?.let(bound::seekToPar) == false) return
             bound.play()
             host.onSessionChanged()
             return
@@ -245,7 +251,7 @@ internal class TextViewNarration(
         override fun onParChanged(parIndex: Int, par: Par) {
             if (!sessionActive) return
             val chapterId = boundChapterId ?: return
-            ranges()?.getOrNull(parIndex)?.let { host.highlight(chapterId, it) }
+            ranges()?.getOrNull(parIndex)?.let { host.highlight(chapterId, it) } ?: host.clearHighlight()
             host.onSessionChanged()
         }
 

@@ -129,6 +129,7 @@ class NarrationController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!isActive) return@launch
                 logcat(LogPriority.ERROR, e) { "Narration audio extraction failed" }
                 audioSource.release()
                 callbacks.onError(e)
@@ -177,6 +178,7 @@ class NarrationController(
                     }
             } catch (e: Exception) {
                 created?.release()
+                if (!isActive) return@launch
                 audioSource.release()
                 logcat(LogPriority.ERROR, e) { "Narration player setup failed" }
                 callbacks.onError(e)
@@ -232,26 +234,27 @@ class NarrationController(
         audioSource.release()
     }
 
-    fun seekToPar(parIndex: Int) {
+    fun seekToPar(parIndex: Int): Boolean {
         requestCount++
         val timeline = timeline ?: run {
             lastOverlay?.pars?.indices?.takeIf { !it.isEmpty() }?.let { startParWhenLoaded = parIndex.coerceIn(it) }
-            return
+            return true
         }
         val target = parIndex.coerceIn(timeline.pars.indices)
         val loaded = player
         if (loaded == null) {
             startParWhenLoaded = target
-            return
+            return true
         }
         val failure = failureAtEnd
         if (failure != null && parIndex >= timeline.pars.size) {
             failAt(failure, parIndex)
-            return
+            return false
         }
         val (segment, position) = timeline.seekTarget(target)
         loaded.seekTo(segment, position)
         publishPar(target)
+        return true
     }
 
     fun step(delta: Int, skipSkippable: Boolean = false) {
@@ -260,8 +263,9 @@ class NarrationController(
         timeline.step(from, delta, skipSkippable)?.let(::seekToPar)
     }
 
-    fun seekToFragment(fragmentId: String) {
-        timeline?.parOfFragment(fragmentId)?.let(::seekToPar)
+    fun seekToFragment(fragmentId: String): Boolean {
+        val index = lastOverlay?.pars?.indexOfFirst { it.fragmentId == fragmentId }?.takeIf { it >= 0 } ?: return true
+        return seekToPar(index)
     }
 
     fun setRate(value: Float) {
