@@ -1829,6 +1829,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: Chapter $chapterId already loaded, skipping" }
             val index = chapterQueue.indexOf(chapterId)
             if (index >= 0) {
+                if (index != currentChapterIndex && narration.sessionActive && chapterId != narration.boundChapterId &&
+                    !narration.handoffArmed
+                ) {
+                    narration.stop()
+                }
                 currentChapterIndex = index
             }
             releasePagedChapterSwitchIfPending()
@@ -4155,7 +4160,21 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
-        val (chapterIdx, chapterId) = getTtsChapterContext()
+        evaluateJavascriptSafe("($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)});") { raw ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            val paragraphChapterId = unescapeJsResult(raw).toLongOrNull()
+            val paragraphChapterIndex = loadedChapters.indexOfFirst { it.chapter.id == paragraphChapterId }
+            val context = if (paragraphChapterIndex >= 0) {
+                paragraphChapterIndex to paragraphChapterId
+            } else {
+                getTtsChapterContext()
+            }
+            speakFromParagraph(paragraphIndex, generation, context)
+        }
+    }
+
+    private fun speakFromParagraph(paragraphIndex: Int, generation: Int, context: Pair<Int, Long?>) {
+        val (chapterIdx, chapterId) = context
         evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
             val text = unescapeJsResult(result)

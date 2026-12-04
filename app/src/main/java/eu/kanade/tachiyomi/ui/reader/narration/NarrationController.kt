@@ -48,6 +48,7 @@ class NarrationController(
     private var playWhenLoaded = false
     private var startParWhenLoaded: Int? = null
     private var lastOverlay: MediaOverlay? = null
+    private var failureAtEnd: Exception? = null
 
     var currentPar: Int = -1
         private set
@@ -66,7 +67,7 @@ class NarrationController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED) callbacks.onEnded()
+            if (playbackState == Player.STATE_ENDED) failureAtEnd?.let(callbacks::onError) ?: callbacks.onEnded()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = publishPosition()
@@ -97,12 +98,24 @@ class NarrationController(
         this.timeline = timeline
 
         loadJob = scope.launch {
+            var laterFailure: Exception? = null
             val items = try {
                 withContext(Dispatchers.IO) {
-                    timeline.segments.indices.map { index ->
+                    val built = ArrayList<MediaItem>()
+                    for (index in timeline.segments.indices) {
                         ensureActive()
-                        mediaItem(timeline, index) { isActive }
+                        try {
+                            built += mediaItem(timeline, index) { isActive }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (built.isEmpty()) throw e
+                            logcat(LogPriority.ERROR, e) { "Narration audio extraction failed at segment $index" }
+                            laterFailure = e
+                            break
+                        }
                     }
+                    built
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -111,8 +124,15 @@ class NarrationController(
                 callbacks.onError(e)
                 return@launch
             }
+            val playable = if (items.size < timeline.segments.size) {
+                NarrationTimeline(timeline.pars.subList(0, timeline.segments[items.size].firstPar))
+            } else {
+                timeline
+            }
+            this@NarrationController.timeline = playable
+            failureAtEnd = laterFailure
 
-            val start = startParWhenLoaded ?: 0
+            val start = (startParWhenLoaded ?: 0).coerceIn(playable.pars.indices)
             startParWhenLoaded = null
             // MP3s without a seek table are otherwise unseekable, so a clip starting past 0 could not play.
             val extractors = DefaultExtractorsFactory()
@@ -135,7 +155,7 @@ class NarrationController(
                         addListener(playerListener)
                         setMediaItems(items)
                         playbackParameters = PlaybackParameters(rate)
-                        val (segment, position) = timeline.seekTarget(start)
+                        val (segment, position) = playable.seekTarget(start)
                         seekTo(segment, position)
                         prepare()
                     }
@@ -227,6 +247,7 @@ class NarrationController(
         timeline = null
         startParWhenLoaded = null
         currentPar = -1
+        failureAtEnd = null
         audioSource.release()
     }
 

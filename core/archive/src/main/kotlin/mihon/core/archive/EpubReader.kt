@@ -153,7 +153,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         return opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }.any { item ->
             val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
             runCatching { getMediaOverlay(documentPath) }.getOrNull()
-                ?.pars?.any { it.audioHref in entries } == true
+                ?.pars?.any { it.audioHref in entries && isSupportedNarrationAudio(it.audioHref) } == true
         }
     }
 
@@ -477,6 +477,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 if (imageSrc.isBlank()) return@forEach
 
                 val imgElement = Element("img")
+                svg.id().ifEmpty { svgImage.id() }.takeIf { it.isNotEmpty() }?.let { imgElement.attr("id", it) }
                 imgElement.attr("src", imageSrc)
                 imgElement.attr("style", "max-width:100%;height:auto;")
                 svg.replaceWith(imgElement)

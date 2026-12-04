@@ -437,6 +437,7 @@ $spineItems
                 .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }
                 .filter { narration.audio.getValue(it.audioHref).extension.lowercase() in AUDIO_EXTENSIONS }
                 .filter { par -> narration.audioDurationsMs[par.audioHref]?.let { par.clipBeginMs < it } ?: true }
+                .filter { par -> par.clipEndMs >= 0 || par.audioHref in narration.audioDurationsMs }
                 .filter { par ->
                     par.fragmentId.isNotEmpty() ||
                         documentParOwners.getOrPut(
@@ -452,7 +453,7 @@ $spineItems
             val chapterDuration = pars.sumOf { par ->
                 val fileEnd = narration.audioDurationsMs[par.audioHref]
                 val end = when {
-                    par.clipEndMs < 0 -> fileEnd ?: return@forEachIndexed
+                    par.clipEndMs < 0 -> fileEnd ?: 0L
                     fileEnd != null -> minOf(par.clipEndMs, fileEnd)
                     else -> par.clipEndMs
                 }

@@ -36,7 +36,12 @@ private val SKIPPABLE_TYPES = setOf(
 
 private val CLOCK_UNITS = listOf("ms" to 1L, "min" to 60_000L, "h" to 3_600_000L, "s" to 1_000L)
 private val CLOCK_INTEGER = Regex("[0-9]{1,15}")
-private val CLOCK_NUMBER = Regex("[0-9]{1,15}([.][0-9]{1,9})?")
+private val CLOCK_NUMBER = Regex("[0-9]{1,15}([.][0-9]+)?")
+
+private fun clockDecimal(text: String): BigDecimal {
+    val fraction = text.substringAfter('.', "").take(9)
+    return BigDecimal(if (fraction.isEmpty()) text.substringBefore('.') else "${text.substringBefore('.')}.$fraction")
+}
 
 /** Parses a SMIL clock value (`hh:mm:ss.fff`, `mm:ss`, `12.5s`, `1500ms`, `2min`, `1h`, `npt=`) into ms. */
 fun parseClockValue(raw: String?): Long? {
@@ -48,7 +53,7 @@ fun parseClockValue(raw: String?): Long? {
             val parts = value.split(':')
             if (parts.size !in 2..3) return null
             if (!CLOCK_NUMBER.matches(parts.last()) || parts.dropLast(1).any { !CLOCK_INTEGER.matches(it) }) return null
-            val seconds = BigDecimal(parts.last())
+            val seconds = clockDecimal(parts.last())
             val minutes = parts[parts.size - 2].toLong()
             val hours = if (parts.size == 3) parts[0].toLong() else 0L
             if (seconds >= BigDecimal(60) || (minutes > 59 && parts.size == 3)) return null
@@ -68,7 +73,7 @@ fun parseClockValue(raw: String?): Long? {
             }
         }
         if (!CLOCK_NUMBER.matches(value)) return null
-        val number = BigDecimal(value)
+        val number = clockDecimal(value)
         return number.multiply(BigDecimal(factor)).setScale(0, RoundingMode.HALF_UP).longValueExact()
     } catch (_: NumberFormatException) {
         return null
@@ -123,6 +128,11 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
     }
 
     return raw
+}
+
+fun isSupportedNarrationAudio(href: String): Boolean {
+    val name = href.substringAfterLast('/').substringAfterLast('\\')
+    return '.' !in name || name.substringAfterLast('.').lowercase() in EpubWriter.AUDIO_EXTENSIONS
 }
 
 /** Reads a global (non-refining) `<meta property="[property]">` value from an OPF document. */

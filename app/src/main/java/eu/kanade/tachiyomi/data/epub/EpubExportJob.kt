@@ -38,6 +38,7 @@ import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
 import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -752,7 +753,12 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val novelDirName = pathParts[0]
         val epubFileName = pathParts[1]
 
-        val novelEntry = localNovelFileSystem.getBaseDirectory()?.findFile(novelDirName) ?: return null
+        val baseDir = localNovelFileSystem.getBaseDirectory() ?: return null
+        val novelEntry = baseDir.findFile(novelDirName)
+            ?: baseDir.listFiles().orEmpty().firstOrNull {
+                !it.isDirectory && it.nameWithoutExtension.orEmpty().equals(novelDirName, ignoreCase = true)
+            }
+            ?: return null
         // A single-file novel's chapters name the file itself as both parts of the key.
         val epubFile = (if (novelEntry.isFile) novelEntry else novelEntry.findFile(epubFileName)) ?: return null
 

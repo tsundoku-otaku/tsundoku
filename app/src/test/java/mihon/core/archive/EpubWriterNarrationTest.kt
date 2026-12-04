@@ -258,4 +258,22 @@ class EpubWriterNarrationTest {
         assertNull(entries["OEBPS/smil/chapter0000.smil"])
         assertTrue(entries.keys.none { it.startsWith("OEBPS/audio/") })
     }
+
+    @Test
+    fun `bounded pars survive an open ended par without a known audio length`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration(
+            "hl",
+            null,
+            listOf(par("p1", "x", 0, 1000), par("p2", "x", 1000, -1)),
+            mapOf("x" to a),
+        )
+
+        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p1">a</p><p id="p2">b</p>""", narration = narration)))
+
+        val smil = entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString()
+        assertTrue("#p1" in smil)
+        assertFalse("#p2" in smil)
+        assertTrue("""<meta property="media:duration">0:00:01.000</meta>""" in entries.getValue("OEBPS/content.opf").decodeToString())
+    }
 }

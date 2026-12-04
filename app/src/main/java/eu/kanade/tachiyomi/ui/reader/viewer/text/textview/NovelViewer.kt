@@ -1233,6 +1233,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     // endregion
 
     private var pendingNarrationChapterId: Long? = null
+    private var narrationHandoffJob: Job? = null
+    private var pauseGeneration = 0
 
     private val narration = TextViewNarration(
         context = activity,
@@ -1348,7 +1350,14 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     private fun handoffNarrationToNextChapter(endedChapterId: Long) {
         loadedChapters.firstOrNull { it.chapter.chapter.id == endedChapterId }?.chapter?.pages?.firstOrNull()
-            ?.let { activity.saveNovelProgress(it, 100) }
+            ?.let { page ->
+                if (currentPage?.chapter === page.chapter) {
+                    progressSaveJob?.cancel()
+                    pendingSave = null
+                    lastSavedProgress = 1f
+                }
+                activity.saveNovelProgress(page, 100)
+            }
         if (!preferences.novelTtsAutoNextChapter.get()) {
             narration.stop()
             return
@@ -1366,7 +1375,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         pendingNarrationChapterId = next.chapter.id
-        scope.launch { activity.loadNextChapterForTtsHandoff() }
+        narrationHandoffJob = activity.loadNextChapterForTtsHandoff()
     }
 
     private fun isNarrationBlocked(): Boolean = activity.isTranslationEnabled()
@@ -1388,7 +1397,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             return false
         }
         val generation = ttsStartGeneration
-        narration.afterLookup(url) { if (generation == ttsStartGeneration) retry() }
+        val pauses = pauseGeneration
+        narration.afterLookup(url) { if (generation == ttsStartGeneration && pauses == pauseGeneration) retry() }
         return true
     }
 
@@ -1729,6 +1739,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsAlignToSentence = null
         pendingTtsHandoffAfterPrefetch = false
         pendingNarrationChapterId = null
+        narrationHandoffJob?.cancel()
+        narrationHandoffJob = null
         ttsStartGeneration++
         handoffState = TtsHandoffState.Idle
         if (narration.sessionActive) narration.stop()
@@ -1753,6 +1765,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         logcat(LogPriority.DEBUG) {
             "TTS: pauseTts called ts=${System.currentTimeMillis()} ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}"
         }
+        pauseGeneration++
         if (narration.sessionActive) {
             narration.pause()
             return

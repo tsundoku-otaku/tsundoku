@@ -1907,12 +1907,10 @@ class ReaderActivity : BaseActivity() {
      * has set pendingTtsAutoStart and needs it to survive the chapter swap so playback
      * resumes; [loadNextChapter] would clear it via [stopNovelTtsForManualNav].
      */
-    internal fun loadNextChapterForTtsHandoff() {
-        loadNextChapterInternal()
-    }
+    internal fun loadNextChapterForTtsHandoff(): Job = loadNextChapterInternal()
 
-    private fun loadNextChapterInternal() {
-        lifecycleScope.launch {
+    private fun loadNextChapterInternal(): Job {
+        return lifecycleScope.launch {
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 // Don't drop this navigation silently - a paged-mode edge-crossing swipe (or the
                 // toolbar button) racing an in-flight adjacent-chapter load (e.g. TTS auto-play's

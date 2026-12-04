@@ -73,6 +73,8 @@ class MediaOverlayTest {
             "npt=0:00:03" to 3000L,
             "  7s " to 7000L,
             "0" to 0L,
+            "1.0000000000s" to 1000L,
+            "0:00:01.25000000000000000000" to 1250L,
         )
         table.forEach { (raw, expected) -> assertEquals(expected, parseClockValue(raw), raw) }
     }

@@ -19,6 +19,7 @@ import mihon.core.archive.EpubReader
 import mihon.core.archive.MediaOverlay
 import mihon.core.archive.archiveReader
 import mihon.core.archive.epubReader
+import mihon.core.archive.isSupportedNarrationAudio
 import nl.adaptivity.xmlutil.core.AndroidXmlReader
 import nl.adaptivity.xmlutil.serialization.XML
 import org.jsoup.Jsoup
@@ -549,7 +550,10 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         return file.epubReader(context).use { epub ->
             val overlay = epub.getMediaOverlay(entryPath) ?: return@use null
             val entries = epub.entryNames()
-            var pars = overlay.pars.filter { it.textHref == overlay.documentPath && it.audioHref in entries }
+            var pars = overlay.pars.filter {
+                it.textHref == overlay.documentPath && it.audioHref in entries &&
+                    isSupportedNarrationAudio(it.audioHref)
+            }
             if ('#' in chapterHref) {
                 // When the file is split into several chapters, only the rendered section is narrated.
                 val renderedIds = Jsoup.parse(epub.getChapterContent(chapterHref))
