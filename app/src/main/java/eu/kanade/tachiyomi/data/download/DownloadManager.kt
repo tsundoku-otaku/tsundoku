@@ -364,7 +364,7 @@ class DownloadManager(
         val deleted = fromSource.filter { manga ->
             try {
                 val dir = dirsByName[provider.getMangaDirName(manga.title)]
-                if (dir != null) dir.delete() else cache.getDownloadCount(manga) == 0
+                if (dir != null) dir.delete() else cache.awaitReady() && cache.getDownloadCount(manga) == 0
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to delete download folder for ${manga.title}" }
                 false

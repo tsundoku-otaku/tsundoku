@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.removeCovers
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -829,14 +830,12 @@ class DuplicateDetectionViewModel(
     // Selection changes made while a bulk action runs; the action leaves those IDs as the user set them.
     private val bulkActionMutex = Mutex()
     private val touchedDuringBulk: MutableSet<Long> = ConcurrentHashMap.newKeySet()
-
-    @Volatile
-    private var bulkActionActive = false
+    private val pendingBulkActions = AtomicInteger(0)
 
     private inline fun updateState(transform: (State) -> State) {
         mutableState.update { old ->
             transform(old).also { new ->
-                if (bulkActionActive && new.selection !== old.selection) {
+                if (pendingBulkActions.get() > 0 && new.selection !== old.selection) {
                     touchedDuringBulk += (old.selection - new.selection) + (new.selection - old.selection)
                 }
             }
@@ -847,15 +846,17 @@ class DuplicateDetectionViewModel(
     private suspend fun <T> runBulkAction(
         ids: List<Long>,
         block: suspend (List<Long>) -> Pair<T, Set<Long>>,
-    ): T = bulkActionMutex.withLock {
-        touchedDuringBulk.clear()
-        bulkActionActive = true
+    ): T {
+        // Tracking spans queued actions too, so a change made while one waits is not undone by it.
+        if (pendingBulkActions.getAndIncrement() == 0) touchedDuringBulk.clear()
         try {
-            val (result, done) = block(ids)
-            mutableState.update { it.copy(selection = it.selection - (done - touchedDuringBulk)) }
-            result
+            return bulkActionMutex.withLock {
+                val (result, done) = block(ids)
+                mutableState.update { it.copy(selection = it.selection - (done - touchedDuringBulk)) }
+                result
+            }
         } finally {
-            bulkActionActive = false
+            pendingBulkActions.decrementAndGet()
         }
     }
 
@@ -1238,7 +1239,11 @@ class DuplicateDetectionViewModel(
                 selectedManga.forEach { manga ->
                     try {
                         val source = sourceManager.get(manga.source) ?: run {
-                            failedIds += manga.id
+                            if (!downloadManager.awaitDownloadCacheReady() ||
+                                downloadManager.getDownloadCount(manga) > 0
+                            ) {
+                                failedIds += manga.id
+                            }
                             return@forEach
                         }
                         if (!downloadManager.deleteMangas(listOf(manga), source)) failedIds += manga.id
