@@ -550,9 +550,10 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         return file.epubReader(context).use { epub ->
             val overlay = epub.getMediaOverlay(entryPath) ?: return@use null
             val entries = epub.entryNames()
+            val mediaTypes by lazy { epub.getManifestMediaTypes() }
             var pars = overlay.pars.filter {
                 it.textHref == overlay.documentPath && it.audioHref in entries &&
-                    isSupportedNarrationAudio(it.audioHref)
+                    isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref])
             }
             if ('#' in chapterHref) {
                 // When the file is split into several chapters, only the rendered section is narrated.
@@ -563,7 +564,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             }
             val firstChapterHref = epub.getNormalizedTableOfContents()
                 .firstOrNull { it.href.substringBefore('#').trim() == entryPath }?.href?.trim()
-            if (firstChapterHref != null && firstChapterHref != chapterHref) {
+            if ('#' in chapterHref && firstChapterHref != null && firstChapterHref != chapterHref) {
                 pars = pars.filter { it.fragmentId.isNotEmpty() }
             }
             overlay.copy(pars = pars)

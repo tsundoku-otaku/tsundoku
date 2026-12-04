@@ -140,13 +140,14 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
     fun getEntry(entryName: String): ArchiveEntry? = reader.getEntry(entryName)
 
-    fun getManifestMediaType(entryPath: String): String? {
+    fun openEntry(entryName: String): Pair<ArchiveEntry, InputStream>? = reader.openEntry(entryName)
+
+    fun getManifestMediaTypes(): Map<String, String> {
         val packageHref = getPackageHref()
         val packageDir = getParentDirectory(packageHref)
         return getPackageDocument(packageHref).select("manifest > item")
-            .firstOrNull { resolveZipPath(packageDir, urlDecodePath(it.attr("href"))) == entryPath }
-            ?.attr("media-type")
-            ?.takeIf { it.isNotBlank() }
+            .filter { it.attr("media-type").isNotBlank() }
+            .associate { resolveZipPath(packageDir, urlDecodePath(it.attr("href"))) to it.attr("media-type") }
     }
 
     /** Names of all entries in the archive. */
@@ -159,10 +160,13 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val opf = getPackageDocument(packageHref)
         val spineIds = opf.select("spine > itemref").mapTo(HashSet()) { it.attr("idref") }
         val entries by lazy { entryNames() }
+        val mediaTypes by lazy { getManifestMediaTypes() }
         return opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }.any { item ->
             val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
             runCatching { getMediaOverlay(documentPath) }.getOrNull()
-                ?.pars?.any { it.audioHref in entries && isSupportedNarrationAudio(it.audioHref) } == true
+                ?.pars?.any {
+                    it.audioHref in entries && isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref])
+                } == true
         }
     }
 
@@ -596,8 +600,9 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                     val inner = body.html()
                     when {
                         inner.isBlank() -> document.outerHtml()
-                        body.id().isEmpty() -> inner
-                        else -> Element("div").attr("id", body.id()).html(inner).outerHtml()
+                        else -> listOfNotNull(body.id(), document.selectFirst("html")?.id())
+                            .filter { it.isNotEmpty() }
+                            .fold(inner) { html, id -> Element("div").attr("id", id).html(html).outerHtml() }
                     }
                 }
                 else -> document.outerHtml()

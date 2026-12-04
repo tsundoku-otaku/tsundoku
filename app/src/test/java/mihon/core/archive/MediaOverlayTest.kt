@@ -350,4 +350,13 @@ class MediaOverlayTest {
 
         assertEquals(listOf("p2"), overlay(opf, smil)!!.pars.map { it.fragmentId })
     }
+
+    @Test
+    fun `audio support follows the extension or the declared media type`() {
+        assertTrue(isSupportedNarrationAudio("OEBPS/audio/a.mp3"))
+        assertTrue(isSupportedNarrationAudio("OEBPS/audio/track"))
+        assertFalse(isSupportedNarrationAudio("OEBPS/audio/a.bin"))
+        assertTrue(isSupportedNarrationAudio("OEBPS/audio/a.bin", "audio/mpeg"))
+        assertFalse(isSupportedNarrationAudio("OEBPS/audio/a.bin", "application/octet-stream"))
+    }
 }

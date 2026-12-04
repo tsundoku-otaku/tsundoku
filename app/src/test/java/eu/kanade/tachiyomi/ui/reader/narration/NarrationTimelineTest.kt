@@ -118,4 +118,13 @@ class NarrationTimelineTest {
 
         assertEquals(2000L, t.clipEndMs(0))
     }
+
+    @Test
+    fun `pars sharing a start map to the first of them`() {
+        val t = NarrationTimeline(listOf(par("p1", "a.mp3", 0, -1), par("p2", "a.mp3", 0, -1), par("p3", "a.mp3", 2000, -1)))
+
+        assertEquals(0, t.parAt(0, 500))
+        assertEquals(0 to 0L, t.seekTarget(1))
+        assertEquals(2, t.parAt(0, 2500))
+    }
 }

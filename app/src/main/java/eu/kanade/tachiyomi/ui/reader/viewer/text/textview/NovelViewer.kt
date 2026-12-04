@@ -1351,6 +1351,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     private fun cancelNarrationHandoff() {
         pendingNarrationChapterId = null
+        activity.cancelHandoffNavigation()
         narrationHandoffJob?.cancel()
         narrationHandoffJob = null
     }

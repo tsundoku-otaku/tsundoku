@@ -162,6 +162,7 @@ class NarrationController(
                         true,
                     )
                     .setHandleAudioBecomingNoisy(true)
+                    .setWakeMode(C.WAKE_MODE_LOCAL)
                     .build()
                     .also { created = it }
                     .apply {
@@ -217,6 +218,12 @@ class NarrationController(
     fun pause() {
         playWhenLoaded = false
         player?.pause()
+    }
+
+    fun cancelLoad() {
+        if (loadJob?.isActive != true) return
+        loadJob?.cancel()
+        playWhenLoaded = false
     }
 
     fun seekToPar(parIndex: Int) {
@@ -289,7 +296,14 @@ class NarrationController(
         val exo = player ?: return
         val timeline = timeline ?: return
         val segment = exo.currentMediaItemIndex.takeIf { it in timeline.segments.indices } ?: return
-        publishPar(timeline.parAt(segment, exo.currentPosition))
+        val par = timeline.parAt(segment, exo.currentPosition)
+        val current = timeline.pars.getOrNull(currentPar)
+        if (current != null && current.clipBeginMs == timeline.pars[par].clipBeginMs &&
+            timeline.segmentOfPar(currentPar) == segment
+        ) {
+            return
+        }
+        publishPar(par)
     }
 
     private fun publishPar(parIndex: Int) {

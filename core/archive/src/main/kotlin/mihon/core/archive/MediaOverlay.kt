@@ -130,9 +130,20 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
     return raw
 }
 
-fun isSupportedNarrationAudio(href: String): Boolean {
+fun isSupportedNarrationAudio(href: String, mediaType: String? = null): Boolean {
     val name = href.substringAfterLast('/').substringAfterLast('\\')
-    return '.' !in name || name.substringAfterLast('.').lowercase() in EpubWriter.AUDIO_EXTENSIONS
+    if ('.' !in name || name.substringAfterLast('.').lowercase() in EpubWriter.AUDIO_EXTENSIONS) return true
+    return mediaType?.let(::narrationAudioExtension) != null
+}
+
+fun narrationAudioExtension(mediaType: String): String? = when (mediaType.substringBefore(';').trim().lowercase()) {
+    "audio/mpeg", "audio/mp3" -> "mp3"
+    "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
+    "audio/aac" -> "aac"
+    "audio/ogg" -> "ogg"
+    "audio/opus" -> "opus"
+    "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
+    else -> null
 }
 
 /** Reads a global (non-refining) `<meta property="[property]">` value from an OPF document. */

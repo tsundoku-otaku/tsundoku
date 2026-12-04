@@ -36,6 +36,7 @@ import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
+import mihon.core.archive.narrationAudioExtension
 import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.nameWithoutExtension
@@ -868,21 +869,22 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         if (pars.isEmpty()) return null
 
         audioDir.mkdirs()
+        val mediaTypes by lazy { localContext.reader.getManifestMediaTypes() }
         val audio = linkedMapOf<String, File>()
         for (href in pars.map { it.audioHref }.distinct()) {
             val cacheKey = "${localContext.key}|$href"
             if (cacheKey in failed) continue
             val file = extracted[cacheKey] ?: runCatching {
-                val extension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
+                val ownExtension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
                     .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
-                    ?: localContext.reader.getManifestMediaType(href)?.let(::audioExtensionFor)
-                    ?: "mp3"
-                if (extension.lowercase() !in EpubWriter.AUDIO_EXTENSIONS) return@runCatching null
+                val extension = ownExtension?.takeIf { it.lowercase() in EpubWriter.AUDIO_EXTENSIONS }
+                    ?: mediaTypes[href]?.let(::narrationAudioExtension)
+                    ?: "mp3".takeIf { ownExtension == null && mediaTypes[href] == null }
+                    ?: return@runCatching null
                 val target = File(audioDir, "${extracted.size}.$extension")
-                val expected = localContext.reader.getEntry(href)?.size ?: -1L
-                localContext.reader.getInputStream(href)?.use { input ->
-                    target.outputStream().use { input.copyLimited(it) }
-                } ?: return@runCatching null
+                val (entry, input) = localContext.reader.openEntry(href) ?: return@runCatching null
+                val expected = entry.size
+                input.use { target.outputStream().use { out -> it.copyLimited(out) } }
                 if (expected >= 0 && target.length() != expected) {
                     target.delete()
                     error("Truncated narration audio $href: ${target.length()} of $expected bytes")
@@ -916,18 +918,6 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             audio = audio,
             audioDurationsMs = durations,
         )
-    }
-
-    private fun audioExtensionFor(mediaType: String): String {
-        return when (mediaType.substringBefore(';').trim().lowercase()) {
-            "audio/mpeg", "audio/mp3" -> "mp3"
-            "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
-            "audio/aac" -> "aac"
-            "audio/ogg" -> "ogg"
-            "audio/opus" -> "opus"
-            "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
-            else -> "unsupported"
-        }
     }
 
     private fun audioDurationMs(file: File): Long? {

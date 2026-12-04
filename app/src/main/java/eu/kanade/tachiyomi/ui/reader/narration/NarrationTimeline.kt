@@ -55,6 +55,7 @@ class NarrationTimeline(val pars: List<Par>) {
             val mid = (low + high + 1) ushr 1
             if (pars[mid].clipBeginMs <= filePositionMs) low = mid else high = mid - 1
         }
+        while (low > segment.firstPar && pars[low - 1].clipBeginMs == pars[low].clipBeginMs) low--
         return low
     }
 

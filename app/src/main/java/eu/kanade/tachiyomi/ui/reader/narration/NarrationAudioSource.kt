@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.narration
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import mihon.core.archive.ArchiveReader
@@ -9,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -29,7 +31,7 @@ class EpubNarrationAudioSource(
     // A replaced EPUB at the same URI gets its own folder, so its audio is never mixed with the old one's.
     private val cacheDir: File by lazy {
         val version = DocumentFile.fromSingleUri(context, epubUri)?.let { "${it.length()}:${it.lastModified()}" }.orEmpty()
-        File(context.cacheDir, "$CACHE_DIR/${sha1("$epubUri|$version")}")
+        File(context.cacheDir, "$CACHE_DIR/${sha1("$epubUri|$version|${fingerprint()}")}")
     }
 
     override fun fileFor(audioHref: String, isActive: () -> Boolean): File {
@@ -60,10 +62,12 @@ class EpubNarrationAudioSource(
                     ?: error("Cannot open $epubUri")
                 descriptor.use {
                     ArchiveReader(it).use { reader ->
-                        val expected = reader.getEntry(audioHref)?.size ?: -1L
-                        if (expected > MAX_AUDIO_BYTES) throw IOException("Audio entry $audioHref is too large")
-                        val input = reader.getInputStream(audioHref) ?: error("Missing audio entry $audioHref")
-                        input.use { stream -> partial.outputStream().use { out -> stream.copyLimited(out) } }
+                        val (entry, input) = reader.openEntry(audioHref) ?: error("Missing audio entry $audioHref")
+                        val expected = entry.size
+                        input.use { stream ->
+                            if (expected > MAX_AUDIO_BYTES) throw IOException("Audio entry $audioHref is too large")
+                            partial.outputStream().use { out -> stream.copyLimited(out) }
+                        }
                         check(expected < 0 || partial.length() == expected) {
                             "Truncated audio entry $audioHref: ${partial.length()} of $expected bytes"
                         }
@@ -101,6 +105,7 @@ class EpubNarrationAudioSource(
         const val MAX_AUDIO_BYTES = 512L * 1024 * 1024
         private const val MAX_CACHE_BYTES = 1024L * 1024 * 1024
         private const val ABANDONED_PART_MS = 10 * 60_000L
+        private const val FINGERPRINT_BYTES = 64 * 1024
 
         /** Removes the least recently used audio until the cache is under its limit, sparing files in use. */
         private fun trimCache(root: File) {
@@ -126,6 +131,23 @@ class EpubNarrationAudioSource(
         @Volatile
         private var staleCacheCleared = false
     }
+
+    private fun fingerprint(): String = runCatching {
+        val descriptor = context.contentResolver.openFileDescriptor(epubUri, "r") ?: return@runCatching ""
+        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
+            val channel = stream.channel
+            val size = channel.size()
+            val digest = MessageDigest.getInstance("SHA-1")
+            val buffer = ByteBuffer.allocate(FINGERPRINT_BYTES)
+            listOf(0L, (size - FINGERPRINT_BYTES).coerceAtLeast(0L)).distinct().forEach { start ->
+                buffer.clear()
+                while (buffer.hasRemaining() && channel.read(buffer, start + buffer.position()) > 0) Unit
+                buffer.flip()
+                digest.update(buffer)
+            }
+            "$size:" + digest.digest().joinToString("") { "%02x".format(it) }
+        }
+    }.getOrDefault("")
 
     private fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

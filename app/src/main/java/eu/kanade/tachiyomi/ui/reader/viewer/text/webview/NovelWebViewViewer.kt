@@ -3814,11 +3814,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun stopTtsForNarration() {
         ttsPointStartGeneration++
+        pendingTtsAutoStartOnLoad = false
         if (!ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused() &&
             ttsController.pendingStartRequest == null
         ) {
             return
         }
+        ttsStopGeneration++
+        handoffState = TtsHandoffState.Idle
         ttsController.stop()
         dispatchTtsState()
     }
@@ -3929,6 +3932,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     """.trimIndent()
 
     fun stopTts() {
+        activity.cancelHandoffNavigation()
         narrationHandoffLoadJob?.cancel()
         narrationHandoffLoadJob = null
         if (narration.sessionActive) narration.stop()

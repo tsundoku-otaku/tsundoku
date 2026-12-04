@@ -353,6 +353,7 @@ class ReaderActivity : BaseActivity() {
                 if (isLoading || pendingAdjacentNavDirection == 0) return@onEach
                 val direction = pendingAdjacentNavDirection
                 pendingAdjacentNavDirection = 0
+                pendingAdjacentNavFromHandoff = false
                 if (direction > 0) loadNextChapterInternal() else loadPreviousChapterInternal()
             }
             .launchIn(lifecycleScope)
@@ -1907,9 +1908,15 @@ class ReaderActivity : BaseActivity() {
      * has set pendingTtsAutoStart and needs it to survive the chapter swap so playback
      * resumes; [loadNextChapter] would clear it via [stopNovelTtsForManualNav].
      */
-    internal fun loadNextChapterForTtsHandoff(): Job = loadNextChapterInternal()
+    internal fun loadNextChapterForTtsHandoff(): Job = loadNextChapterInternal(fromHandoff = true)
 
-    private fun loadNextChapterInternal(): Job {
+    internal fun cancelHandoffNavigation() {
+        if (!pendingAdjacentNavFromHandoff) return
+        pendingAdjacentNavDirection = 0
+        pendingAdjacentNavFromHandoff = false
+    }
+
+    private fun loadNextChapterInternal(fromHandoff: Boolean = false): Job {
         return lifecycleScope.launch {
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 // Don't drop this navigation silently - a paged-mode edge-crossing swipe (or the
@@ -1917,6 +1924,7 @@ class ReaderActivity : BaseActivity() {
                 // own handoff) would otherwise be swallowed with no feedback and leave a paged
                 // edge-crossing latch pending on the unrelated load's completion.
                 pendingAdjacentNavDirection = 1
+                pendingAdjacentNavFromHandoff = fromHandoff
                 return@launch
             }
             resetNovelPageInfoIfPaged()
@@ -1945,11 +1953,13 @@ class ReaderActivity : BaseActivity() {
     // -1 = previous, 0 = none pending. Replayed once that in-flight load finishes (see the
     // isLoadingAdjacentChapter collector in onCreate).
     private var pendingAdjacentNavDirection = 0
+    private var pendingAdjacentNavFromHandoff = false
 
     private fun loadPreviousChapterInternal() {
         lifecycleScope.launch {
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 pendingAdjacentNavDirection = -1
+                pendingAdjacentNavFromHandoff = false
                 return@launch
             }
             resetNovelPageInfoIfPaged()

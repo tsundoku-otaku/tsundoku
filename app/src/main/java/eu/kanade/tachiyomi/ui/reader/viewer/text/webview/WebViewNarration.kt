@@ -234,6 +234,7 @@ internal class WebViewNarration(
         autoPlayOnReady = false
         wantsToPlay = false
         resumePar = null
+        controller?.cancelLoad()
         controller?.pause()
         endSession()
         setPlaybackClass(false)
@@ -327,6 +328,7 @@ internal class WebViewNarration(
 
         override fun onError(error: Throwable) {
             playing = false
+            if (!sessionActive) return
             wantsToPlay = false
             val reason = error.message ?: error.javaClass.simpleName
             context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))

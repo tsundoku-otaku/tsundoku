@@ -170,6 +170,7 @@ internal class TextViewNarration(
         playToken++
         pausedBeforeLoad = false
         switching = false
+        controller?.cancelLoad()
         controller?.pause()
         endSession()
         controller?.seekToPar(0)
@@ -259,6 +260,7 @@ internal class TextViewNarration(
 
         override fun onError(error: Throwable) {
             playing = false
+            if (!sessionActive) return
             val reason = error.message ?: error.javaClass.simpleName
             context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
             host.clearHighlight()
