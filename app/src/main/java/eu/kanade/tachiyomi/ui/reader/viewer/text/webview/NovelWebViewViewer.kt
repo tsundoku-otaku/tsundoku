@@ -183,7 +183,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         if (hit(targets[i], passes[p])) return ids ? targets[i].id : i;
                     }
                 }
-                return ids ? null : 0;
+                if (!ids) return 0;
+                var before = null;
+                for (var k = 0; k < targets.length; k++) {
+                    var box = targets[k].getBoundingClientRect();
+                    if (box.bottom <= 0 || box.right <= 0 || (y != null && box.bottom <= y)) before = targets[k].id;
+                }
+                return before;
             }
         """
 
@@ -205,13 +211,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             function(index, ids, chapterId) {
                 var el = $TTS_COLLECT_PARAGRAPHS_JS[index];
                 if (!el) return null;
+                var before = null;
                 for (var i = 0; i < ids.length; i++) {
                     var f = ($NARRATION_FRAGMENT_JS)(ids[i], chapterId);
                     if (!f) continue;
                     if (f === el || el.contains(f) || f.contains(el) ||
                         (el.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING)) return ids[i];
+                    before = ids[i];
                 }
-                return null;
+                return before;
             }
         """
 
@@ -255,6 +263,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var contentJob: Job? = null
     private var appendJob: Job? = null
     private var narrationAppendJob: Job? = null
+    private var narrationHandoffLoadJob: Job? = null
     private var attachListener: View.OnAttachStateChangeListener? = null
     private var currentPage: ReaderPage? = null
     private var currentChapters: ViewerChapters? = null
@@ -2381,7 +2390,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         narration.armAutoPlay()
-        activity.loadNextChapterForTtsHandoff()
+        narrationHandoffLoadJob = activity.loadNextChapterForTtsHandoff()
     }
 
     private fun handoffNarrationToAppendedChapter() {
@@ -3920,6 +3929,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     """.trimIndent()
 
     fun stopTts() {
+        narrationHandoffLoadJob?.cancel()
+        narrationHandoffLoadJob = null
         if (narration.sessionActive) narration.stop()
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): stopTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
@@ -4055,7 +4066,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
             else -> {
                 stopTts()
-                startTts()
+                if (paragraph != null) readFromPoint(null, null, paragraph) else startTts()
             }
         }
     }

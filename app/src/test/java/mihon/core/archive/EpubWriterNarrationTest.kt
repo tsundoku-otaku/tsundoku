@@ -276,4 +276,23 @@ class EpubWriterNarrationTest {
         assertFalse("#p2" in smil)
         assertTrue("""<meta property="media:duration">0:00:01.000</meta>""" in entries.getValue("OEBPS/content.opf").decodeToString())
     }
+
+    @Test
+    fun `picture targets keep their id after the picture is unwrapped`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration("hl", null, listOf(par("pic", "x", 0, 1000)), mapOf("x" to a))
+
+        val entries = write(
+            listOf(
+                EpubWriter.Chapter(
+                    "C",
+                    """<picture id="pic"><source srcset="b.webp"/><img src="a.png"/></picture>""",
+                    narration = narration,
+                ),
+            ),
+        )
+
+        assertTrue("#pic" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
+        assertTrue("""id="pic"""" in entries.getValue("OEBPS/chapter0000.xhtml").decodeToString())
+    }
 }

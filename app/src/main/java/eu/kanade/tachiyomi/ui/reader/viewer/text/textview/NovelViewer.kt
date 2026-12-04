@@ -1312,6 +1312,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         handoff: Boolean = false,
     ) {
         target ?: return
+        if (!handoff) cancelNarrationHandoff()
         if (isNarrationBlocked()) {
             narration.stop()
             return
@@ -1344,8 +1345,14 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun stopNarrationForTts() {
-        pendingNarrationChapterId = null
+        cancelNarrationHandoff()
         if (narration.sessionActive) narration.stop()
+    }
+
+    private fun cancelNarrationHandoff() {
+        pendingNarrationChapterId = null
+        narrationHandoffJob?.cancel()
+        narrationHandoffJob = null
     }
 
     private fun handoffNarrationToNextChapter(endedChapterId: Long) {
@@ -1679,12 +1686,20 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
+    private fun clearPendingTtsInit() {
+        ttsController.pendingStartRequest = null
+        pendingTtsPoint = null
+        pendingTtsTextTarget = null
+        pendingTtsAlignToSentence = null
+    }
+
     fun startTts() {
         ttsStartGeneration++
         // A newer start replaces a deferred one or a handoff waiting on a prefetch; deferTtsStart
         // installs it again if still needed.
         pendingTtsStart = null
         pendingTtsHandoffAfterPrefetch = false
+        clearPendingTtsInit()
         if (awaitNarrationLookup(currentNarrationTarget(), ::startTts)) return
         if (useNarration()) {
             startNarration()
@@ -1738,9 +1753,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsTextTarget = null
         pendingTtsAlignToSentence = null
         pendingTtsHandoffAfterPrefetch = false
-        pendingNarrationChapterId = null
-        narrationHandoffJob?.cancel()
-        narrationHandoffJob = null
+        cancelNarrationHandoff()
         ttsStartGeneration++
         handoffState = TtsHandoffState.Idle
         if (narration.sessionActive) narration.stop()
@@ -1856,6 +1869,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsStart = null
         pendingTtsHandoffAfterPrefetch = false
         val narrationTarget = target ?: currentNarrationTarget()
+        clearPendingTtsInit()
         if (awaitNarrationLookup(narrationTarget) { startReadingAt(target, offset, point, alignToSentence) }) return
         if (useNarration(narrationTarget)) {
             startNarration(narrationTarget, offset)

@@ -236,6 +236,7 @@ class EpubWriter(
             }
 
             if (img != null) {
+                if (img.id().isEmpty() && picture.id().isNotEmpty()) img.attr("id", picture.id())
                 picture.select("source").remove()
                 picture.replaceWith(img)
             } else {
@@ -431,7 +432,8 @@ $spineItems
         chapters.forEachIndexed { index, chapter ->
             val narration = chapter.narration ?: return@forEachIndexed
             val prefix = chapterFilePrefix(index)
-            val ids = Jsoup.parseBodyFragment(chapter.content).getElementsByAttribute("id")
+            val ids = Jsoup.parseBodyFragment(rewriteChapterHtml(chapter.content, prefix, chapter.images))
+                .getElementsByAttribute("id")
                 .mapTo(hashSetOf()) { it.id() }
             val pars = narration.pars
                 .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }

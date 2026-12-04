@@ -874,7 +874,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             if (cacheKey in failed) continue
             val file = extracted[cacheKey] ?: runCatching {
                 val extension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
-                    .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "mp3"
+                    .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
+                    ?: localContext.reader.getManifestMediaType(href)?.let(::audioExtensionFor)
+                    ?: "mp3"
                 if (extension.lowercase() !in EpubWriter.AUDIO_EXTENSIONS) return@runCatching null
                 val target = File(audioDir, "${extracted.size}.$extension")
                 val expected = localContext.reader.getEntry(href)?.size ?: -1L
@@ -914,6 +916,18 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             audio = audio,
             audioDurationsMs = durations,
         )
+    }
+
+    private fun audioExtensionFor(mediaType: String): String {
+        return when (mediaType.substringBefore(';').trim().lowercase()) {
+            "audio/mpeg", "audio/mp3" -> "mp3"
+            "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
+            "audio/aac" -> "aac"
+            "audio/ogg" -> "ogg"
+            "audio/opus" -> "opus"
+            "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
+            else -> "unsupported"
+        }
     }
 
     private fun audioDurationMs(file: File): Long? {

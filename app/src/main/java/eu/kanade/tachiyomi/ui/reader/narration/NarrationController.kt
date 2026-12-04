@@ -67,7 +67,14 @@ class NarrationController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED) failureAtEnd?.let(callbacks::onError) ?: callbacks.onEnded()
+            if (playbackState != Player.STATE_ENDED) return
+            val failure = failureAtEnd
+            if (failure == null) {
+                callbacks.onEnded()
+            } else {
+                val resumePar = timeline?.pars?.size ?: 0
+                scope.launch { failAt(failure, resumePar) }
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = publishPosition()
@@ -130,9 +137,15 @@ class NarrationController(
                 timeline
             }
             this@NarrationController.timeline = playable
-            failureAtEnd = laterFailure
+            val failure = laterFailure
+            failureAtEnd = failure
 
-            val start = (startParWhenLoaded ?: 0).coerceIn(playable.pars.indices)
+            val requested = startParWhenLoaded ?: 0
+            if (failure != null && requested >= playable.pars.size) {
+                failAt(failure, requested)
+                return@launch
+            }
+            val start = requested.coerceIn(playable.pars.indices)
             startParWhenLoaded = null
             // MP3s without a seek table are otherwise unseekable, so a clip starting past 0 could not play.
             val extractors = DefaultExtractorsFactory()
@@ -249,6 +262,12 @@ class NarrationController(
         currentPar = -1
         failureAtEnd = null
         audioSource.release()
+    }
+
+    private fun failAt(error: Exception, resumePar: Int) {
+        release()
+        startParWhenLoaded = resumePar
+        callbacks.onError(error)
     }
 
     private fun startPolling() {

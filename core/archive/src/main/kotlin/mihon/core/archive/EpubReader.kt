@@ -140,6 +140,15 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
     fun getEntry(entryName: String): ArchiveEntry? = reader.getEntry(entryName)
 
+    fun getManifestMediaType(entryPath: String): String? {
+        val packageHref = getPackageHref()
+        val packageDir = getParentDirectory(packageHref)
+        return getPackageDocument(packageHref).select("manifest > item")
+            .firstOrNull { resolveZipPath(packageDir, urlDecodePath(it.attr("href"))) == entryPath }
+            ?.attr("media-type")
+            ?.takeIf { it.isNotBlank() }
+    }
+
     /** Names of all entries in the archive. */
     fun entryNames(): Set<String> = reader.useEntries { entries -> entries.mapTo(HashSet()) { it.name } }
 
