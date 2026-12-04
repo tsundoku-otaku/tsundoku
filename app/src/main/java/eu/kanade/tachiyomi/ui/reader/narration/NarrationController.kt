@@ -195,6 +195,7 @@ class NarrationController(
     }
 
     fun setRate(value: Float) {
+        if (value.isNaN()) return
         rate = value.coerceIn(MIN_RATE, MAX_RATE)
         player?.playbackParameters = PlaybackParameters(rate)
     }
