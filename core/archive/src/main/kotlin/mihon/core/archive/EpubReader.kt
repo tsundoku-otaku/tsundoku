@@ -1,5 +1,6 @@
 package mihon.core.archive
 
+import android.util.Log
 import org.jsoup.Jsoup
 import org.jsoup.nodes.DataNode
 import org.jsoup.nodes.Document
@@ -129,11 +130,15 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
             resolve = ::resolveZipPath,
             parentOf = ::getParentDirectory,
             readSmil = { path ->
-                if ((reader.getEntry(path)?.size ?: -1L) > MAX_SMIL_BYTES) return@buildMediaOverlay null
-                getInputStream(path)
-                    ?.use { it.readAtMost(MAX_SMIL_BYTES) }
-                    ?.let { Jsoup.parse(it.inputStream(), null, "", Parser.xmlParser()) }
-                    ?.let(::stripNamespacePrefixes)
+                val opened = reader.openEntry(path) ?: return@buildMediaOverlay null
+                val bytes = opened.second.use { input ->
+                    if (opened.first.size > MAX_SMIL_BYTES) null else input.readAtMost(MAX_SMIL_BYTES)
+                }
+                if (bytes == null) {
+                    Log.w(LOG_TAG, "Ignoring media overlay $path, larger than $MAX_SMIL_BYTES bytes")
+                    return@buildMediaOverlay null
+                }
+                stripNamespacePrefixes(Jsoup.parse(bytes.inputStream(), null, "", Parser.xmlParser()))
             },
         )
     }
@@ -613,6 +618,8 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
     private fun buildExportImageId(imagePath: String): String = computeExportImageId(imagePath)
 
     companion object {
+        private const val LOG_TAG = "EpubReader"
+
         private fun urlDecode(value: String): String =
             runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
 

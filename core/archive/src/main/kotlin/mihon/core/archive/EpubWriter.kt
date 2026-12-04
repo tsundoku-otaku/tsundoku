@@ -437,7 +437,7 @@ $spineItems
                 .mapTo(hashSetOf()) { it.id() }
             val pars = narration.pars
                 .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }
-                .filter { narration.audio.getValue(it.audioHref).extension.lowercase() in AUDIO_EXTENSIONS }
+                .filter { narration.audio.getValue(it.audioHref).extension.lowercase() in EXPORT_AUDIO_EXTENSIONS }
                 .filter { par -> narration.audioDurationsMs[par.audioHref]?.let { par.clipBeginMs < it } ?: true }
                 .filter { par -> par.clipEndMs >= 0 || par.audioHref in narration.audioDurationsMs }
                 .filter { par ->
@@ -609,6 +609,7 @@ $smilBody        </seq>
         }
 
         val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav")
+        val EXPORT_AUDIO_EXTENSIONS = setOf("mp3", "m4a", "mp4", "opus")
         private const val FRAGMENT_SAFE = "-._~!$&'()*+,;=:@/?"
 
         private fun audioMimeType(extension: String): String = when (extension.lowercase()) {

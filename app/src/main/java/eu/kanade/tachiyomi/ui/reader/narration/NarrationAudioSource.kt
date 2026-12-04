@@ -12,6 +12,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 fun interface NarrationAudioSource {
@@ -31,7 +32,9 @@ class EpubNarrationAudioSource(
     // A replaced EPUB at the same URI gets its own folder, so its audio is never mixed with the old one's.
     private val cacheDir: File by lazy {
         val version = DocumentFile.fromSingleUri(context, epubUri)?.let { "${it.length()}:${it.lastModified()}" }.orEmpty()
-        File(context.cacheDir, "$CACHE_DIR/${sha1("$epubUri|$version|${fingerprint()}")}")
+        val identity = fingerprint().takeIf { it.isNotEmpty() }?.let { "$epubUri|$version|$it" }
+            ?: UUID.randomUUID().toString()
+        File(context.cacheDir, "$CACHE_DIR/${sha1(identity)}")
     }
 
     override fun fileFor(audioHref: String, isActive: () -> Boolean): File {

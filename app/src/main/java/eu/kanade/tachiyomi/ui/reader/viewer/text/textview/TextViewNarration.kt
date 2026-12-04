@@ -93,6 +93,8 @@ internal class TextViewNarration(
             return chapterId to start
         }
 
+    val lastParEnd: Int? get() = ranges()?.lastOrNull { it != null }?.last
+
     /** Starts narrating [chapterId], from the par at or after [startOffset] in the rendered text when given. */
     fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null, keepPause: Boolean = false) {
         val token = ++playToken

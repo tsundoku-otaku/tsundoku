@@ -352,9 +352,15 @@ class ReaderActivity : BaseActivity() {
             .onEach { isLoading ->
                 if (isLoading || pendingAdjacentNavDirection == 0) return@onEach
                 val direction = pendingAdjacentNavDirection
+                val fromHandoff = pendingAdjacentNavFromHandoff
                 pendingAdjacentNavDirection = 0
                 pendingAdjacentNavFromHandoff = false
-                if (direction > 0) loadNextChapterInternal() else loadPreviousChapterInternal()
+                if (direction > 0) {
+                    val job = loadNextChapterInternal(fromHandoff)
+                    if (fromHandoff) handoffNavigationJob = job
+                } else {
+                    loadPreviousChapterInternal()
+                }
             }
             .launchIn(lifecycleScope)
 
@@ -1908,9 +1914,12 @@ class ReaderActivity : BaseActivity() {
      * has set pendingTtsAutoStart and needs it to survive the chapter swap so playback
      * resumes; [loadNextChapter] would clear it via [stopNovelTtsForManualNav].
      */
-    internal fun loadNextChapterForTtsHandoff(): Job = loadNextChapterInternal(fromHandoff = true)
+    internal fun loadNextChapterForTtsHandoff(): Job =
+        loadNextChapterInternal(fromHandoff = true).also { handoffNavigationJob = it }
 
     internal fun cancelHandoffNavigation() {
+        handoffNavigationJob?.cancel()
+        handoffNavigationJob = null
         if (!pendingAdjacentNavFromHandoff) return
         pendingAdjacentNavDirection = 0
         pendingAdjacentNavFromHandoff = false
@@ -1954,6 +1963,7 @@ class ReaderActivity : BaseActivity() {
     // isLoadingAdjacentChapter collector in onCreate).
     private var pendingAdjacentNavDirection = 0
     private var pendingAdjacentNavFromHandoff = false
+    private var handoffNavigationJob: Job? = null
 
     private fun loadPreviousChapterInternal() {
         lifecycleScope.launch {

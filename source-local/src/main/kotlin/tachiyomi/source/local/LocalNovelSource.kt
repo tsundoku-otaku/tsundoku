@@ -10,8 +10,12 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import logcat.LogPriority
@@ -48,6 +52,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeoutException
 import kotlin.time.Duration.Companion.days
 import tachiyomi.domain.source.model.Source as DomainSource
 
@@ -535,19 +540,25 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     data class NarrationInfo(val overlay: MediaOverlay, val epubUri: android.net.Uri)
 
+    private val narrationLookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /** Media overlay for a chapter of a local EPUB, null when it has none, a failure when it could not be read. */
-    suspend fun getNarrationInfo(chapterUrl: String): Result<NarrationInfo?> = withIOContext {
-        runCatching { findNarrationInfo(chapterUrl) }
-            .onFailure { logcat(LogPriority.WARN, it) { "Narration lookup failed for $chapterUrl" } }
+    suspend fun getNarrationInfo(chapterUrl: String): Result<NarrationInfo?> {
+        val lookup = narrationLookupScope.async { runCatching { findNarrationInfo(chapterUrl) } }
+        val result = withTimeoutOrNull(NARRATION_LOOKUP_TIMEOUT_MS) { lookup.await() }
+            ?: Result.failure(TimeoutException("Narration lookup timed out for $chapterUrl"))
+        return result.onFailure { logcat(LogPriority.WARN, it) { "Narration lookup failed for $chapterUrl" } }
     }
 
     private fun findNarrationInfo(chapterUrl: String): NarrationInfo? {
         val urlParts = chapterUrl.split("#", limit = 2)
-        val chapterHref = urlParts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
-        val entryPath = chapterHref.substringBefore('#').takeIf { it.isNotBlank() } ?: return null
         val file = resolveChapterFile(urlParts[0]) ?: return null
         if (!file.extension.equals("epub", true)) return null
         return file.epubReader(context).use { epub ->
+            val chapterHref = urlParts.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: epub.getSpinePageHrefs().singleOrNull()
+                ?: return@use null
+            val entryPath = chapterHref.substringBefore('#').takeIf { it.isNotBlank() } ?: return@use null
             val overlay = epub.getMediaOverlay(entryPath) ?: return@use null
             val entries = epub.entryNames()
             val mediaTypes by lazy { epub.getManifestMediaTypes() }
@@ -599,6 +610,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         const val HELP_URL = "https://tsundoku-otaku.github.io/docs/guides/local-source/novels"
 
         private val LATEST_THRESHOLD = 7.days.inWholeMilliseconds
+        private const val NARRATION_LOOKUP_TIMEOUT_MS = 30_000L
 
         private val SUPPORTED_EXTENSIONS = setOf(
             "txt", "text", // Plain text

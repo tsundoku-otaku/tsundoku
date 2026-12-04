@@ -1357,15 +1357,19 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun handoffNarrationToNextChapter(endedChapterId: Long) {
-        loadedChapters.firstOrNull { it.chapter.chapter.id == endedChapterId }?.chapter?.pages?.firstOrNull()
-            ?.let { page ->
-                if (currentPage?.chapter === page.chapter) {
-                    progressSaveJob?.cancel()
-                    pendingSave = null
-                    lastSavedProgress = 1f
-                }
-                activity.saveNovelProgress(page, 100)
+        val ended = loadedChapters.firstOrNull { it.chapter.chapter.id == endedChapterId }
+        val endedPage = ended?.chapter?.pages?.firstOrNull()
+        val textLength = ended?.block?.fullText?.length ?: 0
+        val endOffset = narration.lastParEnd
+        if (endedPage != null && endOffset != null && textLength > 0) {
+            val percent = ((endOffset + 1) * 100 / textLength).coerceIn(0, 100)
+            if (currentPage?.chapter === endedPage.chapter) {
+                progressSaveJob?.cancel()
+                pendingSave = null
+                lastSavedProgress = percent / 100f
             }
+            activity.saveNovelProgress(endedPage, percent)
+        }
         if (!preferences.novelTtsAutoNextChapter.get()) {
             narration.stop()
             return
@@ -1701,7 +1705,14 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsStart = null
         pendingTtsHandoffAfterPrefetch = false
         clearPendingTtsInit()
-        if (awaitNarrationLookup(currentNarrationTarget(), ::startTts)) return
+        val requested = currentNarrationTarget()
+        val deferred = awaitNarrationLookup(requested) {
+            when {
+                currentNarrationTarget() === requested -> startTts()
+                requested != null && requested in loadedChapters -> startReadingAt(requested, null)
+            }
+        }
+        if (deferred) return
         if (useNarration()) {
             startNarration()
             return
@@ -1896,7 +1907,13 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             // Chapter text not rendered yet; defer to onChapterTextSet rather than no-op.
             logcat(LogPriority.WARN) { "TTS: text not ready for viewport start, deferring" }
             val textTarget = offset?.let { start -> target?.chapter?.chapter?.id?.let { it to start } }
-            deferTtsStart(target, fromViewport = true, point = point, textTarget = textTarget, alignToSentence = alignToSentence)
+            deferTtsStart(
+                target,
+                fromViewport = true,
+                point = point,
+                textTarget = textTarget,
+                alignToSentence = alignToSentence.takeIf { textTarget != null || point == null },
+            )
             return
         }
         currentChapterIndex = loadedChapters.indexOf(target)

@@ -193,6 +193,19 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
         """
 
+        const val FRAGMENT_END_FRACTION_JS = """
+            function(id, chapterId) {
+                var el = ($NARRATION_FRAGMENT_JS)(id, chapterId);
+                var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]') || document.body;
+                var total = root ? root.textContent.length : 0;
+                if (!el || !total) return null;
+                var range = document.createRange();
+                range.setStart(root, 0);
+                range.setEndAfter(el);
+                return Math.min(1, range.toString().length / total);
+            }
+        """
+
         const val FRAGMENT_TO_PARAGRAPH_JS = """
             function(id, chapterId) {
                 var anchor = ($NARRATION_FRAGMENT_JS)(id, chapterId);
@@ -2374,9 +2387,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun handoffNarrationToNextChapter() {
-        narration.boundChapterId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }
-            ?.pages?.firstOrNull()
-            ?.let { activity.saveNovelProgress(it, 100) }
+        val endedId = narration.boundChapterId
+        val lastFragment = narration.lastFragmentId
+        endedId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }?.pages?.firstOrNull()?.let { page ->
+            if (lastFragment.isNullOrEmpty()) {
+                activity.saveNovelProgress(page, 100)
+            } else {
+                evaluateJavascriptSafe("($FRAGMENT_END_FRACTION_JS)(${JSONObject.quote(lastFragment)}, $endedId);") { raw ->
+                    val fraction = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
+                    activity.saveNovelProgress(page, (fraction * 100).toInt().coerceIn(0, 100))
+                }
+            }
+        }
         if (!preferences.novelTtsAutoNextChapter.get()) {
             narration.stop()
             return
@@ -3942,6 +3964,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         resumeTtsAfterRestore = false
         pendingTtsAutoStartOnLoad = false
         pendingTtsPoint = null
+        pendingTtsParagraph = null
         ttsPointStartGeneration++
         // A chapter load in flight still has to finish setting up the reader, so docState stays as is.
         ttsController.stop()

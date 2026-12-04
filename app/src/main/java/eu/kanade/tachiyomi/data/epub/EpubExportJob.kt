@@ -881,6 +881,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                     ?: mediaTypes[href]?.let(::narrationAudioExtension)
                     ?: "mp3".takeIf { ownExtension == null && mediaTypes[href] == null }
                     ?: return@runCatching null
+                if (extension.lowercase() !in EpubWriter.EXPORT_AUDIO_EXTENSIONS) return@runCatching null
                 val target = File(audioDir, "${extracted.size}.$extension")
                 val (entry, input) = localContext.reader.openEntry(href) ?: return@runCatching null
                 val expected = entry.size

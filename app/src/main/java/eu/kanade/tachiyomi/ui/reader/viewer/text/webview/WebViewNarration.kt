@@ -68,6 +68,8 @@ internal class WebViewNarration(
 
     private val position: Int? get() = controller?.currentPar?.takeIf { it >= 0 } ?: resumePar
 
+    val lastFragmentId: String? get() = pars.lastOrNull()?.fragmentId
+
     val currentFragmentId: String?
         get() = position?.let { pars.getOrNull(it) }?.fragmentId?.takeIf { it.isNotEmpty() }
 
@@ -145,6 +147,7 @@ internal class WebViewNarration(
             narrationController.setRate(selectedRate ?: preferences.novelTtsSpeed.get())
             narrationController.prepare(info.overlay, resumePar ?: 0)
             pushState(available = true, parCount = info.overlay.pars.size, rate = narrationController.rate)
+            resumePar?.let { index -> pars.getOrNull(index)?.let { callbacks.onParChanged(index, it) } }
             onSessionChanged()
 
             val startNow = (autoPlayOnReady || sessionActive) && wantsToPlay

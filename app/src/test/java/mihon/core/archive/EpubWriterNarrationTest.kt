@@ -250,7 +250,7 @@ class EpubWriterNarrationTest {
 
     @Test
     fun `audio with an unsupported extension is left out`() {
-        val a = audioFile("book.m4b", byteArrayOf(1))
+        val a = audioFile("book.wav", byteArrayOf(1))
         val narration = EpubWriter.Narration("hl", null, listOf(par("p", "x", 0, 1000)), mapOf("x" to a))
 
         val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p">t</p>""", narration = narration)))

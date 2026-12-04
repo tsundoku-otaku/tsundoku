@@ -31,7 +31,14 @@ class NarrationTimelineTest {
     @Test
     fun `same file split by another file yields separate segments`() {
         val t = NarrationTimeline(listOf(par("a", "x", 0, 1), par("b", "y", 0, 1), par("c", "x", 1, 2)))
-        assertEquals(3, t.segments.size)
+        assertEquals(
+            listOf(
+                NarrationTimeline.Segment("x", 0, 0),
+                NarrationTimeline.Segment("y", 1, 1),
+                NarrationTimeline.Segment("x", 2, 2),
+            ),
+            t.segments,
+        )
     }
 
     @Test
@@ -109,7 +116,10 @@ class NarrationTimelineTest {
     fun `open ended par followed by an earlier clip starts a new segment`() {
         val t = NarrationTimeline(listOf(par("p1", "a.mp3", 3000, -1), par("p2", "a.mp3", 0, 1000)))
 
-        assertEquals(2, t.segments.size)
+        assertEquals(
+            listOf(NarrationTimeline.Segment("a.mp3", 0, 0), NarrationTimeline.Segment("a.mp3", 1, 1)),
+            t.segments,
+        )
     }
 
     @Test
