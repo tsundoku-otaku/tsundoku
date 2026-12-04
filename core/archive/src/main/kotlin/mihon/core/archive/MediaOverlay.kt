@@ -25,6 +25,9 @@ data class Par(
 
 internal const val DEFAULT_ACTIVE_CLASS = "-epub-media-overlay-active"
 
+internal const val MAX_SMIL_BYTES = 16L * 1024 * 1024
+internal const val MAX_SMIL_PARS = 100_000
+
 private val SKIPPABLE_TYPES = setOf(
     "sidebar", "practice", "marginalia", "annotation", "help", "note", "footnote", "rearnote",
     "footnotes", "rearnotes", "pagebreak", "page-list", "table", "table-row", "table-cell",
@@ -86,6 +89,7 @@ private fun Element.isSkippable(): Boolean {
 fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
     val raw = ArrayList<Par>()
     for (par in smil.getElementsByTag("par")) {
+        if (raw.size >= MAX_SMIL_PARS) return emptyList()
         val text = par.getElementsByTag("text").firstOrNull() ?: continue
         val audio = par.getElementsByTag("audio").firstOrNull() ?: continue
         val textSrc = text.attrIgnoreCase("src").orEmpty()
@@ -104,15 +108,7 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
         )
     }
 
-    return raw.mapIndexed { index, par ->
-        if (par.clipEndMs >= 0) return@mapIndexed par
-        val next = raw.getOrNull(index + 1)
-        if (next != null && next.audioHref == par.audioHref && next.clipBeginMs >= par.clipBeginMs) {
-            par.copy(clipEndMs = next.clipBeginMs)
-        } else {
-            par
-        }
-    }
+    return raw
 }
 
 /** Reads a global (non-refining) `<meta property="[property]">` value from an OPF document. */
@@ -129,7 +125,7 @@ fun findMediaOverlayItem(
     packageDir: String,
     resolve: (base: String, relative: String) -> String,
 ): Element? =
-    resolve("", urlDecodePath(documentPath)).let { target ->
+    resolve("", documentPath).let { target ->
         opf.select("manifest > item").firstOrNull {
             it.hasAttr("media-overlay") && resolve(packageDir, urlDecodePath(it.attr("href"))) == target
         }
@@ -150,16 +146,17 @@ fun buildMediaOverlay(
     val smilPath = resolve(packageDir, urlDecodePath(smilItem.attr("href")))
     val smil = readSmil(smilPath) ?: return null
     val smilDir = parentOf(smilPath)
-    val pars = parseSmilPars(smil) { resolve(smilDir, urlDecodePath(it)) }
+    val target = resolve("", documentPath)
+    val pars = parseSmilPars(smil) { resolve(smilDir, urlDecodePath(it)) }.filter { it.textHref == target }
     if (pars.isEmpty()) return null
 
     return MediaOverlay(
-        documentPath = resolve("", urlDecodePath(documentPath)),
+        documentPath = target,
         activeClass = opf.opfMetaProperty("media:active-class") ?: DEFAULT_ACTIVE_CLASS,
         playbackActiveClass = opf.opfMetaProperty("media:playback-active-class"),
         pars = pars,
     )
 }
 
-private fun urlDecodePath(value: String): String =
+internal fun urlDecodePath(value: String): String =
     runCatching { java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrDefault(value)

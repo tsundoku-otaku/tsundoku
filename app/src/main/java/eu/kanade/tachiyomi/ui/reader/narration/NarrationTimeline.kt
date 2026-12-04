@@ -20,7 +20,7 @@ class NarrationTimeline(val pars: List<Par>) {
 
     private fun continues(previous: Par, next: Par): Boolean =
         previous.audioHref == next.audioHref &&
-            (previous.clipEndMs < 0 || previous.clipEndMs == next.clipBeginMs)
+            if (previous.clipEndMs < 0) next.clipBeginMs >= previous.clipBeginMs else previous.clipEndMs == next.clipBeginMs
 
     fun segmentOfPar(parIndex: Int): Int {
         val index = segments.binarySearch { segment ->
@@ -41,9 +41,8 @@ class NarrationTimeline(val pars: List<Par>) {
 
     fun clipEndMs(segmentIndex: Int): Long? {
         val segment = segments[segmentIndex]
-        val ends = (segment.firstPar..segment.lastPar).map { pars[it].clipEndMs }
-        if (ends.any { it < 0 }) return null
-        return ends.max().takeIf { it > clipStartMs(segmentIndex) }
+        if (pars[segment.lastPar].clipEndMs < 0) return null
+        return (segment.firstPar..segment.lastPar).maxOf { pars[it].clipEndMs }.takeIf { it > clipStartMs(segmentIndex) }
     }
 
     /** Index of the par playing at [positionMs] from the clip start of [segmentIndex], clamped to its bounds. */

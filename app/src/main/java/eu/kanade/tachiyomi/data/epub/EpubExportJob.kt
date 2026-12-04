@@ -852,7 +852,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         for (href in pars.map { it.audioHref }.distinct()) {
             val cacheKey = "${localContext.key}|$href"
             val file = extracted[cacheKey] ?: runCatching {
-                val target = File(audioDir, "${extracted.size}.${href.substringAfterLast('.', "mp3")}")
+                val extension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
+                    .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "mp3"
+                val target = File(audioDir, "${extracted.size}.$extension")
                 localContext.reader.getInputStream(href)?.use { input ->
                     target.outputStream().use { input.copyLimited(it) }
                 } ?: return@runCatching null

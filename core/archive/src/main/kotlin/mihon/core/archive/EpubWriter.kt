@@ -433,9 +433,21 @@ $spineItems
             val prefix = chapterFilePrefix(index)
             val ids = Jsoup.parseBodyFragment(chapter.content).getElementsByAttribute("id")
                 .mapTo(hashSetOf()) { it.id() }
-            val pars = narration.pars
-                .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }
-                .filter { par ->
+            val parEnds = narration.pars.mapIndexed { i, par ->
+                val next = narration.pars.getOrNull(i + 1)
+                when {
+                    par.clipEndMs >= 0 -> par.clipEndMs
+                    next != null && next.audioHref == par.audioHref && next.clipBeginMs >= par.clipBeginMs ->
+                        next.clipBeginMs
+                    else -> narration.audioDurationsMs[par.audioHref] ?: -1L
+                }
+            }
+            val kept = narration.pars.withIndex()
+                .filter { (_, par) ->
+                    (par.fragmentId.isEmpty() || par.fragmentId in ids) &&
+                        par.audioHref in narration.audio
+                }
+                .filter { (_, par) ->
                     par.fragmentId.isNotEmpty() ||
                         documentParOwners.getOrPut(
                             listOf(
@@ -446,10 +458,7 @@ $spineItems
                             ),
                         ) { index } == index
                 }
-                .map { par ->
-                    val fileEnd = narration.audioDurationsMs[par.audioHref]
-                    if (par.clipEndMs < 0 && fileEnd != null) par.copy(clipEndMs = fileEnd) else par
-                }
+            val pars = kept.map { it.value }
             if (pars.isEmpty()) return@forEachIndexed
 
             val smilBody = StringBuilder()
@@ -480,8 +489,8 @@ $smilBody        </seq>
 </smil>"""
             writeEntry(zip, "OEBPS/smil/$prefix.smil", smil)
             chapterSmil[index] = prefix
-            durations[index] = if (pars.all { it.clipEndMs >= 0 }) {
-                pars.sumOf { it.clipEndMs - it.clipBeginMs }
+            durations[index] = if (kept.all { parEnds[it.index] >= 0 }) {
+                kept.sumOf { parEnds[it.index] - it.value.clipBeginMs }
             } else {
                 null
             }
@@ -604,7 +613,8 @@ $smilBody        </seq>
 
         private fun audioMimeType(extension: String): String = when (extension.lowercase()) {
             "mp3" -> "audio/mpeg"
-            "m4a", "mp4", "aac" -> "audio/mp4"
+            "m4a", "mp4" -> "audio/mp4"
+            "aac" -> "audio/aac"
             "ogg", "oga" -> "audio/ogg"
             "opus" -> "audio/opus"
             "wav" -> "audio/wav"

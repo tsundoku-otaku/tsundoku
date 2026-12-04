@@ -17,6 +17,19 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
     private fun String.urlDecoded(): String = urlDecode(this)
 
+    private fun InputStream.readAtMost(limit: Long): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            val read = read(buffer)
+            if (read < 0) return out.toByteArray()
+            total += read
+            if (total > limit) return null
+            out.write(buffer, 0, read)
+        }
+    }
+
     /**
      * Path separator used by this epub.
      */
@@ -116,8 +129,10 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
             resolve = ::resolveZipPath,
             parentOf = ::getParentDirectory,
             readSmil = { path ->
+                if ((reader.getEntry(path)?.size ?: -1L) > MAX_SMIL_BYTES) return@buildMediaOverlay null
                 getInputStream(path)
-                    ?.use { Jsoup.parse(it, null, "", Parser.xmlParser()) }
+                    ?.use { it.readAtMost(MAX_SMIL_BYTES) }
+                    ?.let { Jsoup.parse(it.inputStream(), null, "", Parser.xmlParser()) }
                     ?.let(::stripNamespacePrefixes)
             },
         )
@@ -130,8 +145,10 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
     fun hasAnyMediaOverlay(): Boolean {
         val packageHref = getPackageHref()
         val packageDir = getParentDirectory(packageHref)
-        return getPackageDocument(packageHref).select("manifest > item[media-overlay]").any { item ->
-            val documentPath = resolveZipPath(packageDir, item.attr("href"))
+        val opf = getPackageDocument(packageHref)
+        val spineIds = opf.select("spine > itemref").mapTo(HashSet()) { it.attr("idref") }
+        return opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }.any { item ->
+            val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
             runCatching { getMediaOverlay(documentPath) }.getOrNull()
                 ?.pars?.any { reader.getEntry(it.audioHref) != null } == true
         }

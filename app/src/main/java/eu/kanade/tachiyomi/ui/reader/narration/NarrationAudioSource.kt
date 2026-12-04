@@ -32,7 +32,8 @@ class EpubNarrationAudioSource(
     }
 
     override fun fileFor(audioHref: String): File {
-        val extension = audioHref.substringAfterLast('.', "audio")
+        val extension = audioHref.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
+            .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "audio"
         val target = File(cacheDir, "${sha1(audioHref)}.$extension")
         if (!staleCacheCleared) {
             staleCacheCleared = true

@@ -141,6 +141,24 @@ class EpubWriterNarrationTest {
         val opf = entries.getValue("OEBPS/content.opf").decodeToString()
         assertTrue("""<meta property="media:duration">0:00:02.500</meta>""" in opf)
         assertTrue("""refines="#smil-chapter0000">0:00:02.500</meta>""" in opf)
+        assertFalse("clipEnd" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
+    }
+
+    @Test
+    fun `open ended pars end at the next clip for duration metadata`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration(
+            activeClass = "hl",
+            playbackActiveClass = null,
+            pars = listOf(par("p1", "x", 0, -1), par("p2", "x", 1000, -1)),
+            audio = mapOf("x" to a),
+            audioDurationsMs = mapOf("x" to 3000L),
+        )
+
+        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p1">a</p><p id="p2">b</p>""", narration = narration)))
+
+        assertTrue("""<meta property="media:duration">0:00:03.000</meta>""" in entries.getValue("OEBPS/content.opf").decodeToString())
+        assertFalse("clipEnd" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
     }
 
     @Test

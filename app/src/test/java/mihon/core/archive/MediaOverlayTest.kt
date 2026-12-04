@@ -115,7 +115,7 @@ class MediaOverlayTest {
     }
 
     @Test
-    fun `missing clipEnd uses next par in same file else runs to end`() {
+    fun `missing clipEnd stays open ended`() {
         val smil = """
             <smil><body><seq>
               <par><text src="../text/ch1.xhtml#p1"/><audio src="../audio/a.mp3" clipBegin="0s"/></par>
@@ -126,7 +126,8 @@ class MediaOverlayTest {
 
         val pars = overlay(opf, smil)!!.pars
 
-        assertEquals(3000L, pars[0].clipEndMs)
+        assertEquals(-1L, pars[0].clipEndMs)
+        assertEquals(3000L, pars[1].clipBeginMs)
         assertEquals(-1L, pars[1].clipEndMs)
         assertEquals(0L, pars[2].clipBeginMs)
         assertEquals(-1L, pars[2].clipEndMs)
@@ -136,13 +137,13 @@ class MediaOverlayTest {
     fun `relative paths with parent segments resolve from the smil directory`() {
         val smil = """
             <smil><body>
-              <par><text src="../../shared/ch1.xhtml#x"/><audio src="./clip%20one.mp3" clipBegin="0s" clipEnd="1s"/></par>
+              <par><text src="../../OEBPS/text/./ch1.xhtml#x"/><audio src="./clip%20one.mp3" clipBegin="0s" clipEnd="1s"/></par>
             </body></smil>
         """.trimIndent()
 
         val par = overlay(opf, smil)!!.pars.single()
 
-        assertEquals("shared/ch1.xhtml", par.textHref)
+        assertEquals("OEBPS/text/ch1.xhtml", par.textHref)
         assertEquals("OEBPS/smil/clip one.mp3", par.audioHref)
     }
 
@@ -245,5 +246,41 @@ class MediaOverlayTest {
         val result = overlay(encoded, smil, spineHref = "text/Chapter 1.xhtml")!!
 
         assertEquals("OEBPS/text/Chapter 1.xhtml", result.pars.single().textHref)
+    }
+
+    @Test
+    fun `pars of another document are dropped`() {
+        val smil = """
+            <smil><body>
+              <par><text src="../text/ch1.xhtml#p1"/><audio src="../a.mp3" clipBegin="0s" clipEnd="1s"/></par>
+              <par><text src="../text/ch2.xhtml#p1"/><audio src="../a.mp3" clipBegin="1s" clipEnd="2s"/></par>
+              <par><text src="../text/ch1.xhtml#p2"/><audio src="../a.mp3" clipBegin="2s" clipEnd="3s"/></par>
+            </body></smil>
+        """.trimIndent()
+
+        val pars = overlay(opf, smil)!!.pars
+
+        assertEquals(listOf(0L, 2000L), pars.map { it.clipBeginMs })
+        assertTrue(pars.all { it.textHref == "OEBPS/text/ch1.xhtml" })
+        assertNull(overlay(opf, smil.replace("ch1.xhtml", "ch3.xhtml")))
+    }
+
+    @Test
+    fun `entry paths are not decoded again`() {
+        val encoded = opf.replace("text/ch1.xhtml", "text/ch%2520.xhtml")
+        val smil = """<smil><body><par><text src="../text/ch%2520.xhtml#p"/><audio src="../a.mp3"/></par></body></smil>"""
+
+        val result = overlay(encoded, smil, spineHref = "text/ch%20.xhtml")!!
+
+        assertEquals("OEBPS/text/ch%20.xhtml", result.documentPath)
+        assertEquals("OEBPS/text/ch%20.xhtml", result.pars.single().textHref)
+    }
+
+    @Test
+    fun `too many pars is no overlay`() {
+        val par = """<par><text src="../text/ch1.xhtml#p"/><audio src="../a.mp3"/></par>"""
+        val smil = "<smil><body>${par.repeat(100_001)}</body></smil>"
+
+        assertNull(overlay(opf, smil))
     }
 }

@@ -87,4 +87,28 @@ class NarrationTimelineTest {
         assertEquals(3, timeline.parOfFragment("p4"))
         assertNull(timeline.parOfFragment("zzz"))
     }
+
+    @Test
+    fun `open ended pars of one file follow each other without shortening the clip`() {
+        val t = NarrationTimeline(listOf(par("p1", "a.mp3", 0, -1), par("p2", "a.mp3", 3000, -1)))
+
+        assertEquals(listOf(NarrationTimeline.Segment("a.mp3", 0, 1)), t.segments)
+        assertNull(t.clipEndMs(0))
+        assertEquals(0, t.parAt(0, 2999))
+        assertEquals(1, t.parAt(0, 3000))
+    }
+
+    @Test
+    fun `segment ends with its last par when earlier pars are open ended`() {
+        val t = NarrationTimeline(listOf(par("p1", "a.mp3", 0, -1), par("p2", "a.mp3", 3000, 5000)))
+
+        assertEquals(5000L, t.clipEndMs(0))
+    }
+
+    @Test
+    fun `open ended par followed by an earlier clip starts a new segment`() {
+        val t = NarrationTimeline(listOf(par("p1", "a.mp3", 3000, -1), par("p2", "a.mp3", 0, 1000)))
+
+        assertEquals(2, t.segments.size)
+    }
 }
