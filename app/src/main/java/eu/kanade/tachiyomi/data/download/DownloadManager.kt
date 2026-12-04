@@ -344,8 +344,9 @@ class DownloadManager(
     /**
      * Deletes the directories of several downloaded manga from the same source. Manga belonging to
      * another source are ignored.
+     *
+     * @return false if a download folder of [mangas] could not be deleted.
      */
-    /** @return false if a download folder of [mangas] could not be deleted. */
     suspend fun deleteMangas(mangas: List<Manga>, source: Source, removeQueued: Boolean = true): Boolean {
         val (fromSource, otherSources) = mangas.partition { it.source == source.id }
         if (otherSources.isNotEmpty()) {
