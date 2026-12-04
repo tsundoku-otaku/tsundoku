@@ -18,9 +18,14 @@ class NarrationTimeline(val pars: List<Par>) {
         }
     }.takeIf { pars.isNotEmpty() }.orEmpty()
 
+    // Pars sharing one clip stay in its segment, so the clip is not played again for each of them.
     private fun continues(previous: Par, next: Par): Boolean =
         previous.audioHref == next.audioHref &&
-            if (previous.clipEndMs < 0) next.clipBeginMs >= previous.clipBeginMs else previous.clipEndMs == next.clipBeginMs
+            when {
+                previous.clipEndMs < 0 -> next.clipBeginMs >= previous.clipBeginMs
+                next.clipBeginMs == previous.clipBeginMs && next.clipEndMs == previous.clipEndMs -> true
+                else -> previous.clipEndMs == next.clipBeginMs
+            }
 
     fun segmentOfPar(parIndex: Int): Int {
         val index = segments.binarySearch { segment ->

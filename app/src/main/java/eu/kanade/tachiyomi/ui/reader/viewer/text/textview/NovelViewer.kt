@@ -1300,7 +1300,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 val page = loaded.chapter.pages?.firstOrNull() ?: return
                 val percent = scrollProgressOfOffset(loaded, range.first)?.let(NovelProgress::progressToPercent)
                     ?: (range.first * 100 / length)
-                activity.saveNovelProgress(page, percent.coerceIn(0, 100))
+                // Only the chapter end marks it read, not a par on its last screen.
+                activity.saveNovelProgress(page, percent.coerceIn(0, 99))
             }
 
             override fun onChapterEnded(chapterId: Long) = handoffNarrationToNextChapter(chapterId)

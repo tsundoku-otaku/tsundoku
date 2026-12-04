@@ -29,6 +29,14 @@ class NarrationTimelineTest {
     }
 
     @Test
+    fun `pars sharing one clip stay in one segment`() {
+        val t = NarrationTimeline(listOf(par("a", "x", 0, 5), par("b", "x", 0, 5), par("c", "x", 5, 9)))
+        assertEquals(listOf(NarrationTimeline.Segment("x", 0, 2)), t.segments)
+        assertEquals(0 to 0L, t.seekTarget(1))
+        assertEquals(2, t.parAt(0, 6))
+    }
+
+    @Test
     fun `same file split by another file yields separate segments`() {
         val t = NarrationTimeline(listOf(par("a", "x", 0, 1), par("b", "y", 0, 1), par("c", "x", 1, 2)))
         assertEquals(
