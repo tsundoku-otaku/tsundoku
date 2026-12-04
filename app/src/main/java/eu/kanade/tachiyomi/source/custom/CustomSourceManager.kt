@@ -341,7 +341,15 @@ class CustomSourceManager(
         }
 
         // Search
-        if (all || section == SourceTestSection.SEARCH) {
+        val hasSearch = source.canSearch()
+        if (section == SourceTestSection.SEARCH && !hasSearch) {
+            val message = if (config.basedOnSourceId == null) {
+                "No search URL configured"
+            } else {
+                "Base source not available"
+            }
+            results["search"] = TestStepResult(success = false, message = message)
+        } else if ((all && hasSearch) || section == SourceTestSection.SEARCH) {
             try {
                 val searchQuery = config.testSearchQuery?.ifBlank { null } ?: DEFAULT_TEST_QUERY
                 val search = source.getSearchManga(1, searchQuery, eu.kanade.tachiyomi.source.model.FilterList())

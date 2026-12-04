@@ -615,9 +615,7 @@ class DuplicateDetectionViewModel(
                 val allMangaIds = allMangaItems.map { it.manga.id }.distinct()
 
                 val mangaCategoriesMap = getCategories.awaitForMangas(allMangaIds)
-                val mangaCategoryIdSets = mangaCategoriesMap.mapValues { (_, categories) ->
-                    categories.map { it.id }.toSet().ifEmpty { setOf(0L) }
-                }
+                val mangaCategoryIdSets = categoryIdSets(allMangaIds, mangaCategoriesMap)
 
                 // Cover sources of the whole selection set, not just the displayed page, so content-type
                 // and source-priority selection are correct beyond the materialized rows.
@@ -709,12 +707,25 @@ class DuplicateDetectionViewModel(
                     }
                 }
 
+                val hiddenTailIds = truncatedGroupExtraItems.values.flatten().map { it.id }.distinct()
+                val hiddenTailCategoryIdSets = if (hiddenTailIds.isEmpty()) {
+                    emptyMap()
+                } else {
+                    try {
+                        categoryIdSets(hiddenTailIds, getCategories.awaitForMangas(hiddenTailIds))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) { "Hidden-tail category lookup failed" }
+                        emptyMap()
+                    }
+                }
                 if (!isCurrent()) return@launch
                 mutableState.update {
                     it.copy(
                         duplicateGroups = groups,
                         mangaCategories = mangaCategoriesMap,
-                        mangaCategoryIdSets = mangaCategoryIdSets,
+                        mangaCategoryIdSets = mangaCategoryIdSets + hiddenTailCategoryIdSets,
                         novelSourceIds = novelSourceIds,
                         sourceTypeMap = sourceTypeMap,
                         hiddenTailCapped = hiddenTailCapped,
@@ -1300,6 +1311,14 @@ class DuplicateDetectionViewModel(
         private const val TAG_PRECHECK_CHUNK = 2000
         private const val HIDDEN_TAIL_METRICS_MAX = 20_000
         private const val HIDDEN_TAIL_TOTAL_MAX = 200_000
+
+        internal fun categoryIdSets(
+            mangaIds: Collection<Long>,
+            categories: Map<Long, List<Category>>,
+        ): Map<Long, Set<Long>> =
+            mangaIds.associateWith { id ->
+                categories[id].orEmpty().map { it.id }.toSet().ifEmpty { setOf(UNCATEGORIZED_ID) }
+            }
 
         fun matchesTagFilter(genre: List<String>?, snapshot: LibraryFilterSnapshot): Boolean {
             if (snapshot.includedTags.isEmpty() &&

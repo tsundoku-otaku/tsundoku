@@ -1100,8 +1100,6 @@ private fun categorySelectionFor(
     val selectedIds = state.selection
     if (selectedIds.isEmpty()) return state.categories.map { CheckboxState.State.None(it) }
 
-    // Hidden-tail selections have no materialized category data; skip them rather than assuming
-    // Uncategorized, which would wrongly drag a category that's actually common down to "mixed".
     val perManga = selectedIds.mapNotNull { state.mangaCategoryIdSets[it] }
     return state.categories.toCommonCheckboxState({ it.id }, perManga)
 }
