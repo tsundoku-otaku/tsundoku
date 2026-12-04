@@ -49,7 +49,11 @@ fun parseClockValue(raw: String?): Long? {
             val minutes = parts[parts.size - 2].toLong()
             val hours = if (parts.size == 3) parts[0].toLong() else 0L
             if (seconds.signum() < 0 || minutes < 0 || hours < 0 || (minutes > 59 && parts.size == 3)) return null
-            return hours * 3_600_000L + minutes * 60_000L + seconds.toMillis()
+            return BigDecimal(hours).multiply(BigDecimal(3_600_000L))
+                .add(BigDecimal(minutes).multiply(BigDecimal(60_000L)))
+                .add(seconds.multiply(BigDecimal(1000)))
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact()
         }
 
         var factor = 1_000L
@@ -62,14 +66,13 @@ fun parseClockValue(raw: String?): Long? {
         }
         val number = BigDecimal(value)
         if (number.signum() < 0) return null
-        return number.multiply(BigDecimal(factor)).setScale(0, RoundingMode.HALF_UP).toLong()
+        return number.multiply(BigDecimal(factor)).setScale(0, RoundingMode.HALF_UP).longValueExact()
     } catch (_: NumberFormatException) {
+        return null
+    } catch (_: ArithmeticException) {
         return null
     }
 }
-
-private fun BigDecimal.toMillis(): Long =
-    multiply(BigDecimal(1000)).setScale(0, RoundingMode.HALF_UP).toLong()
 
 private fun Element.attrIgnoreCase(vararg names: String): String? =
     attributes().asList().firstOrNull { attribute -> names.any { it.equals(attribute.key, ignoreCase = true) } }
@@ -100,13 +103,16 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
         // An empty fragment targets the whole document.
         val fragment = urlDecodePath(textSrc.substringAfter('#', ""))
         if (audioSrc.isEmpty()) continue
+        val clipBeginMs = parseClockValue(audio.attrIgnoreCase("clipBegin", "clip-begin")) ?: 0L
+        val clipEndMs = parseClockValue(audio.attrIgnoreCase("clipEnd", "clip-end")) ?: -1L
+        if (clipEndMs in 0 until clipBeginMs) continue
 
         raw += Par(
             textHref = resolve(textSrc.substringBefore('#')),
             fragmentId = fragment,
             audioHref = resolve(audioSrc.substringBefore('#')),
-            clipBeginMs = parseClockValue(audio.attrIgnoreCase("clipBegin", "clip-begin")) ?: 0L,
-            clipEndMs = parseClockValue(audio.attrIgnoreCase("clipEnd", "clip-end")) ?: -1L,
+            clipBeginMs = clipBeginMs,
+            clipEndMs = clipEndMs,
             skippable = skippable,
         )
     }

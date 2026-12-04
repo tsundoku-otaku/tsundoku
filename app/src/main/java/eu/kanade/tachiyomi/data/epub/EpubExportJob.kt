@@ -221,6 +221,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                     val localEpubContexts = mutableMapOf<String, LocalEpubContext>()
                     val localVolumePositions = mutableMapOf<String, Int>()
                     val extractedNarrationAudio = mutableMapOf<String, File>()
+                    val failedNarrationAudio = mutableSetOf<String>()
 
                     try {
                         for ((chapterIndex, chapter) in chapters.withIndex()) {
@@ -303,6 +304,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                             chapterHref = resolvedLocalChapterHref,
                                             audioDir = File(tempDir, "narration-audio"),
                                             extracted = extractedNarrationAudio,
+                                            failed = failedNarrationAudio,
                                             onAudioFailed = { narrationAudioFailures++ },
                                         )
                                     } else {
@@ -840,10 +842,16 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         chapterHref: String?,
         audioDir: File,
         extracted: MutableMap<String, File>,
+        failed: MutableSet<String>,
         onAudioFailed: () -> Unit,
     ): EpubWriter.Narration? {
         val entryPath = chapterHref?.substringBefore('#')?.takeIf { it.isNotBlank() } ?: return null
-        val overlay = runCatching { localContext.reader.getMediaOverlay(entryPath) }.getOrNull() ?: return null
+        val overlay = runCatching { localContext.reader.getMediaOverlay(entryPath) }
+            .onFailure {
+                logcat(LogPriority.WARN, it) { "Failed to read the media overlay of $entryPath" }
+                onAudioFailed()
+            }
+            .getOrNull() ?: return null
         val pars = overlay.pars.filter { it.textHref == overlay.documentPath }
         if (pars.isEmpty()) return null
 
@@ -851,18 +859,28 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val audio = linkedMapOf<String, File>()
         for (href in pars.map { it.audioHref }.distinct()) {
             val cacheKey = "${localContext.key}|$href"
+            if (cacheKey in failed) continue
             val file = extracted[cacheKey] ?: runCatching {
                 val extension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
                     .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "mp3"
+                if (extension.lowercase() !in EpubWriter.AUDIO_EXTENSIONS) return@runCatching null
                 val target = File(audioDir, "${extracted.size}.$extension")
+                val expected = localContext.reader.getEntry(href)?.size ?: -1L
                 localContext.reader.getInputStream(href)?.use { input ->
                     target.outputStream().use { input.copyLimited(it) }
                 } ?: return@runCatching null
+                if (expected >= 0 && target.length() != expected) {
+                    target.delete()
+                    error("Truncated narration audio $href: ${target.length()} of $expected bytes")
+                }
                 target
             }.onFailure {
                 logcat(LogPriority.WARN, it) { "Failed to extract narration audio $href" }
             }.getOrNull()
-            if (file == null) onAudioFailed()
+            if (file == null) {
+                failed += cacheKey
+                onAudioFailed()
+            }
             if (file != null) {
                 extracted[cacheKey] = file
                 audio[href] = file

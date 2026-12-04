@@ -1753,7 +1753,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun isTtsPaused(): Boolean = if (narration.sessionActive) narration.paused else ttsController.isPaused()
-    fun isTtsSpeaking(): Boolean = if (narration.sessionActive) narration.playing else ttsController.isSpeaking()
+    fun isTtsSpeaking(): Boolean = if (narration.sessionActive) !narration.paused else ttsController.isSpeaking()
 
     /**
      * High-level "TTS session active" flag for the background-notification

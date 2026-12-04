@@ -33,7 +33,7 @@ internal class TextViewNarration(
     }
 
     private val infoCache = HashMap<String, LocalNovelSource.NarrationInfo?>()
-    private val failedLookups = HashSet<String>()
+    private var failedLookup: String? = null
     private var controller: NarrationController? = null
     private var boundChapterId: Long? = null
 
@@ -67,7 +67,7 @@ internal class TextViewNarration(
     fun isAvailable(chapterUrl: String): Boolean = infoCache[chapterUrl] != null
 
     fun isLookupDone(chapterUrl: String): Boolean =
-        chapterUrl in infoCache || chapterUrl in failedLookups || localSource() == null
+        chapterUrl in infoCache || chapterUrl == failedLookup || localSource() == null
 
     /** Runs [action] once the overlay lookup of [chapterUrl] is done. */
     fun afterLookup(chapterUrl: String, action: () -> Unit) {
@@ -77,8 +77,10 @@ internal class TextViewNarration(
         }
         scope.launch {
             narrationInfo(chapterUrl)
+            if (chapterUrl !in infoCache) failedLookup = chapterUrl
             host.onSessionChanged()
             action()
+            if (failedLookup == chapterUrl) failedLookup = null
         }
     }
 
@@ -219,12 +221,7 @@ internal class TextViewNarration(
         if (chapterUrl in infoCache) return infoCache[chapterUrl]
         val result = localSource()?.getNarrationInfo(chapterUrl) ?: return null
         val info = result.getOrNull()
-        if (result.isSuccess) {
-            infoCache[chapterUrl] = info
-            failedLookups -= chapterUrl
-        } else {
-            failedLookups += chapterUrl
-        }
+        if (result.isSuccess) infoCache[chapterUrl] = info
         return info
     }
 

@@ -138,6 +138,8 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         )
     }
 
+    fun getEntry(entryName: String): ArchiveEntry? = reader.getEntry(entryName)
+
     /** Names of all entries in the archive. */
     fun entryNames(): Set<String> = reader.useEntries { entries -> entries.mapTo(HashSet()) { it.name } }
 

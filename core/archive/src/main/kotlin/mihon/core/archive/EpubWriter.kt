@@ -599,7 +599,7 @@ $smilBody        </seq>
             return String.format(Locale.ROOT, "%d:%02d:%02d.%03d", hours, minutes, seconds, ms % 1000)
         }
 
-        private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav")
+        val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav")
         private const val FRAGMENT_SAFE = "-._~!$&'()*+,;=:@/?"
 
         private fun audioMimeType(extension: String): String = when (extension.lowercase()) {

@@ -79,7 +79,10 @@ class MediaOverlayTest {
 
     @Test
     fun `malformed clock values return null`() {
-        listOf(null, "", "abc", "1:2:3:4", "-1s", "1:99:00", "s", "1.2.3s").forEach {
+        listOf(
+            null, "", "abc", "1:2:3:4", "-1s", "1:99:00", "s", "1.2.3s",
+            "3000000000000000:00:00", "99999999999999999999:00:00", "1e30s", "9223372036854775807h",
+        ).forEach {
             assertNull(parseClockValue(it), it)
         }
     }
@@ -295,5 +298,17 @@ class MediaOverlayTest {
         """.trimIndent()
 
         assertEquals(listOf("p1"), overlay(opf, smil)!!.pars.map { it.fragmentId })
+    }
+
+    @Test
+    fun `pars ending before they begin are dropped`() {
+        val smil = """
+            <smil><body>
+              <par><text src="../text/ch1.xhtml#p1"/><audio src="../a.mp3" clipBegin="5s" clipEnd="2s"/></par>
+              <par><text src="../text/ch1.xhtml#p2"/><audio src="../a.mp3" clipBegin="5s" clipEnd="6s"/></par>
+            </body></smil>
+        """.trimIndent()
+
+        assertEquals(listOf("p2"), overlay(opf, smil)!!.pars.map { it.fragmentId })
     }
 }
