@@ -30,6 +30,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.annotation.Keep
 import androidx.lifecycle.Lifecycle
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
@@ -4017,7 +4018,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      */
     fun getCurrentChapterName(): String? {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return null
-        return loaded.chapter.name
+        return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapter_number.toDouble())
     }
 
     /**

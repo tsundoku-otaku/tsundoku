@@ -263,6 +263,7 @@ object MangaMapper {
         totalCount: Long,
         readCount: Double,
         categories: String,
+        isNovel: Boolean,
     ): LibraryMangaForUpdate = LibraryMangaForUpdate(
         id = id,
         source = source,
@@ -276,5 +277,6 @@ object MangaMapper {
         totalChapters = totalCount,
         readCount = readCount.toLong(),
         categories = categories.split(",").map { it.toLong() },
+        isNovel = isNovel,
     )
 }

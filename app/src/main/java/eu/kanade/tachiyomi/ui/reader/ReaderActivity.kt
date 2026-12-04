@@ -17,6 +17,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -85,6 +86,7 @@ import eu.kanade.presentation.reader.appbars.bottomBarItemInfo
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.deserializeStatusBarOrder
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
@@ -208,6 +210,8 @@ class ReaderActivity : BaseActivity() {
     private var loadingIndicator: ReaderProgressIndicator? = null
     private var adjacentChapterProgressIndicator: ReaderProgressIndicator? = null
     private var ttsNotificationSyncJob: Job? = null
+
+    private var activeActionModes = 0
 
     private val ttsNotificationControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -525,7 +529,11 @@ class ReaderActivity : BaseActivity() {
                     } else {
                         null
                     }
-                    val nameStr = if (novelStatusBarShowChapterTitle) ch.name.ifEmpty { null } else null
+                    val nameStr = if (novelStatusBarShowChapterTitle) {
+                        ch.name.ifBlank { if (numStr == null) chapterTitleOrNumber("", ch.chapter_number.toDouble()) else null }
+                    } else {
+                        null
+                    }
                     when {
                         numStr != null && nameStr != null -> "$numStr: $nameStr"
                         numStr != null -> numStr
@@ -811,9 +819,24 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
+        if (hasFocus && activeActionModes == 0) {
             setMenuVisibility(viewModel.state.value.menuVisible)
         }
+    }
+
+    override fun onActionModeStarted(mode: ActionMode?) {
+        activeActionModes++
+        updateSystemBarIcons(viewModel.state.value.menuVisible)
+        windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+        super.onActionModeStarted(mode)
+    }
+
+    override fun onActionModeFinished(mode: ActionMode?) {
+        activeActionModes = (activeActionModes - 1).coerceAtLeast(0)
+        if (activeActionModes == 0) {
+            setMenuVisibility(viewModel.state.value.menuVisible)
+        }
+        super.onActionModeFinished(mode)
     }
 
     override fun onProvideAssistContent(outContent: AssistContent) {
@@ -1019,7 +1042,7 @@ class ReaderActivity : BaseActivity() {
                                     if (it == it.toLong().toFloat()) it.toLong().toString() else it.toString()
                                 }}"
                             } else {
-                                chapter.name // Fallback to name if no valid number
+                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                             }
                         }
                         2 -> { // Both name and number
@@ -1033,12 +1056,16 @@ class ReaderActivity : BaseActivity() {
                                         it.toString()
                                     }
                                 }
-                                "Ch. $numStr: ${chapter.name}"
+                                if (chapter.name.isBlank()) {
+                                    chapterTitleOrNumber("", chapter.chapter_number.toDouble())
+                                } else {
+                                    "Ch. $numStr: ${chapter.name}"
+                                }
                             } else {
-                                chapter.name // Fallback to name if no valid number
+                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                             }
                         }
-                        else -> chapter.name // 0 = Name only (default)
+                        else -> chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                     }
                 }
             }
@@ -1446,7 +1473,9 @@ class ReaderActivity : BaseActivity() {
                 visible = state.menuVisible,
 
                 mangaTitle = state.manga?.title,
-                chapterTitle = state.currentChapter?.chapter?.name,
+                chapterTitle = state.currentChapter?.chapter?.let {
+                    chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+                },
                 navigateUp = onBackPressedDispatcher::onBackPressed,
                 onClickTopAppBar = ::openMangaScreen,
                 bookmarked = state.bookmarked,
@@ -1524,7 +1553,7 @@ class ReaderActivity : BaseActivity() {
     private fun setMenuVisibility(visible: Boolean) {
         viewModel.showMenus(visible)
         updateSystemBarIcons(visible)
-        if (visible) {
+        if (visible || activeActionModes > 0) {
             windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
         } else if (readerPreferences.fullscreen.get()) {
             windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
@@ -1604,7 +1633,9 @@ class ReaderActivity : BaseActivity() {
     private fun currentNovelTtsState(): NovelTtsState? {
         val readerState = viewModel.state.value
         val novelTitle = readerState.manga?.title.orEmpty().ifBlank { "TTS playback" }
-        val chapterTitle = readerState.novelVisibleChapter?.name ?: readerState.currentChapter?.chapter?.name.orEmpty()
+        val chapterTitle = (readerState.novelVisibleChapter ?: readerState.currentChapter?.chapter)
+            ?.let { chapterTitleOrNumber(it.name, it.chapter_number.toDouble()) }
+            .orEmpty()
         val mangaId = readerState.manga?.id ?: -1L
         val chapterId = readerState.currentChapter?.chapter?.id ?: -1L
 

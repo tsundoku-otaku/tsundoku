@@ -1152,10 +1152,6 @@
     <string name="pref_reset_settings">إعادة تعيين الإعدادات إلى الافتراضي</string>
     <string name="pref_reset_settings_confirm">هل أنت متأكد من رغبتك في إعادة تعيين جميع إعدادات التطبيق إلى قيمها الافتراضية؟ لن يؤدي هذا إلى حذف بيانات مكتبتك أو تحميلاتك أو نسخك الاحتياطية. سيعيد التطبيق التشغيل بعد ذلك.</string>
     <string name="pref_reset_settings_action">إعادة تعيين</string>
-    <string name="pref_normalize_urls">تطبيع روابط المانجا</string>
-    <string name="pref_normalize_urls_subtitle">إزالة الشرطات المائلة الزائدة من جميع روابط المانجا في قاعدة البيانات</string>
-    <string name="pref_remove_duplicate_urls">إزالة إدخالات الروابط المكررة</string>
-    <string name="pref_remove_duplicate_urls_subtitle">إلغاء تفضيل المانجا التي قد تتعارض بعد تطبيع الرابط</string>
     <string name="pref_db_statistics">إحصائيات قاعدة البيانات</string>
     <string name="pref_db_statistics_subtitle">عرض تفصيل حجم قاعدة البيانات</string>
     <string name="pref_db_maintenance">صيانة قاعدة البيانات</string>
