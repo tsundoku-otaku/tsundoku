@@ -12,10 +12,10 @@ import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.removeCovers
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -456,16 +456,18 @@ class DuplicateDetectionViewModel(
         recomputeFiltered()
     }
 
+    private val loadLock = Any()
     private var loadJob: Job? = null
-    private val loadGeneration = AtomicLong()
+    private var loadGeneration = 0L
 
     /**
      * [preserveDismissed] reloads to hydrate the hidden tail: the current result and its metadata stay
      * in place until the new one is ready, and stay if the reload fails.
      */
-    fun loadDuplicates(preserveDismissed: Boolean = false) {
-        val generation = loadGeneration.incrementAndGet()
-        loadJob?.cancel()
+    fun loadDuplicates(preserveDismissed: Boolean = false): Unit = synchronized(loadLock) {
+        val generation = ++loadGeneration
+        val previous = loadJob
+        previous?.cancel()
         // Set before the coroutine starts so a second request sees the load in flight.
         mutableState.update {
             it.copy(
@@ -475,7 +477,15 @@ class DuplicateDetectionViewModel(
             )
         }
         loadJob = viewModelScope.launch(Dispatchers.IO) {
-            fun isCurrent() = generation == loadGeneration.get()
+            // A superseded scan may be inside non-cancellable work; let it stop before starting another.
+            withContext(NonCancellable) { previous?.join() }
+            fun isCurrent() = synchronized(loadLock) { generation == loadGeneration }
+
+            fun publishIfCurrent(transform: (State) -> State): Boolean = synchronized(loadLock) {
+                if (generation != loadGeneration) return false
+                mutableState.update(transform)
+                true
+            }
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
             if (!preserveDismissed) {
@@ -552,7 +562,7 @@ class DuplicateDetectionViewModel(
                                 if (matchesTagFilter(genreMap[metric.id], snapshot)) precise.add(metric)
                             }
                             scanned += chunk.size
-                            mutableState.update { it.copy(precheckProgress = scanned to total) }
+                            publishIfCurrent { it.copy(precheckProgress = scanned to total) }
                         }
                         precise
                     } else {
@@ -720,8 +730,7 @@ class DuplicateDetectionViewModel(
                         emptyMap()
                     }
                 }
-                if (!isCurrent()) return@launch
-                mutableState.update {
+                val published = publishIfCurrent {
                     it.copy(
                         duplicateGroups = groups,
                         mangaCategories = mangaCategoriesMap,
@@ -745,18 +754,19 @@ class DuplicateDetectionViewModel(
                         precheckProgress = null,
                     )
                 }
-                recomputeFiltered()
+                if (published) recomputeFiltered()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (!isCurrent()) return@launch
                 logcat(LogPriority.ERROR, e) { "loadDuplicates failed" }
                 if (preserveDismissed) {
-                    mutableState.update { it.copy(isLoading = false, hiddenTailLoadFailed = true) }
-                    recomputeFiltered()
+                    if (publishIfCurrent { it.copy(isLoading = false, hiddenTailLoadFailed = true) }) {
+                        recomputeFiltered()
+                    }
                     return@launch
                 }
-                mutableState.update {
+                publishIfCurrent {
                     it.copy(
                         duplicateGroups = emptyMap(),
                         filteredDuplicateGroups = emptyMap(),
@@ -817,12 +827,20 @@ class DuplicateDetectionViewModel(
         return if (state.listingMode) {
             val novelIds = state.novelSourceIds
             val downloadCounts = state.mangaDownloadCounts
+            // Selection items carry no title, so a search limits selection to the matching loaded rows.
+            val searchMatchIds = if (state.searchQuery.isBlank()) {
+                null
+            } else {
+                state.filteredDuplicateGroups.values.flatMapTo(HashSet()) { group -> group.map { it.manga.id } }
+            }
             state.selectionGroups.mapNotNull { group ->
                 val filtered = when (state.contentType) {
                     ContentType.ALL -> group
                     ContentType.MANGA -> group.filter { it.source !in novelIds }
                     ContentType.NOVEL -> group.filter { it.source in novelIds }
-                }.map { item -> item.copy(downloadCount = downloadCounts[item.id] ?: item.downloadCount) }
+                }
+                    .filter { searchMatchIds == null || it.id in searchMatchIds }
+                    .map { item -> item.copy(downloadCount = downloadCounts[item.id] ?: item.downloadCount) }
                 filtered.ifEmpty { null }
             }
         } else {

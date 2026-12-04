@@ -974,6 +974,7 @@
     <string name="duplicate_results_summary">Found %1$d groups with %2$d potential duplicates</string>
     <string name="duplicate_results_filtered"> (filtered)</string>
     <string name="duplicate_hidden_entries_excluded">Hidden entries are not included in Select All or bulk actions while filters are active. Clear the filters to include them.</string>
+    <string name="duplicate_hidden_entries_load_failed">Hidden entries could not be loaded, so Select All and bulk actions leave them out. Re-analyze to try again.</string>
     <string name="duplicate_hidden_tail_capped">Some hidden entries in very large groups are over the selection limit, so Select All and bulk actions may miss them.</string>
     <string name="duplicate_urls_copied">%d URLs copied</string>
     <string name="duplicate_deleted_count">Deleted %d entries</string>

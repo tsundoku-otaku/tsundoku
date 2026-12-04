@@ -973,14 +973,19 @@ class DuplicateDetectionScreen : Screen {
                             )
                         }
 
-                        if ((!state.canIncludeHiddenTail || state.hiddenTailSkipped || state.hiddenTailLoadFailed) &&
+                        val hiddenEntriesNotice = when {
+                            !state.canIncludeHiddenTail -> MR.strings.duplicate_hidden_entries_excluded
+                            state.hiddenTailLoadFailed -> MR.strings.duplicate_hidden_entries_load_failed
+                            else -> null
+                        }
+                        if (hiddenEntriesNotice != null &&
                             state.allGroupIds.any { (key, ids) ->
                                 ids.size > (state.filteredDuplicateGroups[key]?.size ?: 0)
                             }
                         ) {
                             item(key = "hidden_entries_excluded") {
                                 Text(
-                                    text = stringResource(MR.strings.duplicate_hidden_entries_excluded),
+                                    text = stringResource(hiddenEntriesNotice),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
