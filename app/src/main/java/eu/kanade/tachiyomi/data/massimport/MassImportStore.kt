@@ -84,7 +84,8 @@ object MassImportStore {
     // Readers fall back to the .new file if a crash lands between the delete and the rename.
     private fun overwrite(dir: UniFile, name: String, content: String) {
         val newName = "$name$NEW_SUFFIX"
-        dir.findFile(newName)?.delete()
+        val pending = dir.findFile(newName)
+        if (pending != null && dir.findFile(name) == null) pending.renameTo(name) else pending?.delete()
         val file = dir.createFile(newName) ?: error("could not create $newName")
         file.openOutputStream().bufferedWriter().use { it.write(content) }
         dir.findFile(name)?.delete()
@@ -133,6 +134,7 @@ object MassImportStore {
         @Suppress("UNUSED_PARAMETER") context: Context,
         batchId: String,
         urls: Sequence<String>,
+        keepBackup: Boolean = false,
     ): Int {
         if (batchId.isEmpty()) return 0
         val dir = dir() ?: run {
@@ -157,15 +159,21 @@ object MassImportStore {
                     }
                 }
                 val previous = dir.findFile(name)
+                var movedAside = false
                 if (previous != null) {
-                    dir.findFile(backupName)?.delete()
-                    check(previous.renameTo(backupName)) { "could not move $name aside" }
+                    if (keepBackup && dir.findFile(backupName) != null) {
+                        check(previous.delete()) { "could not delete $name" }
+                    } else {
+                        dir.findFile(backupName)?.delete()
+                        check(previous.renameTo(backupName)) { "could not move $name aside" }
+                        movedAside = true
+                    }
                 }
                 if (!file.renameTo(name)) {
-                    if (previous != null) previous.renameTo(name)
+                    if (movedAside) previous?.renameTo(name)
                     error("could not rename $tmpName")
                 }
-                dir.findFile(backupName)?.delete()
+                if (!keepBackup) dir.findFile(backupName)?.delete()
                 logcat(LogPriority.DEBUG) { "MassImportStore: streamed $count urls -> $name" }
             }.onFailure {
                 logcat(LogPriority.WARN, it) { "MassImportStore: failed to stream urls for $batchId" }
@@ -241,12 +249,26 @@ object MassImportStore {
      * Streaming access to the persisted URL list. Returns null when the batch has no list on
      * disk. The caller owns the reader.
      */
-    fun openUrlsReader(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String): java.io.BufferedReader? {
+    fun openUrlsReader(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        batchId: String,
+        preferBackup: Boolean = false,
+    ): java.io.BufferedReader? {
         if (batchId.isEmpty()) return null
         val dir = dir() ?: return null
         return runCatching {
-            urlsFile(dir, batchId)?.openInputStream()?.bufferedReader()
+            val file = (if (preferBackup) dir.findFile(urlsBackupName(batchId)) else null) ?: urlsFile(dir, batchId)
+            file?.openInputStream()?.bufferedReader()
         }.getOrNull()
+    }
+
+    // A raw list kept by saveUrlsStreaming(keepBackup = true) until its conversion marker is saved.
+    fun deleteUrlsBackup(@Suppress("UNUSED_PARAMETER") context: Context, batchId: String) {
+        if (batchId.isEmpty()) return
+        val dir = dir() ?: return
+        synchronized(ioLock) {
+            runCatching { dir.findFile(urlsBackupName(batchId))?.delete() }
+        }
     }
 
     /** Truncate a log; each worker run re-evaluates every URL, so old entries are stale. */

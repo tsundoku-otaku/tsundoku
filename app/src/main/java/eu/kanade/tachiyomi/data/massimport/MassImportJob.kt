@@ -166,6 +166,10 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         val jobBatchId = inputData.getString(KEY_BATCH_ID) ?: ""
         currentBatchId = jobBatchId
         val resumeOffset = inputData.getInt(KEY_RESUME_OFFSET, 0).coerceAtLeast(0)
+        if (jobBatchId.isNotEmpty() && jobBatchId in removedBatchIds) {
+            (urlsFilePath ?: rawTextFilePath)?.let { runCatching { File(it).delete() } }
+            return Result.success()
+        }
         // Exit instead of parking in the pause loop: a parked foreground worker burns the
         // Android 15 dataSync time budget. Resume flips the status before re-enqueueing.
         hydrateBatchFromStore(jobBatchId)
@@ -2039,8 +2043,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 var storedLines = 0
                 var tokenCount = 0
                 var mappedProgress = 0
+                val rawList = !batch.tokenized
                 val staged = runCatching {
-                    MassImportStore.openUrlsReader(appContext, batchId)?.use { reader ->
+                    MassImportStore.openUrlsReader(appContext, batchId, preferBackup = rawList)?.use { reader ->
                         cacheFile.bufferedWriter().use { w ->
                             reader.lineSequence().forEach { line ->
                                 val t = line.trim()
@@ -2096,7 +2101,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                     if (dropIfRemoved()) return@launch
                     val saved = runCatching {
                         cacheFile.bufferedReader().useLines { lines ->
-                            MassImportStore.saveUrlsStreaming(appContext, batchId, lines)
+                            MassImportStore.saveUrlsStreaming(appContext, batchId, lines, keepBackup = true)
                         }
                     }.getOrDefault(-1)
                     if (dropIfRemoved()) return@launch
@@ -2113,6 +2118,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                         runCatching { cacheFile.delete() }
                         return@launch abortResume("could not record converted url list")
                     }
+                    MassImportStore.deleteUrlsBackup(appContext, batchId)
                     if (dropIfRemoved()) return@launch
                 }
 
@@ -2329,7 +2335,8 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                             // already imported skip instantly on the re-run.
                             val offset = (batch.progress - (MAX_LOOKAHEAD + MAX_CONCURRENCY)).coerceAtLeast(0)
                             val retryCountsTokens = !batch.tokenized && batch.progressInTokens
-                            val reader = MassImportStore.openUrlsReader(appContext, batchId)
+                            val reader =
+                                MassImportStore.openUrlsReader(appContext, batchId, preferBackup = !batch.tokenized)
                             if (reader != null) {
                                 reader.use {
                                     var idx = 0
