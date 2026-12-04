@@ -75,23 +75,26 @@ private fun Element.attrIgnoreCase(vararg names: String): String? =
     attributes().asList().firstOrNull { attribute -> names.any { it.equals(attribute.key, ignoreCase = true) } }
         ?.value
 
-private fun Element.isSkippable(): Boolean {
-    var node: Element? = this
-    while (node != null) {
-        val types = node.attrIgnoreCase("epub:type", "type")
-        if (types != null && types.split(Regex("\\s+")).any { it in SKIPPABLE_TYPES }) return true
-        node = node.parent()
-    }
-    return false
+private fun Element.hasSkippableType(): Boolean {
+    val types = attrIgnoreCase("epub:type", "type") ?: return false
+    return types.split(Regex("\\s+")).any { it in SKIPPABLE_TYPES }
 }
 
 /** Flattens a SMIL document into pars, [resolve] maps SMIL-relative paths to zip entry paths. */
 fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
     val raw = ArrayList<Par>()
-    for (par in smil.getElementsByTag("par")) {
+    val pending = ArrayDeque<Pair<Element, Boolean>>()
+    pending.addLast(smil to false)
+    while (pending.isNotEmpty()) {
+        val (element, inheritedSkippable) = pending.removeLast()
+        val skippable = inheritedSkippable || element.hasSkippableType()
+        if (element.normalName() != "par") {
+            element.children().asReversed().forEach { pending.addLast(it to skippable) }
+            continue
+        }
         if (raw.size >= MAX_SMIL_PARS) return emptyList()
-        val text = par.getElementsByTag("text").firstOrNull() ?: continue
-        val audio = par.getElementsByTag("audio").firstOrNull() ?: continue
+        val text = element.children().firstOrNull { it.normalName() == "text" } ?: continue
+        val audio = element.children().firstOrNull { it.normalName() == "audio" } ?: continue
         val textSrc = text.attrIgnoreCase("src").orEmpty()
         val audioSrc = audio.attrIgnoreCase("src").orEmpty()
         // An empty fragment targets the whole document.
@@ -104,7 +107,7 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
             audioHref = resolve(audioSrc.substringBefore('#')),
             clipBeginMs = parseClockValue(audio.attrIgnoreCase("clipBegin", "clip-begin")) ?: 0L,
             clipEndMs = parseClockValue(audio.attrIgnoreCase("clipEnd", "clip-end")) ?: -1L,
-            skippable = par.isSkippable(),
+            skippable = skippable,
         )
     }
 

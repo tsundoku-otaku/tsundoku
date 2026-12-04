@@ -1680,8 +1680,8 @@ class ReaderActivity : BaseActivity() {
 
     private fun stopAnyActiveNovelTts() {
         when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> if (viewer.isTtsSpeaking() || viewer.isTtsPaused()) viewer.stopTts()
-            is NovelWebViewViewer -> if (viewer.isTtsSpeaking() || viewer.isTtsPaused()) viewer.stopTts()
+            is NovelViewer -> viewer.stopTts()
+            is NovelWebViewViewer -> viewer.stopTts()
             else -> Unit
         }
     }

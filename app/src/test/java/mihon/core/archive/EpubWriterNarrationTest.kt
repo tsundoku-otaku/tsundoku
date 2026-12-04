@@ -145,7 +145,7 @@ class EpubWriterNarrationTest {
     }
 
     @Test
-    fun `open ended pars end at the next clip for duration metadata`() {
+    fun `open ended pars run to the file end for duration metadata`() {
         val a = audioFile("one.mp3", byteArrayOf(1))
         val narration = EpubWriter.Narration(
             activeClass = "hl",
@@ -157,7 +157,7 @@ class EpubWriterNarrationTest {
 
         val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p1">a</p><p id="p2">b</p>""", narration = narration)))
 
-        assertTrue("""<meta property="media:duration">0:00:03.000</meta>""" in entries.getValue("OEBPS/content.opf").decodeToString())
+        assertTrue("""<meta property="media:duration">0:00:05.000</meta>""" in entries.getValue("OEBPS/content.opf").decodeToString())
         assertFalse("clipEnd" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
     }
 
@@ -227,5 +227,16 @@ class EpubWriterNarrationTest {
         assertEquals("0:00:00.000", EpubWriter.formatClock(0))
         assertEquals("1:02:03.250", EpubWriter.formatClock(3_723_250))
         assertEquals(3_723_250L, parseClockValue(EpubWriter.formatClock(3_723_250)))
+    }
+
+    @Test
+    fun `audio with an unsupported extension is left out`() {
+        val a = audioFile("book.m4b", byteArrayOf(1))
+        val narration = EpubWriter.Narration("hl", null, listOf(par("p", "x", 0, 1000)), mapOf("x" to a))
+
+        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p">t</p>""", narration = narration)))
+
+        assertNull(entries["OEBPS/smil/chapter0000.smil"])
+        assertTrue(entries.keys.none { it.startsWith("OEBPS/audio/") })
     }
 }

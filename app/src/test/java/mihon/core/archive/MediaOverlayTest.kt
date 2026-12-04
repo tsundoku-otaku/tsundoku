@@ -283,4 +283,17 @@ class MediaOverlayTest {
 
         assertNull(overlay(opf, smil))
     }
+
+    @Test
+    fun `pars nested inside a par are ignored`() {
+        val smil = """
+            <smil><body>
+              <par><text src="../text/ch1.xhtml#p1"/><audio src="../a.mp3" clipBegin="0s" clipEnd="1s"/>
+                <par><text src="../text/ch1.xhtml#p2"/><audio src="../a.mp3" clipBegin="1s" clipEnd="2s"/></par>
+              </par>
+            </body></smil>
+        """.trimIndent()
+
+        assertEquals(listOf("p1"), overlay(opf, smil)!!.pars.map { it.fragmentId })
+    }
 }

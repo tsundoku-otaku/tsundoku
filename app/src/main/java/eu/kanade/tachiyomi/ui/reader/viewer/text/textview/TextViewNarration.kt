@@ -36,6 +36,9 @@ internal class TextViewNarration(
     private val failedLookups = HashSet<String>()
     private var controller: NarrationController? = null
     private var boundChapterId: Long? = null
+
+    var requestedChapterId: Long? = null
+        private set
     private var parTexts: List<String?> = emptyList()
     private var parRanges: List<IntRange?>? = null
     private var playToken = 0
@@ -91,6 +94,7 @@ internal class TextViewNarration(
     /** Starts narrating [chapterId], from the par at or after [startOffset] in the rendered text when given. */
     fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null, keepPause: Boolean = false) {
         val token = ++playToken
+        requestedChapterId = chapterId
         val bound = controller
         if (bound != null && boundChapterId == chapterId) {
             switching = false
@@ -202,6 +206,7 @@ internal class TextViewNarration(
     private fun parAt(offset: Int): Int? {
         val ranges = ranges() ?: return null
         return ranges.indexOfFirst { it != null && it.last >= offset }.takeIf { it >= 0 }
+            ?: ranges.indexOfLast { it != null }.takeIf { it >= 0 }
     }
 
     private fun endSession() {

@@ -129,8 +129,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         // An overlay fragment of chapterId: appended chapters share the document, so ids can repeat across them.
         const val NARRATION_FRAGMENT_JS = """
             function(id, chapterId) {
-                if (chapterId == null) return document.getElementById(id);
+                if (chapterId == null) return id ? document.getElementById(id) : null;
                 var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]');
+                if (!id) return root;
                 return root ? root.querySelector('#' + CSS.escape(id)) : null;
             }
         """
@@ -2361,6 +2362,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun handoffNarrationToAppendedChapter() {
         val endedId = narration.boundChapterId
+        val stopGeneration = ttsStopGeneration
         narrationAppendJob?.cancel()
         narrationAppendJob = scope.launch {
             appendJob?.join()
@@ -2373,7 +2375,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     setJsLoadingNext()
                 }
             }
-            if (!narration.sessionActive || narration.boundChapterId != endedId) return@launch
+            if (stopGeneration != ttsStopGeneration || !narration.sessionActive || narration.boundChapterId != endedId) {
+                return@launch
+            }
             val endedIndex = loadedChapters.indexOfFirst { it.chapter.id == endedId }
             val next = loadedChapters.getOrNull(endedIndex + 1)?.chapter
             if (endedIndex < 0 || next == null) {
@@ -3087,7 +3091,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         @JavascriptInterface
         fun requestNarration(command: String, arg: String) {
-            activity.runOnUiThread { narration.handleCommand(command, arg) }
+            activity.runOnUiThread {
+                if (command == "play") stopTtsForNarration()
+                narration.handleCommand(command, arg)
+            }
         }
 
         @JavascriptInterface
@@ -3992,14 +3999,21 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         if (awaitNarrationLookup(chapterId) { switchReadingMode(chapterId) }) return
-        val fragmentId = if (narration.sessionActive) narration.currentFragmentId else null
+        val fragmentId = if (narration.sessionActive) {
+            narration.currentFragmentId ?: narration.boundChapterId?.let { "" }
+        } else {
+            null
+        }
         val paragraph = if (narration.sessionActive) null else ttsController.getParagraphProgress().first
-        val boundId = narration.boundChapterId ?: "null"
+        val bound = narration.boundChapterId
+        val boundId = bound ?: "null"
         when {
             narration.useNarration && paragraph != null -> {
                 val ids = JSONArray(narration.fragmentIds)
                 evaluateJavascriptSafe("($PARAGRAPH_TO_FRAGMENT_JS)($paragraph, $ids, $boundId);") { raw ->
-                    if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+                    if (generation != ttsPointStartGeneration || narration.boundChapterId != bound) {
+                        return@evaluateJavascriptSafe
+                    }
                     stopTts()
                     val id = unescapeJsResult(raw).takeIf { it.isNotBlank() && it != "null" }
                     if (id != null) narration.playFrom(id) else narration.play()

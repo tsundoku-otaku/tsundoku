@@ -433,21 +433,10 @@ $spineItems
             val prefix = chapterFilePrefix(index)
             val ids = Jsoup.parseBodyFragment(chapter.content).getElementsByAttribute("id")
                 .mapTo(hashSetOf()) { it.id() }
-            val parEnds = narration.pars.mapIndexed { i, par ->
-                val next = narration.pars.getOrNull(i + 1)
-                when {
-                    par.clipEndMs >= 0 -> par.clipEndMs
-                    next != null && next.audioHref == par.audioHref && next.clipBeginMs >= par.clipBeginMs ->
-                        next.clipBeginMs
-                    else -> narration.audioDurationsMs[par.audioHref] ?: -1L
-                }
-            }
-            val kept = narration.pars.withIndex()
-                .filter { (_, par) ->
-                    (par.fragmentId.isEmpty() || par.fragmentId in ids) &&
-                        par.audioHref in narration.audio
-                }
-                .filter { (_, par) ->
+            val pars = narration.pars
+                .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }
+                .filter { narration.audio.getValue(it.audioHref).extension.lowercase() in AUDIO_EXTENSIONS }
+                .filter { par ->
                     par.fragmentId.isNotEmpty() ||
                         documentParOwners.getOrPut(
                             listOf(
@@ -458,14 +447,13 @@ $spineItems
                             ),
                         ) { index } == index
                 }
-            val pars = kept.map { it.value }
             if (pars.isEmpty()) return@forEachIndexed
 
             val smilBody = StringBuilder()
             pars.forEachIndexed { parIdx, par ->
                 val file = narration.audio.getValue(par.audioHref)
                 val audio = audioNames.getOrPut(file.absolutePath) {
-                    val extension = file.extension.lowercase().takeIf { it in AUDIO_EXTENSIONS } ?: "mp3"
+                    val extension = file.extension.lowercase()
                     audioSources[file.absolutePath] = file
                     AudioOutput("a${audioNames.size}.$extension", audioMimeType(extension))
                 }
@@ -489,8 +477,11 @@ $smilBody        </seq>
 </smil>"""
             writeEntry(zip, "OEBPS/smil/$prefix.smil", smil)
             chapterSmil[index] = prefix
-            durations[index] = if (kept.all { parEnds[it.index] >= 0 }) {
-                kept.sumOf { parEnds[it.index] - it.value.clipBeginMs }
+            val parDurations = pars.map { par ->
+                (par.clipEndMs.takeIf { it >= 0 } ?: narration.audioDurationsMs[par.audioHref])?.minus(par.clipBeginMs)
+            }
+            durations[index] = if (null !in parDurations) {
+                parDurations.sumOf { it ?: 0L }
             } else {
                 null
             }

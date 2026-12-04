@@ -1315,6 +1315,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
+    private fun stopNarrationForTts() {
+        pendingNarrationChapterId = null
+        if (narration.sessionActive) narration.stop()
+    }
+
     private fun handoffNarrationToNextChapter(endedChapterId: Long) {
         val endedIndex = loadedChapters.indexOfFirst { it.chapter.chapter.id == endedChapterId }
         val loadedNext = loadedChapters.getOrNull(endedIndex + 1)?.takeIf { endedIndex >= 0 && it.isTextSet }
@@ -1643,6 +1648,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             startNarration()
             return
         }
+        stopNarrationForTts()
         ttsController.ensureInitialized()
         if (!ttsController.ttsInitialized) {
             logcat(LogPriority.WARN) { "TTS: Not initialized yet, waiting..." }
@@ -1810,6 +1816,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             startNarration(narrationTarget, offset)
             return
         }
+        stopNarrationForTts()
         ttsController.ensureInitialized()
         if (!ttsController.ttsInitialized) {
             logcat(LogPriority.WARN) { "TTS: Not initialized yet" }
@@ -1990,6 +1997,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         ) {
             // A handoff a newer start replaced still navigates here; the chapter being read is about
             // to be cleared, so its playback can't continue against the new content.
+            stopTts()
+        } else if (clearsQueue && narration.sessionActive && pendingNarrationChapterId != newChapterId &&
+            narration.requestedChapterId != newChapterId
+        ) {
             stopTts()
         }
 

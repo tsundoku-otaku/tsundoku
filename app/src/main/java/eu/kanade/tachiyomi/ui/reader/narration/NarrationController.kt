@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -98,7 +99,10 @@ class NarrationController(
         loadJob = scope.launch {
             val items = try {
                 withContext(Dispatchers.IO) {
-                    timeline.segments.indices.map { index -> mediaItem(timeline, index) }
+                    timeline.segments.indices.map { index ->
+                        ensureActive()
+                        mediaItem(timeline, index)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
