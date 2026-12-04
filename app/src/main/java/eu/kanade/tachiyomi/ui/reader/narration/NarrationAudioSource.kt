@@ -69,13 +69,14 @@ class EpubNarrationAudioSource(
                         val expected = entry.size
                         input.use { stream ->
                             if (expected > MAX_AUDIO_BYTES) throw IOException("Audio entry $audioHref is too large")
-                            partial.outputStream().use { out -> stream.copyLimited(out) }
+                            partial.outputStream().use { out -> stream.copyLimited(out, isActive = isActive) }
                         }
                         check(expected < 0 || partial.length() == expected) {
                             "Truncated audio entry $audioHref: ${partial.length()} of $expected bytes"
                         }
                     }
                 }
+                if (!isActive()) throw CancellationException("Narration load was cancelled")
                 check(partial.renameTo(target)) { "Cannot finalize $target" }
             } finally {
                 partial.delete()
@@ -157,10 +158,15 @@ class EpubNarrationAudioSource(
 }
 
 /** Copies at most [EpubNarrationAudioSource.MAX_AUDIO_BYTES], failing on anything longer. */
-fun InputStream.copyLimited(out: OutputStream, limit: Long = EpubNarrationAudioSource.MAX_AUDIO_BYTES): Long {
+fun InputStream.copyLimited(
+    out: OutputStream,
+    limit: Long = EpubNarrationAudioSource.MAX_AUDIO_BYTES,
+    isActive: () -> Boolean = { true },
+): Long {
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     var total = 0L
     while (true) {
+        if (!isActive()) throw CancellationException("Audio copy was cancelled")
         val read = read(buffer)
         if (read < 0) return total
         total += read

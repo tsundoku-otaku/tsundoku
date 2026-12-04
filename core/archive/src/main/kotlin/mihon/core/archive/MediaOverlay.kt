@@ -131,19 +131,23 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
 }
 
 fun isSupportedNarrationAudio(href: String, mediaType: String? = null): Boolean {
-    val name = href.substringAfterLast('/').substringAfterLast('\\')
-    if ('.' !in name || name.substringAfterLast('.').lowercase() in EpubWriter.AUDIO_EXTENSIONS) return true
-    return mediaType?.let(::narrationAudioExtension) != null
+    val extension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "").lowercase()
+    if (mediaType != null && narrationAudioExtension(mediaType) != null) return true
+    if (extension.isEmpty()) return mediaType == null
+    return extension in EpubWriter.AUDIO_EXTENSIONS
 }
 
-fun narrationAudioExtension(mediaType: String): String? = when (mediaType.substringBefore(';').trim().lowercase()) {
-    "audio/mpeg", "audio/mp3" -> "mp3"
-    "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
-    "audio/aac" -> "aac"
-    "audio/ogg" -> "ogg"
-    "audio/opus" -> "opus"
-    "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
-    else -> null
+fun narrationAudioExtension(mediaType: String): String? {
+    val parameters = mediaType.substringAfter(';', "").lowercase()
+    return when (mediaType.substringBefore(';').trim().lowercase()) {
+        "audio/mpeg", "audio/mp3" -> "mp3"
+        "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
+        "audio/aac" -> "aac"
+        "audio/ogg" -> if ("opus" in parameters) "opus" else "ogg"
+        "audio/opus" -> "opus"
+        "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
+        else -> null
+    }
 }
 
 /** Reads a global (non-refining) `<meta property="[property]">` value from an OPF document. */

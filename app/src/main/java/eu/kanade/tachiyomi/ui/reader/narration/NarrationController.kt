@@ -49,6 +49,7 @@ class NarrationController(
     private var startParWhenLoaded: Int? = null
     private var lastOverlay: MediaOverlay? = null
     private var failureAtEnd: Exception? = null
+    private var requestCount = 0
 
     var currentPar: Int = -1
         private set
@@ -73,7 +74,8 @@ class NarrationController(
                 callbacks.onEnded()
             } else {
                 val resumePar = timeline?.pars?.size ?: 0
-                scope.launch { failAt(failure, resumePar) }
+                val request = requestCount
+                scope.launch { if (request == requestCount) failAt(failure, resumePar) }
             }
         }
 
@@ -146,7 +148,6 @@ class NarrationController(
                 return@launch
             }
             val start = requested.coerceIn(playable.pars.indices)
-            startParWhenLoaded = null
             // MP3s without a seek table are otherwise unseekable, so a clip starting past 0 could not play.
             val extractors = DefaultExtractorsFactory()
                 .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
@@ -180,6 +181,7 @@ class NarrationController(
                 return@launch
             }
             player = exo
+            startParWhenLoaded = null
             publishPar(start)
             if (playWhenLoaded) {
                 playWhenLoaded = false
@@ -200,6 +202,7 @@ class NarrationController(
     }
 
     fun play() {
+        requestCount++
         val loaded = player
         if (loaded == null) {
             val overlay = lastOverlay
@@ -227,11 +230,17 @@ class NarrationController(
     }
 
     fun seekToPar(parIndex: Int) {
+        requestCount++
         val timeline = timeline ?: return
         val target = parIndex.coerceIn(timeline.pars.indices)
         val loaded = player
         if (loaded == null) {
             startParWhenLoaded = target
+            return
+        }
+        val failure = failureAtEnd
+        if (failure != null && parIndex >= timeline.pars.size) {
+            failAt(failure, parIndex)
             return
         }
         val (segment, position) = timeline.seekTarget(target)

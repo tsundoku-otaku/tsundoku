@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
@@ -544,9 +545,10 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     /** Media overlay for a chapter of a local EPUB, null when it has none, a failure when it could not be read. */
     suspend fun getNarrationInfo(chapterUrl: String): Result<NarrationInfo?> {
-        val lookup = narrationLookupScope.async { runCatching { findNarrationInfo(chapterUrl) } }
+        val lookup = narrationLookupScope.async { runCatching { runInterruptible { findNarrationInfo(chapterUrl) } } }
         val result = withTimeoutOrNull(NARRATION_LOOKUP_TIMEOUT_MS) { lookup.await() }
-            ?: Result.failure(TimeoutException("Narration lookup timed out for $chapterUrl"))
+            ?: Result.failure<NarrationInfo?>(TimeoutException("Narration lookup timed out for $chapterUrl"))
+                .also { lookup.cancel() }
         return result.onFailure { logcat(LogPriority.WARN, it) { "Narration lookup failed for $chapterUrl" } }
     }
 

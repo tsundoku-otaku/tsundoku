@@ -358,5 +358,9 @@ class MediaOverlayTest {
         assertFalse(isSupportedNarrationAudio("OEBPS/audio/a.bin"))
         assertTrue(isSupportedNarrationAudio("OEBPS/audio/a.bin", "audio/mpeg"))
         assertFalse(isSupportedNarrationAudio("OEBPS/audio/a.bin", "application/octet-stream"))
+        assertFalse(isSupportedNarrationAudio("OEBPS/audio/track", "application/octet-stream"))
+        assertEquals("opus", narrationAudioExtension("audio/ogg; codecs=opus"))
+        assertEquals("ogg", narrationAudioExtension("audio/ogg"))
+        assertEquals("opus", narrationAudioExtension("audio/opus"))
     }
 }

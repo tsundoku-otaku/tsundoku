@@ -1312,7 +1312,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         handoff: Boolean = false,
     ) {
         target ?: return
-        if (!handoff) cancelNarrationHandoff()
+        if (!handoff) {
+            activity.cancelHandoffNavigation()
+            cancelNarrationHandoff()
+        }
         if (isNarrationBlocked()) {
             narration.stop()
             return
@@ -1350,8 +1353,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun cancelNarrationHandoff() {
+        if (pendingNarrationChapterId != null || narrationHandoffJob != null) activity.cancelHandoffNavigation()
         pendingNarrationChapterId = null
-        activity.cancelHandoffNavigation()
         narrationHandoffJob?.cancel()
         narrationHandoffJob = null
     }
@@ -1765,6 +1768,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsTextTarget = null
         pendingTtsAlignToSentence = null
         pendingTtsHandoffAfterPrefetch = false
+        activity.cancelHandoffNavigation()
         cancelNarrationHandoff()
         ttsStartGeneration++
         handoffState = TtsHandoffState.Idle
@@ -1882,7 +1886,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsHandoffAfterPrefetch = false
         val narrationTarget = target ?: currentNarrationTarget()
         clearPendingTtsInit()
-        if (awaitNarrationLookup(narrationTarget) { startReadingAt(target, offset, point, alignToSentence) }) return
+        val deferred = awaitNarrationLookup(narrationTarget) {
+            val current = target?.let { old -> loadedChapters.firstOrNull { it.chapter.chapter.id == old.chapter.chapter.id } }
+            if (target == null || current === target) startReadingAt(target, offset, point, alignToSentence)
+        }
+        if (deferred) return
         if (useNarration(narrationTarget)) {
             startNarration(narrationTarget, offset)
             return
@@ -1984,7 +1992,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     fun reloadWithTranslation() {
         val generation = ++renderGeneration
         if (activity.isTranslationEnabled()) {
-            pendingNarrationChapterId = null
+            cancelNarrationHandoff()
             if (narration.sessionActive) narration.stop()
         }
         loadedChapters.forEach { loadedChapter ->

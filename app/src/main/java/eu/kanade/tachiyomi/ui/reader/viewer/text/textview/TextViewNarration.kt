@@ -213,8 +213,9 @@ internal class TextViewNarration(
 
     private fun parAt(offset: Int): Int? {
         val ranges = ranges() ?: return null
-        return ranges.indexOfFirst { it != null && it.last >= offset }.takeIf { it >= 0 }
-            ?: ranges.indexOfLast { it != null }.takeIf { it >= 0 }
+        val located = ranges.indices.filter { ranges[it] != null }
+        val candidates = located.filter { parTexts.getOrNull(it) != WHOLE_DOCUMENT }.ifEmpty { located }
+        return candidates.firstOrNull { (ranges[it]?.last ?: -1) >= offset } ?: candidates.lastOrNull()
     }
 
     private fun endSession() {

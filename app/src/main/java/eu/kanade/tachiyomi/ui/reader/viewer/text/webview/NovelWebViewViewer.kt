@@ -1695,11 +1695,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (!narration.sessionActive || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         val chapterId = narration.boundChapterId ?: return
         val (par, count) = narration.progress
-        if (count <= 0 || lastSavedNarrationPar == chapterId to par) return
+        if (count <= 0 || lastSavedNarrationPar == (chapterId to par)) return
         lastSavedNarrationPar = chapterId to par
         val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
         activity.saveNovelProgress(page, ((par * 100f) / count).toInt().coerceIn(0, 100))
     }
+
     private fun saveTtsProgressForChunk(chunkIndex: Int) {
         // Foreground: the per-chapter scroll bridge (onScrollProgress) owns progress and the slider.
         // WebView TTS extracts the whole loaded (multi-chapter) body, so its chunk% is document-wide,
@@ -3818,6 +3819,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     // The dragged point of a start waiting for TTS or the page; null for a tap.
     private var pendingTtsPoint: Pair<Float, Float>? = null
     private var pendingTtsParagraph: Int? = null
+    private var pendingTtsResumeStart = false
 
     // Bumped by every point start and by stopTts, so a JavaScript callback only speaks for its own request.
     private var ttsPointStartGeneration = 0
@@ -3965,6 +3967,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsAutoStartOnLoad = false
         pendingTtsPoint = null
         pendingTtsParagraph = null
+        pendingTtsResumeStart = false
         ttsPointStartGeneration++
         // A chapter load in flight still has to finish setting up the reader, so docState stays as is.
         ttsController.stop()
@@ -4001,6 +4004,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): pauseTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
+        if (ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused()) {
+            pendingTtsResumeStart = true
+        }
         ttsController.pause()
         dispatchTtsState()
     }
@@ -4008,6 +4014,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun resumeTts() {
         if (narration.sessionActive) {
             narration.resume()
+            return
+        }
+        if (pendingTtsResumeStart) {
+            pendingTtsResumeStart = false
+            startTts()
             return
         }
         ttsController.resume()
@@ -4098,7 +4109,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun isTtsPaused(): Boolean = if (narration.sessionActive) narration.paused else ttsController.isPaused()
+    fun isTtsPaused(): Boolean =
+        if (narration.sessionActive) narration.paused else ttsController.isPaused() || pendingTtsResumeStart
 
     fun isTtsSpeaking(): Boolean = if (narration.sessionActive) !narration.paused else ttsController.isSpeaking()
 
