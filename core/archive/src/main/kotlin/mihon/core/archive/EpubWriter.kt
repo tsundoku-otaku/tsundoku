@@ -436,6 +436,7 @@ $spineItems
             val pars = narration.pars
                 .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }
                 .filter { narration.audio.getValue(it.audioHref).extension.lowercase() in AUDIO_EXTENSIONS }
+                .filter { par -> narration.audioDurationsMs[par.audioHref]?.let { par.clipBeginMs < it } ?: true }
                 .filter { par ->
                     par.fragmentId.isNotEmpty() ||
                         documentParOwners.getOrPut(
@@ -466,7 +467,10 @@ $spineItems
                     audioSources[file.absolutePath] = file
                     AudioOutput("a${audioNames.size}.$extension", audioMimeType(extension))
                 }
-                val clipEnd = if (par.clipEndMs >= 0) " clipEnd=\"${formatClock(par.clipEndMs)}\"" else ""
+                val fileEnd = narration.audioDurationsMs[par.audioHref]
+                val clipEndMs =
+                    fileEnd?.takeIf { par.clipEndMs >= 0 }?.let { minOf(par.clipEndMs, it) } ?: par.clipEndMs
+                val clipEnd = if (clipEndMs >= 0) " clipEnd=\"${formatClock(clipEndMs)}\"" else ""
                 val type = if (par.skippable) " epub:type=\"note\"" else ""
                 val fragment = if (par.fragmentId.isEmpty()) "" else "#${escapeXml(encodeFragment(par.fragmentId))}"
                 smilBody.append(

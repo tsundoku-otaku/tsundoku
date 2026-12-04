@@ -117,6 +117,7 @@ internal class TextViewNarration(
             val info = narrationInfo(chapterUrl)
             if (token != playToken) return@launch
             if (info == null || !sessionActive) {
+                if (info == null) releaseController()
                 switching = false
                 host.clearHighlight()
                 endSession()
@@ -151,11 +152,13 @@ internal class TextViewNarration(
     fun pause() {
         pausedBeforeLoad = controller == null || switching
         controller?.pause()
+        host.onSessionChanged()
     }
 
     fun resume() {
         pausedBeforeLoad = false
         if (!switching) controller?.play()
+        host.onSessionChanged()
     }
 
     /** Text offsets of [chapterId] are recomputed after it is rendered again. */

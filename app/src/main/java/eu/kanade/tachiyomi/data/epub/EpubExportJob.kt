@@ -36,6 +36,7 @@ import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
+import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
@@ -302,6 +303,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                         originalNarration = extractNarrationForExport(
                                             localContext = localContext,
                                             chapterHref = resolvedLocalChapterHref,
+                                            chapterHtml = localExport.html,
                                             audioDir = File(tempDir, "narration-audio"),
                                             extracted = extractedNarrationAudio,
                                             failed = failedNarrationAudio,
@@ -840,6 +842,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
     private fun extractNarrationForExport(
         localContext: LocalEpubContext,
         chapterHref: String?,
+        chapterHtml: String,
         audioDir: File,
         extracted: MutableMap<String, File>,
         failed: MutableSet<String>,
@@ -852,7 +855,10 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                 onAudioFailed()
             }
             .getOrNull() ?: return null
-        val pars = overlay.pars.filter { it.textHref == overlay.documentPath }
+        val ids = Jsoup.parseBodyFragment(chapterHtml).getElementsByAttribute("id").mapTo(HashSet()) { it.id() }
+        val pars = overlay.pars.filter {
+            it.textHref == overlay.documentPath && (it.fragmentId.isEmpty() || it.fragmentId in ids)
+        }
         if (pars.isEmpty()) return null
 
         audioDir.mkdirs()
@@ -892,7 +898,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             .distinct()
             .forEach { href ->
                 audio.remove(href)
-                if (failed.add("${localContext.key}|$href")) onAudioFailed()
+                if (failed.add("${localContext.key}|$href#duration")) onAudioFailed()
             }
         if (audio.isEmpty()) return null
 

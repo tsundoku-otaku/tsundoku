@@ -1255,6 +1255,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             }
 
             override fun highlight(chapterId: Long, range: IntRange) {
+                if (!preferences.novelTtsEnableHighlight.get()) return
                 val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return
                 if (!loaded.isLoaded || !loaded.isTextSet) return
                 clearTtsSpansInLoadedChapters()
@@ -1342,6 +1343,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun handoffNarrationToNextChapter(endedChapterId: Long) {
+        loadedChapters.firstOrNull { it.chapter.chapter.id == endedChapterId }?.chapter?.pages?.firstOrNull()
+            ?.let { activity.saveNovelProgress(it, 100) }
         if (!preferences.novelTtsAutoNextChapter.get()) {
             narration.stop()
             return
@@ -1395,7 +1398,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             else -> null
         }
         val wasActive = isTtsActive()
-        if (wasActive) stopTts()
+        if (wasActive) stopTts() else ttsStartGeneration++
         val preferred = !preferences.novelNarrationPreferred.get()
         preferences.novelNarrationPreferred.set(preferred)
         if (wasActive) {

@@ -247,6 +247,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         onChapterEnded = ::handoffNarrationToNextChapter,
         onSessionChanged = {
             dispatchTtsState()
+            saveNarrationProgress()
             activity.onNarrationStateChanged()
         },
     )
@@ -1666,6 +1667,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * service would lose progress until the user returns.
      */
     private var lastSavedTtsChunkIndex: Int = -1
+    private var lastSavedNarrationPar: Pair<Long, Int>? = null
+
+    private fun saveNarrationProgress() {
+        if (!narration.sessionActive || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val chapterId = narration.boundChapterId ?: return
+        val (par, count) = narration.progress
+        if (count <= 0 || lastSavedNarrationPar == chapterId to par) return
+        lastSavedNarrationPar = chapterId to par
+        val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
+        activity.saveNovelProgress(page, (((par + 1) * 100f) / count).toInt().coerceIn(0, 100))
+    }
     private fun saveTtsProgressForChunk(chunkIndex: Int) {
         // Foreground: the per-chapter scroll bridge (onScrollProgress) owns progress and the slider.
         // WebView TTS extracts the whole loaded (multi-chapter) body, so its chunk% is document-wide,
@@ -2348,6 +2360,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun handoffNarrationToNextChapter() {
+        narration.boundChapterId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }
+            ?.pages?.firstOrNull()
+            ?.let { activity.saveNovelProgress(it, 100) }
         if (!preferences.novelTtsAutoNextChapter.get()) {
             narration.stop()
             return
@@ -3988,7 +4003,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun toggleNarrationMode(): Boolean {
         val preferred = !preferences.novelNarrationPreferred.get()
         preferences.novelNarrationPreferred.set(preferred)
-        if (isTtsActive()) switchReadingMode()
+        if (isTtsActive()) switchReadingMode() else ttsPointStartGeneration++
         return preferred
     }
 

@@ -35,6 +35,8 @@ private val SKIPPABLE_TYPES = setOf(
 )
 
 private val CLOCK_UNITS = listOf("ms" to 1L, "min" to 60_000L, "h" to 3_600_000L, "s" to 1_000L)
+private val CLOCK_INTEGER = Regex("[0-9]{1,15}")
+private val CLOCK_NUMBER = Regex("[0-9]{1,15}([.][0-9]{1,9})?")
 
 /** Parses a SMIL clock value (`hh:mm:ss.fff`, `mm:ss`, `12.5s`, `1500ms`, `2min`, `1h`, `npt=`) into ms. */
 fun parseClockValue(raw: String?): Long? {
@@ -45,10 +47,11 @@ fun parseClockValue(raw: String?): Long? {
         if (':' in value) {
             val parts = value.split(':')
             if (parts.size !in 2..3) return null
+            if (!CLOCK_NUMBER.matches(parts.last()) || parts.dropLast(1).any { !CLOCK_INTEGER.matches(it) }) return null
             val seconds = BigDecimal(parts.last())
             val minutes = parts[parts.size - 2].toLong()
             val hours = if (parts.size == 3) parts[0].toLong() else 0L
-            if (seconds.signum() < 0 || minutes < 0 || hours < 0 || (minutes > 59 && parts.size == 3)) return null
+            if (seconds >= BigDecimal(60) || (minutes > 59 && parts.size == 3)) return null
             return BigDecimal(hours).multiply(BigDecimal(3_600_000L))
                 .add(BigDecimal(minutes).multiply(BigDecimal(60_000L)))
                 .add(seconds.multiply(BigDecimal(1000)))
@@ -64,8 +67,8 @@ fun parseClockValue(raw: String?): Long? {
                 break
             }
         }
+        if (!CLOCK_NUMBER.matches(value)) return null
         val number = BigDecimal(value)
-        if (number.signum() < 0) return null
         return number.multiply(BigDecimal(factor)).setScale(0, RoundingMode.HALF_UP).longValueExact()
     } catch (_: NumberFormatException) {
         return null
@@ -103,8 +106,10 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
         // An empty fragment targets the whole document.
         val fragment = urlDecodePath(textSrc.substringAfter('#', ""))
         if (audioSrc.isEmpty()) continue
-        val clipBeginMs = parseClockValue(audio.attrIgnoreCase("clipBegin", "clip-begin")) ?: 0L
-        val clipEndMs = parseClockValue(audio.attrIgnoreCase("clipEnd", "clip-end")) ?: -1L
+        val rawClipBegin = audio.attrIgnoreCase("clipBegin", "clip-begin")
+        val rawClipEnd = audio.attrIgnoreCase("clipEnd", "clip-end")
+        val clipBeginMs = parseClockValue(rawClipBegin) ?: if (rawClipBegin.isNullOrBlank()) 0L else continue
+        val clipEndMs = parseClockValue(rawClipEnd) ?: if (rawClipEnd.isNullOrBlank()) -1L else continue
         if (clipEndMs in 0 until clipBeginMs) continue
 
         raw += Par(

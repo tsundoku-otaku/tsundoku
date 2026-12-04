@@ -194,6 +194,10 @@ internal class WebViewNarration(
         wantsToPlay = true
         val narrationController = controller
         if (narrationController == null) {
+            if (!lookupPending && lookupFailed) {
+                boundChapterUrl?.let { onChapterReady(it, boundChapterId, narrationBlocked = false) }
+                wantsToPlay = true
+            }
             // A play request during the lookup starts the overlay once it is ready.
             if (lookupPending && !sessionActive) {
                 sessionActive = true
@@ -214,11 +218,13 @@ internal class WebViewNarration(
     fun pause() {
         wantsToPlay = false
         controller?.pause()
+        onSessionChanged()
     }
 
     fun resume() {
         wantsToPlay = true
         controller?.play()
+        onSessionChanged()
     }
 
     fun stop() {
@@ -292,7 +298,9 @@ internal class WebViewNarration(
         override fun onParChanged(parIndex: Int, par: Par) {
             resumePar = parIndex
             // Idle narration marks nothing; a stop during loading must not bring the mark back.
-            if (sessionActive) {
+            if (sessionActive && !preferences.novelTtsEnableHighlight.get()) {
+                evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
+            } else if (sessionActive) {
                 evaluateJs(
                     "window.__tsundokuNarration && window.__tsundokuNarration.setActive(" +
                         "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, " +

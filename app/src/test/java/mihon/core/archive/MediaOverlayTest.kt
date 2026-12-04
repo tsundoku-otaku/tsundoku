@@ -82,6 +82,7 @@ class MediaOverlayTest {
         listOf(
             null, "", "abc", "1:2:3:4", "-1s", "1:99:00", "s", "1.2.3s",
             "3000000000000000:00:00", "99999999999999999999:00:00", "1e30s", "9223372036854775807h",
+            "1e-1000000000s", "0:00:1e-1000000000", "0:00:60", "1:75", "+5s", ".5s",
         ).forEach {
             assertNull(parseClockValue(it), it)
         }
@@ -310,5 +311,18 @@ class MediaOverlayTest {
         """.trimIndent()
 
         assertEquals(listOf("p2"), overlay(opf, smil)!!.pars.map { it.fragmentId })
+    }
+
+    @Test
+    fun `pars with a malformed explicit clip are dropped`() {
+        val smil = """
+            <smil><body>
+              <par><text src="../text/ch1.xhtml#p1"/><audio src="../a.mp3" clipBegin="0s" clipEnd="oops"/></par>
+              <par><text src="../text/ch1.xhtml#p2"/><audio src="../a.mp3" clipBegin="bad" clipEnd="2s"/></par>
+              <par><text src="../text/ch1.xhtml#p3"/><audio src="../a.mp3" clipBegin="2s"/></par>
+            </body></smil>
+        """.trimIndent()
+
+        assertEquals(listOf("p3"), overlay(opf, smil)!!.pars.map { it.fragmentId })
     }
 }
