@@ -544,13 +544,14 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             if (!file.extension.equals("epub", true)) return@withIOContext null
             file.epubReader(context).use { epub ->
                 val overlay = epub.getMediaOverlay(entryPath) ?: return@use null
-                var pars = overlay.pars.filter { it.textHref == overlay.documentPath }
+                val entries = epub.entryNames()
+                var pars = overlay.pars.filter { it.textHref == overlay.documentPath && it.audioHref in entries }
                 if ('#' in chapterHref) {
                     // When the file is split into several chapters, only the rendered section is narrated.
                     val renderedIds = Jsoup.parse(epub.getChapterContent(chapterHref))
                         .select("[id]").mapTo(HashSet()) { it.id() }
-                    val sectionPars = pars.filter { it.fragmentId in renderedIds }
-                    if (sectionPars.size < pars.count { it.fragmentId.isNotEmpty() }) pars = sectionPars
+                    val sectionPars = pars.filter { it.fragmentId.isEmpty() || it.fragmentId in renderedIds }
+                    if (sectionPars.size < pars.size) pars = sectionPars
                 }
                 overlay.copy(pars = pars)
                     .takeIf { it.pars.isNotEmpty() }

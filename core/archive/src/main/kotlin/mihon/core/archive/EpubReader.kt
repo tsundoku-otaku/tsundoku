@@ -99,13 +99,19 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         return getImagesFromPages(pages, ref)
     }
 
-    /** Media overlay of the spine document at zip entry [documentPath], or null when it has none. */
+    /**
+     * Media overlay of the spine document [documentPath], a zip entry path or one relative to the package
+     * document, or null when it has none.
+     */
     fun getMediaOverlay(documentPath: String): MediaOverlay? {
         val packageHref = getPackageHref()
         val packageDir = getParentDirectory(packageHref)
+        val opf = getPackageDocument(packageHref)
+        val entryPath = documentPath.takeIf { findMediaOverlayItem(opf, it, packageDir, ::resolveZipPath) != null }
+            ?: resolveZipPath(packageDir, documentPath)
         return buildMediaOverlay(
-            opf = getPackageDocument(packageHref),
-            documentPath = documentPath,
+            opf = opf,
+            documentPath = entryPath,
             packageDir = packageDir,
             resolve = ::resolveZipPath,
             parentOf = ::getParentDirectory,
@@ -116,6 +122,9 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
             },
         )
     }
+
+    /** Names of all entries in the archive. */
+    fun entryNames(): Set<String> = reader.useEntries { entries -> entries.mapTo(HashSet()) { it.name } }
 
     /** True when at least one spine document has an overlay with playable pars. */
     fun hasAnyMediaOverlay(): Boolean {
