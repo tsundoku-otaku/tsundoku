@@ -2569,7 +2569,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 startNarration(loaded, offset)
             } else {
                 loaded.block.container.doOnLayout {
-                    if (pending.generation == ttsStartGeneration) startTtsFromPoint(pending.point)
+                    if (pending.generation == ttsStartGeneration && pending.pauses == pauseGeneration) {
+                        startTtsFromPoint(pending.point)
+                    }
                 }
             }
         }

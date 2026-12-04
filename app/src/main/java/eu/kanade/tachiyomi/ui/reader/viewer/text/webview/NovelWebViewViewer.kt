@@ -1724,6 +1724,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var lastSavedTtsChunkIndex: Int = -1
     private var lastSavedNarrationPar: Pair<Long, Int>? = null
     private var narrationSaveInFlight: Pair<Long, Int>? = null
+    private var narrationSaveSeq = 0
+    private var narrationOwnsLoadingLatch = false
 
     private fun saveNarrationProgress() {
         if (!narration.sessionActive || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
@@ -1734,8 +1736,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (lastSavedNarrationPar == key || narrationSaveInFlight == key) return
         val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
         narrationSaveInFlight = key
+        val seq = ++narrationSaveSeq
         evaluateJavascriptSafe("($NARRATION_SCROLL_RATIO_JS)(${JSONObject.quote(fragment)}, $chapterId);") { raw ->
             if (narrationSaveInFlight == key) narrationSaveInFlight = null
+            if (seq != narrationSaveSeq || !narration.sessionActive) return@evaluateJavascriptSafe
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
@@ -2427,6 +2431,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun handoffNarrationToNextChapter() {
         val endedId = narration.boundChapterId
         val lastFragment = narration.lastFragmentId
+        narrationSaveSeq++
         endedId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }?.pages?.firstOrNull()?.let { page ->
             if (lastFragment.isNullOrEmpty()) {
                 activity.saveNovelProgress(page, 100)
@@ -2460,11 +2465,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         narrationAppendJob = scope.launch {
             withTimeoutOrNull(30_000L) {
                 appendJob?.join()
-                if (loadedChapters.lastOrNull()?.chapter?.id == endedId && !isLoadingNext) {
+                if (stopGeneration == ttsStopGeneration && loadedChapters.lastOrNull()?.chapter?.id == endedId &&
+                    !isLoadingNext
+                ) {
                     isLoadingNext = true
+                    narrationOwnsLoadingLatch = true
                     try {
                         appendNextChapterIfAvailable()
                     } finally {
+                        narrationOwnsLoadingLatch = false
                         isLoadingNext = false
                         setJsLoadingNext()
                     }
@@ -3892,6 +3901,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun stopTtsForNarration() {
         ttsPointStartGeneration++
         pendingTtsAutoStartOnLoad = false
+        clearPendingTtsResume()
         if (!ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused() &&
             ttsController.pendingStartRequest == null
         ) {
@@ -4038,7 +4048,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         // it so infinite scroll resumes once TTS is off, but not while a real append is in flight:
         // that append still owns the latch and will release it, and clobbering it here would let a
         // second scroll launch a duplicate append.
-        if (appendJob?.isActive != true) {
+        if (appendJob?.isActive != true && !narrationOwnsLoadingLatch) {
             isLoadingNext = false
             setJsLoadingNext()
         }
@@ -4230,9 +4240,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         if (x != null && y != null && pointChapterId == null && preferences.novelNarrationPreferred.get()) {
             // Appended chapters share the viewport, so the overlay is the one of the chapter under the point.
-            evaluateJavascriptSafe("($POINT_CHAPTER_JS)($x, $y);") { raw ->
+            val script = "JSON.stringify({ chapter: ($POINT_CHAPTER_JS)($x, $y), " +
+                "paragraph: ($READING_TARGET_JS)($x, $y, null, null) });"
+            evaluateJavascriptSafe(script) { raw ->
                 if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
-                readFromPoint(x, y, paragraph, unescapeJsResult(raw).toLongOrNull() ?: NO_CHAPTER_ID)
+                val json = runCatching { JSONObject(unescapeJsResult(raw)) }.getOrNull()
+                val chapterId = json?.optString("chapter")?.toLongOrNull() ?: NO_CHAPTER_ID
+                val anchor = paragraph ?: json?.optString("paragraph")?.toIntOrNull()
+                readFromPoint(x, y, anchor, chapterId)
             }
             return
         }
@@ -4241,7 +4256,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             pendingTtsPoint = null
             val ids = JSONArray(narration.fragmentIds)
             val boundId = narration.boundChapterId
-            evaluateJavascriptSafe("($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"}, $ids, ${boundId ?: "null"});") { raw ->
+            val target = if (paragraph != null) {
+                "($PARAGRAPH_TO_FRAGMENT_JS)($paragraph, $ids, ${boundId ?: "null"});"
+            } else {
+                "($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"}, $ids, ${boundId ?: "null"});"
+            }
+            evaluateJavascriptSafe(target) { raw ->
                 if (generation != ttsPointStartGeneration || narration.boundChapterId != boundId) {
                     return@evaluateJavascriptSafe
                 }

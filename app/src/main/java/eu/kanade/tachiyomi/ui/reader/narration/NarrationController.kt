@@ -83,7 +83,9 @@ class NarrationController(
 
         override fun onPlayerError(error: PlaybackException) {
             logcat(LogPriority.ERROR, error) { "Narration playback error" }
-            callbacks.onError(error)
+            val resumePar = currentPar.coerceAtLeast(0)
+            val request = requestCount
+            scope.launch { if (request == requestCount) failAt(error, resumePar) }
         }
     }
 
