@@ -1737,6 +1737,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe("($NARRATION_SCROLL_RATIO_JS)(${JSONObject.quote(fragment)}, $chapterId);") { raw ->
             if (narrationSaveInFlight == key) narrationSaveInFlight = null
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
+            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
             activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio))
         }
@@ -2345,7 +2346,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun currentTtsState(): String = when {
         narration.sessionActive -> if (narration.paused) "paused" else "playing"
-        ttsController.isPaused() -> "paused"
+        ttsController.isPaused() || pendingTtsResumeStart -> "paused"
         ttsController.isTtsAutoPlay || ttsController.isSpeaking() || ttsController.isStarting() -> "playing"
         else -> "stopped"
     }
@@ -2996,7 +2997,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     awaitingFirstScrollSample = true
 
                     updateChapterMetaJs()
-                    if (!narration.sessionActive) bindNarrationToReadingChapter()
+                    if (!narration.sessionActive && !narration.awaitingLookup) bindNarrationToReadingChapter()
                 }
             }
         }
@@ -4059,11 +4060,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): pauseTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
-        if (ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused()) {
+        val waitsOnInit = ttsController.pendingStartRequest != null
+        if (waitsOnInit || (ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused())) {
+            val paragraph = pendingTtsParagraph ?: requestedTtsParagraph
             pendingTtsResumeStart = true
-            pendingTtsResumeParagraph = requestedTtsParagraph
-            pendingTtsResumePoint = requestedTtsPoint.takeIf { requestedTtsParagraph == null }
+            pendingTtsResumeParagraph = paragraph
+            pendingTtsResumePoint = (pendingTtsPoint ?: requestedTtsPoint).takeIf { paragraph == null }
             pendingTtsAutoStartOnLoad = false
+            ttsController.pendingStartRequest = null
+            pendingTtsPoint = null
+            pendingTtsParagraph = null
         }
         ttsController.pause()
         dispatchTtsState()

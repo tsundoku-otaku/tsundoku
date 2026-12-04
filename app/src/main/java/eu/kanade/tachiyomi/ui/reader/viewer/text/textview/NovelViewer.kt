@@ -1239,6 +1239,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val offset: Int?,
         val point: Pair<Float, Int>?,
         val generation: Int,
+        val pauses: Int,
     )
 
     private var pendingNarrationOffset: PendingNarrationStart? = null
@@ -1378,8 +1379,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val ended = loadedChapters.firstOrNull { it.chapter.chapter.id == endedChapterId }
         val endedPage = ended?.chapter?.pages?.firstOrNull()
         val textLength = ended?.block?.fullText?.length ?: 0
-        val endOffset = narration.lastParEnd
-        if (endedPage != null && endOffset != null && textLength > 0) {
+        val endOffset = narration.lastParEnd ?: (textLength - 1)
+        if (endedPage != null && textLength > 0) {
             val percent = ((endOffset + 1) * 100 / textLength).coerceIn(0, 100)
             if (currentPage?.chapter === endedPage.chapter) {
                 progressSaveJob?.cancel()
@@ -1912,7 +1913,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             val pendingId = narrationTarget?.chapter?.chapter?.id
             if ((offset != null || fromViewport) && pendingId != null && narrationTarget.isTextSet == false) {
                 cancelNarrationHandoff()
-                pendingNarrationOffset = PendingNarrationStart(pendingId, offset, point, ttsStartGeneration)
+                pendingNarrationOffset = PendingNarrationStart(pendingId, offset, point, ttsStartGeneration, pauseGeneration)
                 return
             }
             startNarration(narrationTarget, offset)
@@ -2560,7 +2561,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         }
         pendingNarrationOffset?.takeIf { it.chapterId == loaded.chapter.chapter.id }?.let { pending ->
             pendingNarrationOffset = null
-            if (pending.generation != ttsStartGeneration || !useNarration(loaded)) return@let
+            if (pending.generation != ttsStartGeneration || pending.pauses != pauseGeneration || !useNarration(loaded)) {
+                return@let
+            }
             val offset = pending.offset
             if (offset != null) {
                 startNarration(loaded, offset)

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -1341,7 +1342,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             context.notificationBuilder(Notifications.CHANNEL_EPUB_EXPORT) {
                 setSmallIcon(android.R.drawable.ic_menu_save)
                 setContentTitle(context.stringResource(TDMR.strings.epub_export_job_complete_title))
-                setContentText(message)
+                setContentText(summary)
+                setStyle(NotificationCompat.BigTextStyle().bigText(message))
                 setAutoCancel(true)
             }.build(),
         )

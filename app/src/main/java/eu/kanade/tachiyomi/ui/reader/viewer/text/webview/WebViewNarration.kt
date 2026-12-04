@@ -74,6 +74,8 @@ internal class WebViewNarration(
 
     val overlayParCount: Int get() = pars.size
 
+    val awaitingLookup: Boolean get() = lookupPending && afterLookup != null
+
     val currentFragmentId: String?
         get() = position?.let { pars.getOrNull(it) }?.fragmentId?.takeIf { it.isNotEmpty() }
 
@@ -200,7 +202,8 @@ internal class WebViewNarration(
         setPlaybackClass(false)
         evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
         evaluateJs(
-            "window.__tsundokuNarration && window.__tsundokuNarration.setState({ playing: false, parId: null, position: 0 });",
+            "window.__tsundokuNarration && window.__tsundokuNarration.setState(" +
+                "{ available: false, playing: false, parId: null, position: 0, duration: 0 });",
         )
     }
 

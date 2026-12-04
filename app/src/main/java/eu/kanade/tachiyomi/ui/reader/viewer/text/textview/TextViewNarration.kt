@@ -100,7 +100,7 @@ internal class TextViewNarration(
             return chapterId to start
         }
 
-    val lastParEnd: Int? get() = ranges()?.lastOrNull { it != null }?.last
+    val lastParEnd: Int? get() = ranges()?.lastOrNull()?.last
 
     /** Starts narrating [chapterId], from the par at or after [startOffset] in the rendered text when given. */
     fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null, keepPause: Boolean = false) {
@@ -192,10 +192,12 @@ internal class TextViewNarration(
     }
 
     fun step(delta: Int) {
+        if (switching) return
         controller?.step(delta)
     }
 
     fun seekToIndex(index: Int) {
+        if (switching) return
         controller?.seekToPar(index)
     }
 
