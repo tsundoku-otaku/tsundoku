@@ -54,12 +54,19 @@
         state.el = null;
     }
 
+    // Appended chapters share the document, so an id is looked up inside its chapter's element.
+    function find(id, chapterId) {
+        var root = chapterId == null ? null :
+            document.querySelector('tsundoku-chapter[data-chapter-id="' + chapterId + '"]');
+        return root ? root.querySelector('#' + CSS.escape(id)) : document.getElementById(id);
+    }
+
     window.__tsundokuNarration = {
         // Marks the element with [id] as narrated, a missing id just clears the previous mark.
-        setActive: function (id, cls, keepInView) {
+        setActive: function (id, cls, keepInView, chapterId) {
             clear();
             if (!id || !cls) return;
-            var el = document.getElementById(id);
+            var el = find(id, chapterId);
             if (!el) return;
             ensureStyle(cls);
             el.classList.add(cls, MARK);
@@ -73,6 +80,7 @@
             }
         },
         clear: clear,
+        find: find,
         setState: function (patch) {
             var n = T.runtime.narration;
             for (var key in patch) {

@@ -29,7 +29,15 @@ internal class WebViewNarration(
     private var lookupToken = 0
     private var autoPlayOnReady = false
     private var pars: List<Par> = emptyList()
-    private var boundChapterUrl: String? = null
+    private var lookupPending = false
+    private var afterLookup: (() -> Unit)? = null
+
+    var boundChapterUrl: String? = null
+        private set
+
+    // Fragment ids resolve inside this chapter's element, since appended chapters share the document.
+    var boundChapterId: Long? = null
+        private set
 
     // What the user asked for, kept across the controller a re-render or handoff replaces.
     private var wantsToPlay = false
@@ -65,7 +73,7 @@ internal class WebViewNarration(
     }
 
     /** Looks up the overlay of the freshly rendered chapter. Disabled when the content pipeline rewrites text. */
-    fun onChapterReady(chapterUrl: String?, narrationBlocked: Boolean) {
+    fun onChapterReady(chapterUrl: String?, chapterId: Long?, narrationBlocked: Boolean) {
         val token = ++lookupToken
         val sameChapter = chapterUrl != null && chapterUrl == boundChapterUrl
         resumePar = if (sameChapter) controller?.currentPar?.takeIf { it >= 0 } ?: resumePar else null
@@ -74,18 +82,22 @@ internal class WebViewNarration(
         if (!keepSession) wantsToPlay = false
         release(keepSession = keepSession)
         boundChapterUrl = chapterUrl
+        boundChapterId = chapterId
 
         val source = localSource()
         if (chapterUrl == null || source == null || narrationBlocked) {
             markUnavailable()
+            finishLookup()
             return
         }
 
+        lookupPending = true
         scope.launch {
             val info = source.getNarrationInfo(chapterUrl)
             if (token != lookupToken) return@launch
             if (info == null) {
                 markUnavailable()
+                finishLookup()
                 return@launch
             }
 
@@ -108,7 +120,25 @@ internal class WebViewNarration(
             val startNow = (autoPlayOnReady || sessionActive) && wantsToPlay
             autoPlayOnReady = false
             if (startNow) play()
+            finishLookup()
         }
+    }
+
+    /** Ends any session and handoff, for a chapter that failed to load. */
+    fun unbind() = onChapterReady(chapterUrl = null, chapterId = null, narrationBlocked = true)
+
+    /** Runs [action] once the overlay lookup of the bound chapter is done, false when none is pending. */
+    fun runAfterLookup(action: () -> Unit): Boolean {
+        if (!lookupPending) return false
+        afterLookup = action
+        return true
+    }
+
+    private fun finishLookup() {
+        lookupPending = false
+        val action = afterLookup ?: return
+        afterLookup = null
+        action()
     }
 
     private fun markUnavailable() {
@@ -212,7 +242,7 @@ internal class WebViewNarration(
             if (sessionActive) {
                 evaluateJs(
                     "window.__tsundokuNarration && window.__tsundokuNarration.setActive(" +
-                        "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, true);",
+                        "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, true, ${boundChapterId ?: "null"});",
                 )
             }
             pushState(parId = par.fragmentId, position = parIndex)
