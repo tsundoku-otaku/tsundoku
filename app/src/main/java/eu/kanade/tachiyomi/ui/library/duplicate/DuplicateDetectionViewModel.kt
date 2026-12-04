@@ -843,17 +843,20 @@ class DuplicateDetectionViewModel(
         }
     }
 
-    private suspend fun <T> runBulkAction(block: suspend () -> Pair<T, Set<Long>>): T = bulkActionMutex.withLock {
+    /** [ids] is read before waiting for a running action, so a queued action keeps the confirmed selection. */
+    private suspend fun <T> runBulkAction(
+        ids: List<Long>,
+        block: suspend (List<Long>) -> Pair<T, Set<Long>>,
+    ): T = bulkActionMutex.withLock {
         touchedDuringBulk.clear()
         bulkActionActive = true
-        val (result, done) = try {
-            block()
+        try {
+            val (result, done) = block(ids)
+            mutableState.update { it.copy(selection = it.selection - (done - touchedDuringBulk)) }
+            result
         } finally {
             bulkActionActive = false
         }
-        val keep = touchedDuringBulk.toSet()
-        mutableState.update { it.copy(selection = it.selection - (done - keep)) }
-        result
     }
 
     fun setMatchMode(mode: DuplicateMatchMode) {
@@ -1227,8 +1230,7 @@ class DuplicateDetectionViewModel(
         clearCovers: Boolean,
         clearDescriptions: Boolean,
         clearTags: Boolean,
-    ): Boolean = runBulkAction {
-        val selectedIdList = state.value.selection.toList()
+    ): Boolean = runBulkAction(state.value.selection.toList()) { selectedIdList ->
         withContext(Dispatchers.IO) {
             val failedIds = mutableSetOf<Long>()
             val selectedManga = mangaRepository.getMangaWithCountsLight(selectedIdList).map { it.manga }
@@ -1247,26 +1249,6 @@ class DuplicateDetectionViewModel(
                         logcat(LogPriority.ERROR) { "Error deleting downloads for manga ${manga.id}: ${e.message}" }
                     }
                 }
-            }
-
-            if (removeFromLibrary) {
-                // A manga whose downloads could not be deleted stays in the library so it can be retried here.
-                val removable = selectedIdList.filterNot { it in failedIds }
-                val unfavorited = mutableSetOf<Long>()
-                removable.chunked(100).forEach { batch ->
-                    try {
-                        val ok = mangaRepository.updateAll(
-                            batch.map { tachiyomi.domain.manga.model.MangaUpdate(id = it, favorite = false) },
-                        )
-                        if (ok) unfavorited += batch else failedIds += batch
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        failedIds += batch
-                        logcat(LogPriority.ERROR) { "Error batch updating manga favorites: ${e.message}" }
-                    }
-                }
-                selectedManga.filter { it.id in unfavorited }.forEach { it.removeCovers(coverCache) }
             }
 
             if (deleteTranslations) {
@@ -1297,6 +1279,26 @@ class DuplicateDetectionViewModel(
                 if (!LibraryClearJob.awaitResult(app, workId)) failedIds += selectedIdList
             }
 
+            if (removeFromLibrary) {
+                // A manga whose cleanup failed stays in the library so it can be retried here.
+                val removable = selectedIdList.filterNot { it in failedIds }
+                val unfavorited = mutableSetOf<Long>()
+                removable.chunked(100).forEach { batch ->
+                    try {
+                        val ok = mangaRepository.updateAll(
+                            batch.map { tachiyomi.domain.manga.model.MangaUpdate(id = it, favorite = false) },
+                        )
+                        if (ok) unfavorited += batch else failedIds += batch
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failedIds += batch
+                        logcat(LogPriority.ERROR) { "Error batch updating manga favorites: ${e.message}" }
+                    }
+                }
+                selectedManga.filter { it.id in unfavorited }.forEach { it.removeCovers(coverCache) }
+            }
+
             loadDuplicates()
             failedIds.isEmpty() to selectedIdList.filterNot { it in failedIds }.toSet()
         }
@@ -1304,8 +1306,7 @@ class DuplicateDetectionViewModel(
 
     /** @return true if every requested category change persisted. */
     suspend fun moveSelectedToCategories(addCategories: List<Long>, removeCategories: List<Long>): Boolean =
-        runBulkAction {
-            val selectedIds = state.value.selection.toList()
+        runBulkAction(state.value.selection.toList()) { selectedIds ->
             withContext(Dispatchers.IO) {
                 val addOk = if (addCategories.isNotEmpty()) {
                     setMangaCategories.add(selectedIds, addCategories, skipRefresh = true)

@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
@@ -235,8 +236,9 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
         /** Suspends until the work [id] finishes; true when it succeeded. */
         suspend fun awaitResult(context: Context, id: UUID): Boolean {
             val info = context.workManager.getWorkInfoByIdFlow(id)
-                .first { it == null || it.state.isFinished }
-            return info?.state == WorkInfo.State.SUCCEEDED
+                .filterNotNull()
+                .first { it.state.isFinished }
+            return info.state == WorkInfo.State.SUCCEEDED
         }
     }
 }
