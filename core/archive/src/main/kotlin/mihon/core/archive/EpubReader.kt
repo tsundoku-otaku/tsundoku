@@ -608,7 +608,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                         inner.isBlank() -> document.outerHtml()
                         else -> listOfNotNull(body.id(), document.selectFirst("html")?.id())
                             .filter { it.isNotEmpty() }
-                            .fold(inner) { html, id -> Element("div").attr("id", id).html(html).outerHtml() }
+                            .fold(inner) { html, id -> "<div id=\"${escapeXmlAttribute(id)}\">$html</div>" }
                     }
                 }
                 else -> document.outerHtml()
@@ -620,6 +620,9 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
     companion object {
         private const val LOG_TAG = "EpubReader"
+
+        private fun escapeXmlAttribute(value: String): String =
+            value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
         private fun urlDecode(value: String): String =
             runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)

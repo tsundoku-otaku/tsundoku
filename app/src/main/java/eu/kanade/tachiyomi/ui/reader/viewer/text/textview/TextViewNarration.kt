@@ -28,6 +28,7 @@ internal class TextViewNarration(
         fun locate(chapterId: Long, texts: List<String?>): List<IntRange?>?
         fun highlight(chapterId: Long, range: IntRange)
         fun clearHighlight()
+        fun onParReached(chapterId: Long, range: IntRange)
         fun onChapterEnded(chapterId: Long)
         fun onSessionChanged()
     }
@@ -92,6 +93,7 @@ internal class TextViewNarration(
     /** Offset in the rendered text of the bound chapter where the current par starts. */
     val currentLocation: Pair<Long, Int>?
         get() {
+            if (switching) return pendingLocation
             val chapterId = boundChapterId ?: return null
             val par = controller?.currentPar?.takeIf { it >= 0 } ?: return null
             val start = ranges()?.getOrNull(par)?.first ?: return null
@@ -251,7 +253,13 @@ internal class TextViewNarration(
         override fun onParChanged(parIndex: Int, par: Par) {
             if (!sessionActive) return
             val chapterId = boundChapterId ?: return
-            ranges()?.getOrNull(parIndex)?.let { host.highlight(chapterId, it) } ?: host.clearHighlight()
+            val range = ranges()?.getOrNull(parIndex)
+            if (range != null) {
+                host.highlight(chapterId, range)
+                host.onParReached(chapterId, range)
+            } else {
+                host.clearHighlight()
+            }
             host.onSessionChanged()
         }
 

@@ -140,9 +140,7 @@ class NarrationController(
             } else {
                 timeline
             }
-            this@NarrationController.timeline = playable
             val failure = laterFailure
-            failureAtEnd = failure
 
             val requested = startParWhenLoaded ?: 0
             if (failure != null && requested >= playable.pars.size) {
@@ -185,6 +183,8 @@ class NarrationController(
                 return@launch
             }
             player = exo
+            this@NarrationController.timeline = playable
+            failureAtEnd = failure
             startParWhenLoaded = null
             publishPar(start)
             if (playWhenLoaded) {
@@ -258,9 +258,17 @@ class NarrationController(
     }
 
     fun step(delta: Int, skipSkippable: Boolean = false) {
-        val timeline = timeline ?: return
+        require(delta == 1 || delta == -1)
+        val pars = lastOverlay?.pars ?: return
         val from = (if (player == null) startParWhenLoaded ?: currentPar else currentPar).coerceAtLeast(0)
-        timeline.step(from, delta, skipSkippable)?.let(::seekToPar)
+        var index = from + delta
+        while (index in pars.indices) {
+            if (!skipSkippable || !pars[index].skippable) {
+                seekToPar(index)
+                return
+            }
+            index += delta
+        }
     }
 
     fun seekToFragment(fragmentId: String): Boolean {

@@ -207,6 +207,33 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
         """
 
+        const val NARRATION_SCROLL_RATIO_JS = """
+            function(id, chapterId) {
+                var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]');
+                var el = ($NARRATION_FRAGMENT_JS)(id, chapterId);
+                if (!el) return null;
+                if (window.__tdPagedRatioOfElement) {
+                    var paged = window.__tdPagedRatioOfElement(el);
+                    if (paged != null) return paged;
+                }
+                var viewport = window.innerHeight || document.documentElement.clientHeight;
+                var top = el.getBoundingClientRect().top;
+                if (root) {
+                    var box = root.getBoundingClientRect();
+                    var chapters = document.querySelectorAll('$CHAPTER_TAG_NAME');
+                    var isLast = chapters[chapters.length - 1] === root;
+                    var range = isLast && box.height > viewport ? box.height - viewport : box.height;
+                    return Math.max(0, Math.min(1, (top - box.top) / Math.max(range, 1)));
+                }
+                var docHeight = Math.max(
+                    document.documentElement.scrollHeight,
+                    document.body ? document.body.scrollHeight : 0
+                );
+                var scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+                return Math.max(0, Math.min(1, (top + scrollTop) / Math.max(docHeight - viewport, 1)));
+            }
+        """
+
         const val FRAGMENT_TO_PARAGRAPH_JS = """
             function(id, chapterId) {
                 var root = chapterId == null ? null : ($NARRATION_FRAGMENT_JS)('', chapterId);
@@ -1288,14 +1315,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     docState = DocState.READY
                     pagedChapterSwitchPending = false
 
-                    styler.injectScript { buildTsundokuScript() }
+                    styler.injectScript(beforeSnippets = ::injectNarrationScript) { buildTsundokuScript() }
                     styler.injectScrollTracking()
                     loadedDocumentIsPaged = isPagedModeActive()
                     if (loadedDocumentIsPaged) styler.injectPagedReader()
                     // Fresh DOM lost the --tsundoku-safe-* vars and menuVisible flag; re-apply them.
                     pushReaderChrome()
                     styler.injectFragmentLinks()
-                    injectNarrationScript()
                     narration.onChapterReady(
                         chapterUrl = getCurrentTsundokuChapter()?.chapter?.url,
                         chapterId = getCurrentTsundokuChapter()?.chapter?.id,
@@ -1697,18 +1723,22 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      */
     private var lastSavedTtsChunkIndex: Int = -1
     private var lastSavedNarrationPar: Pair<Long, Int>? = null
+    private var narrationSaveInFlight: Pair<Long, Int>? = null
 
     private fun saveNarrationProgress() {
         if (!narration.sessionActive || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         val chapterId = narration.boundChapterId ?: return
         val par = narration.progress.first
         val fragment = narration.currentFragmentId ?: return
-        if (lastSavedNarrationPar == (chapterId to par)) return
-        lastSavedNarrationPar = chapterId to par
+        val key = chapterId to par
+        if (lastSavedNarrationPar == key || narrationSaveInFlight == key) return
         val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
-        evaluateJavascriptSafe("($FRAGMENT_TEXT_FRACTION_JS)(${JSONObject.quote(fragment)}, $chapterId, false);") { raw ->
-            val fraction = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
-            activity.saveNovelProgress(page, (fraction * 100).toInt().coerceIn(0, 100))
+        narrationSaveInFlight = key
+        evaluateJavascriptSafe("($NARRATION_SCROLL_RATIO_JS)(${JSONObject.quote(fragment)}, $chapterId);") { raw ->
+            if (narrationSaveInFlight == key) narrationSaveInFlight = null
+            val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
+            lastSavedNarrationPar = key
+            activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio))
         }
     }
 
@@ -2427,14 +2457,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val stopGeneration = ttsStopGeneration
         narrationAppendJob?.cancel()
         narrationAppendJob = scope.launch {
-            appendJob?.join()
-            if (loadedChapters.lastOrNull()?.chapter?.id == endedId && !isLoadingNext) {
-                isLoadingNext = true
-                try {
-                    withTimeoutOrNull(30_000L) { appendNextChapterIfAvailable() }
-                } finally {
-                    isLoadingNext = false
-                    setJsLoadingNext()
+            withTimeoutOrNull(30_000L) {
+                appendJob?.join()
+                if (loadedChapters.lastOrNull()?.chapter?.id == endedId && !isLoadingNext) {
+                    isLoadingNext = true
+                    try {
+                        appendNextChapterIfAvailable()
+                    } finally {
+                        isLoadingNext = false
+                        setJsLoadingNext()
+                    }
                 }
             }
             if (stopGeneration != ttsStopGeneration || !narration.sessionActive || narration.boundChapterId != endedId) {
@@ -3154,9 +3186,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         @JavascriptInterface
         fun requestNarration(command: String, arg: String) {
             activity.runOnUiThread {
+                if (SystemClock.uptimeMillis() - lastTouchUpUptime > USER_GESTURE_WINDOW_MS) return@runOnUiThread
                 if (command == "play") {
-                    val fromGesture = SystemClock.uptimeMillis() - lastTouchUpUptime <= USER_GESTURE_WINDOW_MS
-                    if (!fromGesture || !narration.available) return@runOnUiThread
+                    if (!narration.available) return@runOnUiThread
                     stopTtsForNarration()
                 }
                 narration.handleCommand(command, arg)

@@ -46,6 +46,8 @@ internal class WebViewNarration(
     // Last par of the bound chapter, kept while a replacement controller is being looked up.
     private var resumePar: Int? = null
 
+    private var pendingSeek: Pair<Int?, String?>? = null
+
     var available = false
         private set
 
@@ -148,6 +150,10 @@ internal class WebViewNarration(
             controller = narrationController
             narrationController.setRate(selectedRate ?: preferences.novelTtsSpeed.get())
             narrationController.prepare(info.overlay, resumePar ?: 0)
+            pendingSeek?.let { (index, fragmentId) ->
+                pendingSeek = null
+                if (fragmentId != null) narrationController.seekToFragment(fragmentId) else index?.let(narrationController::seekToPar)
+            }
             pushState(available = true, parCount = info.overlay.pars.size, rate = narrationController.rate)
             resumePar?.let { index -> pars.getOrNull(index)?.let { callbacks.onParChanged(index, it) } }
             onSessionChanged()
@@ -239,6 +245,7 @@ internal class WebViewNarration(
         autoPlayOnReady = false
         wantsToPlay = false
         resumePar = null
+        pendingSeek = null
         controller?.cancelLoad()
         controller?.pause()
         endSession()
@@ -255,11 +262,21 @@ internal class WebViewNarration(
     }
 
     fun seekToIndex(index: Int) {
-        controller?.seekToPar(index)
+        val narrationController = controller
+        if (narrationController == null) {
+            if (sessionActive) pendingSeek = index to null
+            return
+        }
+        narrationController.seekToPar(index)
     }
 
     fun seekToFragment(fragmentId: String) {
-        controller?.seekToFragment(fragmentId)
+        val narrationController = controller
+        if (narrationController == null) {
+            if (sessionActive) pendingSeek = null to fragmentId
+            return
+        }
+        narrationController.seekToFragment(fragmentId)
     }
 
     fun setRate(rate: Float) {
@@ -316,7 +333,7 @@ internal class WebViewNarration(
                         "${preferences.novelTtsKeepHighlightInView.get()}, ${boundChapterId ?: "null"});",
                 )
             }
-            pushState(parId = par.fragmentId, position = parIndex)
+            pushState(parId = par.fragmentId.takeIf { sessionActive }, position = parIndex)
             onSessionChanged()
         }
 

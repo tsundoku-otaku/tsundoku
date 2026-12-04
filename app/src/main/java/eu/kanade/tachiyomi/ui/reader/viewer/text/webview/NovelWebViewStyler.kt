@@ -263,10 +263,12 @@ internal class NovelWebViewStyler(
     fun injectScript(
         isAppend: Boolean = false,
         reapplyChangedOnly: Boolean = false,
+        beforeSnippets: () -> Unit = {},
         buildTsundokuScript: () -> String,
     ) {
         evaluateJs(buildTsundokuScript())
         injectContrastGuard()
+        beforeSnippets()
 
         // Appends re-run only runOnAppend snippets; one-shot code stays on the initial load so it
         // doesn't fire again on every appended chapter.
