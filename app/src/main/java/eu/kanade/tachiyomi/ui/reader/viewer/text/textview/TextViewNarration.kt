@@ -28,7 +28,7 @@ internal class TextViewNarration(
         fun locate(chapterId: Long, texts: List<String?>): List<IntRange?>?
         fun highlight(chapterId: Long, range: IntRange)
         fun clearHighlight()
-        fun onChapterEnded()
+        fun onChapterEnded(chapterId: Long)
         fun onSessionChanged()
     }
 
@@ -60,6 +60,21 @@ internal class TextViewNarration(
     }
 
     fun isAvailable(chapterUrl: String): Boolean = infoCache[chapterUrl] != null
+
+    fun isLookupDone(chapterUrl: String): Boolean = chapterUrl in infoCache || localSource() == null
+
+    /** Runs [action] once the overlay lookup of [chapterUrl] is done. */
+    fun afterLookup(chapterUrl: String, action: () -> Unit) {
+        if (isLookupDone(chapterUrl)) {
+            action()
+            return
+        }
+        scope.launch {
+            narrationInfo(chapterUrl)
+            host.onSessionChanged()
+            action()
+        }
+    }
 
     /** Offset in the rendered text of the bound chapter where the current par starts. */
     val currentLocation: Pair<Long, Int>?
@@ -205,7 +220,8 @@ internal class TextViewNarration(
         }
 
         override fun onEnded() {
-            if (sessionActive) host.onChapterEnded()
+            val chapterId = boundChapterId ?: return
+            if (sessionActive) host.onChapterEnded(chapterId)
         }
 
         override fun onError(error: Throwable) {
