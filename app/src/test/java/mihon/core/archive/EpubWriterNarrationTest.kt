@@ -171,6 +171,23 @@ class EpubWriterNarrationTest {
     }
 
     @Test
+    fun `document wide pars repeat within a chapter but not in later chapters`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val narration = EpubWriter.Narration("hl", null, listOf(par("", "x", 0, 1000), par("", "x", 0, 1000)), mapOf("x" to a))
+
+        val entries = write(
+            listOf(
+                EpubWriter.Chapter("C1", "<p>a</p>", narration = narration),
+                EpubWriter.Chapter("C2", "<p>b</p>", narration = narration),
+            ),
+        )
+
+        val smil = entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString()
+        assertEquals(2, Regex("<par ").findAll(smil).count())
+        assertNull(entries["OEBPS/smil/chapter0001.smil"])
+    }
+
+    @Test
     fun `chapters without narration are unchanged`() {
         val entries = write(listOf(EpubWriter.Chapter("C", "<p>t</p>")))
 

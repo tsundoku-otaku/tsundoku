@@ -45,7 +45,7 @@ fun parseClockValue(raw: String?): Long? {
             val seconds = BigDecimal(parts.last())
             val minutes = parts[parts.size - 2].toLong()
             val hours = if (parts.size == 3) parts[0].toLong() else 0L
-            if (seconds.signum() < 0 || minutes < 0 || hours < 0 || minutes > 59 && parts.size == 3) return null
+            if (seconds.signum() < 0 || minutes < 0 || hours < 0 || (minutes > 59 && parts.size == 3)) return null
             return hours * 3_600_000L + minutes * 60_000L + seconds.toMillis()
         }
 

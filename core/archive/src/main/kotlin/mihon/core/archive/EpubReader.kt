@@ -553,7 +553,14 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
             val fragmentHtml = effectiveFragment?.let { extractFragmentHtml(document, it) }.orEmpty()
             when {
                 fragmentHtml.isNotBlank() -> fragmentHtml
-                bodyOnly -> document.body().html().ifBlank { document.outerHtml() }
+                bodyOnly -> document.body().let { body ->
+                    val inner = body.html()
+                    when {
+                        inner.isBlank() -> document.outerHtml()
+                        body.id().isEmpty() -> inner
+                        else -> Element("div").attr("id", body.id()).html(inner).outerHtml()
+                    }
+                }
                 else -> document.outerHtml()
             }
         } ?: ""

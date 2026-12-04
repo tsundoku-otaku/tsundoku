@@ -347,9 +347,8 @@ $navPoints
                 )
             }
             overlays.audioFiles.forEachIndexed { audioIdx, audio ->
-                appendLine(
-                    """        <item id="audio-$audioIdx" href="audio/${escapeXml(audio.name)}" media-type="${audio.mimeType}"/>""",
-                )
+                val href = "audio/${escapeXml(audio.name)}"
+                appendLine("""        <item id="audio-$audioIdx" href="$href" media-type="${audio.mimeType}"/>""")
             }
             chapters.forEachIndexed { chIdx, chapter ->
                 val prefix = chapterFilePrefix(chIdx)
@@ -427,7 +426,7 @@ $spineItems
         var activeClass: String? = null
         var playbackActiveClass: String? = null
         // Chapters split from one source document share its document-wide pars; only the first keeps them.
-        val writtenDocumentPars = HashSet<List<Any>>()
+        val documentParOwners = HashMap<List<Any>, Int>()
 
         chapters.forEachIndexed { index, chapter ->
             val narration = chapter.narration ?: return@forEachIndexed
@@ -438,14 +437,14 @@ $spineItems
                 .filter { (it.fragmentId.isEmpty() || it.fragmentId in ids) && it.audioHref in narration.audio }
                 .filter { par ->
                     par.fragmentId.isNotEmpty() ||
-                        writtenDocumentPars.add(
+                        documentParOwners.getOrPut(
                             listOf(
                                 par.textHref,
                                 narration.audio.getValue(par.audioHref).absolutePath,
                                 par.clipBeginMs,
                                 par.clipEndMs,
                             ),
-                        )
+                        ) { index } == index
                 }
                 .map { par ->
                     val fileEnd = narration.audioDurationsMs[par.audioHref]
