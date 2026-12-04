@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
+import java.text.BreakIterator
+
 object TtsTextUtils {
 
     fun newlineParagraphBounds(text: String): List<Pair<Int, Int>> {
@@ -49,6 +51,14 @@ object TtsTextUtils {
         }
 
         return chunks
+    }
+
+    fun sentenceStart(text: String, offset: Int): Int {
+        if (offset <= 0 || text.isEmpty()) return 0
+        val iterator = BreakIterator.getSentenceInstance()
+        iterator.setText(text)
+        val target = offset.coerceAtMost(text.length - 1)
+        return if (iterator.isBoundary(target)) target else iterator.preceding(target).coerceAtLeast(0)
     }
 
     fun getChunkIndexFromOffset(charOffset: Int, ttsChunks: List<String>): Int {
