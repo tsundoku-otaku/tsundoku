@@ -360,7 +360,9 @@ class JSLibraryProvider(
                     val responseText = if (isBinaryBase64) {
                         Base64.encodeToString(responseBytes, Base64.NO_WRAP)
                     } else {
-                        String(responseBytes, StandardCharsets.UTF_8)
+                        val charset = runCatching { resp.body?.contentType()?.charset() }.getOrNull()
+                            ?: StandardCharsets.UTF_8
+                        String(responseBytes, charset)
                     }
 
                     // Keep WebView cookie store in sync with OkHttp responses.
