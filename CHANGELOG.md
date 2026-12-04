@@ -44,6 +44,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Forced retranslate resumes from its partial result [@mrissaoussama](https://github.com/mrissaoussama) [#456](https://github.com/tsundoku-otaku/tsundoku/pull/456)
 - TTS no longer replays the finished chapter while the next one renders [@mrissaoussama](https://github.com/mrissaoussama) [#458](https://github.com/tsundoku-otaku/tsundoku/pull/458)
 - Novel reader theme colors match across text, WebView and paged modes [@mrissaoussama](https://github.com/mrissaoussama) [#470](https://github.com/tsundoku-otaku/tsundoku/pull/470)
+- Duplicate bulk actions keep failed entries selected and ignore stale scans [@mrissaoussama](https://github.com/mrissaoussama) [#498](https://github.com/tsundoku-otaku/tsundoku/pull/498)
 - Duplicate detection banners explain which hidden entries bulk actions skip [@mrissaoussama](https://github.com/mrissaoussama) [#499](https://github.com/tsundoku-otaku/tsundoku/pull/499)
 - Mass import keeps commas and parentheses inside pasted URLs [@mrissaoussama](https://github.com/mrissaoussama) [#449](https://github.com/tsundoku-otaku/tsundoku/pull/449)
 - Plugin browse errors show an error instead of an empty page [@mrissaoussama](https://github.com/mrissaoussama) [#501](https://github.com/tsundoku-otaku/tsundoku/pull/501)
