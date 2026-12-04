@@ -14,6 +14,9 @@ import java.util.concurrent.ConcurrentHashMap
 fun interface NarrationAudioSource {
     /** Returns a playable local file for the archive entry [audioHref], extracting it when needed. */
     fun fileFor(audioHref: String): File
+
+    /** Lets the files returned so far be evicted from the cache again. */
+    fun release() {}
 }
 
 /** Extracts audio entries of a local EPUB into the cache dir before the first play. */
@@ -35,14 +38,15 @@ class EpubNarrationAudioSource(
             staleCacheCleared = true
             File(context.cacheDir, "narration").deleteRecursively()
         }
+        pin(target)
         // A cancelled load keeps extracting while the next load starts, so both must not share a file.
         synchronized(locks.getOrPut(target.path) { Any() }) {
             if (target.length() > 0) {
-                cacheDir.setLastModified(System.currentTimeMillis())
+                target.setLastModified(System.currentTimeMillis())
                 return target
             }
 
-            trimCache(File(context.cacheDir, CACHE_DIR), keep = cacheDir)
+            trimCache(File(context.cacheDir, CACHE_DIR))
             cacheDir.mkdirs()
             val partial = File.createTempFile(target.name, ".part", cacheDir)
             try {
@@ -67,6 +71,21 @@ class EpubNarrationAudioSource(
         }
     }
 
+    private val ownPins = mutableListOf<String>()
+
+    private fun pin(file: File) = synchronized(pins) {
+        pins[file.path] = (pins[file.path] ?: 0) + 1
+        ownPins += file.path
+    }
+
+    override fun release() = synchronized(pins) {
+        ownPins.forEach { path ->
+            val count = (pins[path] ?: 1) - 1
+            if (count > 0) pins[path] = count else pins.remove(path)
+        }
+        ownPins.clear()
+    }
+
     companion object {
         // Bumped when files written by an older version may be incomplete.
         private const val CACHE_DIR = "narration-v2"
@@ -75,17 +94,24 @@ class EpubNarrationAudioSource(
         const val MAX_AUDIO_BYTES = 512L * 1024 * 1024
         private const val MAX_CACHE_BYTES = 1024L * 1024 * 1024
 
-        /** Removes the least recently used books' audio until the cache is under its limit. */
-        private fun trimCache(root: File, keep: File) {
-            val books = root.listFiles()?.filter { it.isDirectory && it != keep } ?: return
-            var total = books.sumOf { dir -> dir.walk().filter { it.isFile }.sumOf { it.length() } } +
-                keep.walk().filter { it.isFile }.sumOf { it.length() }
-            for (dir in books.sortedBy { it.lastModified() }) {
-                if (total <= MAX_CACHE_BYTES) break
-                total -= dir.walk().filter { it.isFile }.sumOf { it.length() }
-                dir.deleteRecursively()
+        /** Removes the least recently used audio until the cache is under its limit, sparing files in use. */
+        private fun trimCache(root: File) {
+            val files = root.walk().filter { it.isFile }.toList()
+            var total = files.sumOf { it.length() }
+            if (total <= MAX_CACHE_BYTES) return
+            // Deleting under the lock keeps a file from being pinned and returned while it is removed.
+            synchronized(pins) {
+                for (file in files.sortedBy { it.lastModified() }) {
+                    if (total <= MAX_CACHE_BYTES) break
+                    if (file.path in pins || file.name.endsWith(".part")) continue
+                    val length = file.length()
+                    if (file.delete()) total -= length
+                }
             }
         }
+
+        // Files of live sources, counted per source, which playback or an extraction may still read.
+        private val pins = HashMap<String, Int>()
 
         private val locks = ConcurrentHashMap<String, Any>()
 

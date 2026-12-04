@@ -211,6 +211,7 @@ class NarrationController(
         timeline = null
         startParWhenLoaded = null
         currentPar = -1
+        audioSource.release()
     }
 
     private fun startPolling() {
