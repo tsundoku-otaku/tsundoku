@@ -581,7 +581,9 @@ class DuplicateDetectionViewModel(
                     val downloadFilteredMetrics = if (state.value.applyLibraryFilters &&
                         filterDownloaded != TriState.DISABLED
                     ) {
-                        val metricMangas = metrics.map { Manga.create().copy(id = it.id, source = it.source, title = it.title) }
+                        val metricMangas = metrics.map {
+                            Manga.create().copy(id = it.id, source = it.source, title = it.title)
+                        }
                         val downloadCounts = downloadManager.getDownloadCounts(metricMangas)
                         metrics.filterIndexed { index, metric ->
                             val manga = metricMangas[index]
