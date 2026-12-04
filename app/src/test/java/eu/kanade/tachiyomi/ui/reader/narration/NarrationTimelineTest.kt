@@ -111,4 +111,11 @@ class NarrationTimelineTest {
 
         assertEquals(2, t.segments.size)
     }
+
+    @Test
+    fun `an explicit end equal to the start is kept`() {
+        val t = NarrationTimeline(listOf(par("p1", "a.mp3", 2000, 2000)))
+
+        assertEquals(2000L, t.clipEndMs(0))
+    }
 }

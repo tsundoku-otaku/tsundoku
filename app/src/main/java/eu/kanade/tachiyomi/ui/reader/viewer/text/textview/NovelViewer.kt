@@ -1323,6 +1323,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         // Chapter handoffs advance from the current page's chapter, so it must be the one narrated.
         if (currentPage?.chapter !== target.chapter) {
             target.chapter.pages?.firstOrNull()?.let { page ->
+                progressSaveJob?.cancel()
+                pendingSave = null
+                lastSavedProgress = 0f
+                awaitingFirstScrollSample = true
                 currentPage = page
                 activity.viewModel.setNovelVisibleChapter(target.chapter.chapter)
                 activity.onPageSelected(page)

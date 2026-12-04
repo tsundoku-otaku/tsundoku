@@ -104,7 +104,10 @@ internal class WebViewNarration(
         // A same-chapter re-render or an armed handoff carries the session; any other chapter change ends it.
         val keepSession = autoPlayOnReady || (sessionActive && sameChapter)
         if (!keepSession) wantsToPlay = false
-        if (!sameChapter) clearPage()
+        if (!sameChapter) {
+            clearPage()
+            afterLookup = null
+        }
         release(keepSession = keepSession)
         boundChapterUrl = chapterUrl
         boundChapterId = chapterId

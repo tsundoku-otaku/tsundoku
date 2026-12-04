@@ -101,7 +101,7 @@ class NarrationController(
                 withContext(Dispatchers.IO) {
                     timeline.segments.indices.map { index ->
                         ensureActive()
-                        mediaItem(timeline, index)
+                        mediaItem(timeline, index) { isActive }
                     }
                 }
             } catch (e: CancellationException) {
@@ -154,13 +154,13 @@ class NarrationController(
         }
     }
 
-    private fun mediaItem(timeline: NarrationTimeline, segmentIndex: Int): MediaItem {
+    private fun mediaItem(timeline: NarrationTimeline, segmentIndex: Int, isActive: () -> Boolean): MediaItem {
         val clipping = MediaItem.ClippingConfiguration.Builder()
             .setStartPositionMs(timeline.clipStartMs(segmentIndex))
             .apply { timeline.clipEndMs(segmentIndex)?.let { setEndPositionMs(it) } }
             .build()
         return MediaItem.Builder()
-            .setUri(Uri.fromFile(audioSource.fileFor(timeline.segments[segmentIndex].audioHref)))
+            .setUri(Uri.fromFile(audioSource.fileFor(timeline.segments[segmentIndex].audioHref, isActive)))
             .setClippingConfiguration(clipping)
             .build()
     }

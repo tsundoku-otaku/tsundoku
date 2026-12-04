@@ -325,4 +325,27 @@ class MediaOverlayTest {
 
         assertEquals(listOf("p3"), overlay(opf, smil)!!.pars.map { it.fragmentId })
     }
+
+    @Test
+    fun `percent encoded chapter paths match a file name with a space`() {
+        val spaced = opf.replace("text/ch1.xhtml", "text/Chapter%201.xhtml")
+        val smil = """<smil><body><par><text src="../text/Chapter%201.xhtml#p"/><audio src="../a.mp3"/></par></body></smil>"""
+
+        val result = overlay(spaced, smil, spineHref = "text/Chapter%201.xhtml")!!
+
+        assertEquals("OEBPS/text/Chapter 1.xhtml", result.documentPath)
+        assertEquals("p", result.pars.single().fragmentId)
+    }
+
+    @Test
+    fun `zero length clips are dropped`() {
+        val smil = """
+            <smil><body>
+              <par><text src="../text/ch1.xhtml#p1"/><audio src="../a.mp3" clipBegin="2s" clipEnd="2s"/></par>
+              <par><text src="../text/ch1.xhtml#p2"/><audio src="../a.mp3" clipBegin="2s" clipEnd="3s"/></par>
+            </body></smil>
+        """.trimIndent()
+
+        assertEquals(listOf("p2"), overlay(opf, smil)!!.pars.map { it.fragmentId })
+    }
 }

@@ -110,7 +110,7 @@ fun parseSmilPars(smil: Document, resolve: (String) -> String): List<Par> {
         val rawClipEnd = audio.attrIgnoreCase("clipEnd", "clip-end")
         val clipBeginMs = parseClockValue(rawClipBegin) ?: if (rawClipBegin.isNullOrBlank()) 0L else continue
         val clipEndMs = parseClockValue(rawClipEnd) ?: if (rawClipEnd.isNullOrBlank()) -1L else continue
-        if (clipEndMs in 0 until clipBeginMs) continue
+        if (clipEndMs in 0..clipBeginMs) continue
 
         raw += Par(
             textHref = resolve(textSrc.substringBefore('#')),
@@ -138,12 +138,13 @@ fun findMediaOverlayItem(
     documentPath: String,
     packageDir: String,
     resolve: (base: String, relative: String) -> String,
-): Element? =
-    resolve("", documentPath).let { target ->
-        opf.select("manifest > item").firstOrNull {
-            it.hasAttr("media-overlay") && resolve(packageDir, urlDecodePath(it.attr("href"))) == target
-        }
-    }
+): Element? {
+    val target = resolve("", documentPath)
+    val decodedTarget = resolve("", urlDecodePath(documentPath))
+    val items = opf.select("manifest > item").filter { it.hasAttr("media-overlay") }
+    return items.firstOrNull { resolve(packageDir, urlDecodePath(it.attr("href"))) == target }
+        ?: items.firstOrNull { resolve(packageDir, urlDecodePath(it.attr("href"))) == decodedTarget }
+}
 
 fun buildMediaOverlay(
     opf: Document,
@@ -160,7 +161,7 @@ fun buildMediaOverlay(
     val smilPath = resolve(packageDir, urlDecodePath(smilItem.attr("href")))
     val smil = readSmil(smilPath) ?: return null
     val smilDir = parentOf(smilPath)
-    val target = resolve("", documentPath)
+    val target = resolve(packageDir, urlDecodePath(item.attr("href")))
     val pars = parseSmilPars(smil) { resolve(smilDir, urlDecodePath(it)) }.filter { it.textHref == target }
     if (pars.isEmpty()) return null
 

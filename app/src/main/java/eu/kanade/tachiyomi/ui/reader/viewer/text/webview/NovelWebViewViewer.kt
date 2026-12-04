@@ -1676,7 +1676,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (count <= 0 || lastSavedNarrationPar == chapterId to par) return
         lastSavedNarrationPar = chapterId to par
         val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
-        activity.saveNovelProgress(page, (((par + 1) * 100f) / count).toInt().coerceIn(0, 100))
+        activity.saveNovelProgress(page, ((par * 100f) / count).toInt().coerceIn(0, 100))
     }
     private fun saveTtsProgressForChunk(chunkIndex: Int) {
         // Foreground: the per-chapter scroll bridge (onScrollProgress) owns progress and the slider.
@@ -3839,7 +3839,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         val (chapterIdx, chapterId) = getTtsChapterContext()
+        val generation = ttsPointStartGeneration
         evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
             val text = unescapeJsResult(result)
 
             if (text.isNotBlank() && text != "null") {

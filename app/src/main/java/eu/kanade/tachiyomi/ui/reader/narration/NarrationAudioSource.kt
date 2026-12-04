@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.narration
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.CancellationException
 import mihon.core.archive.ArchiveReader
 import java.io.File
 import java.io.IOException
@@ -13,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 fun interface NarrationAudioSource {
     /** Returns a playable local file for the archive entry [audioHref], extracting it when needed. */
-    fun fileFor(audioHref: String): File
+    fun fileFor(audioHref: String, isActive: () -> Boolean): File
 
     /** Lets the files returned so far be evicted from the cache again. */
     fun release() {}
@@ -31,15 +32,19 @@ class EpubNarrationAudioSource(
         File(context.cacheDir, "$CACHE_DIR/${sha1("$epubUri|$version")}")
     }
 
-    override fun fileFor(audioHref: String): File {
+    override fun fileFor(audioHref: String, isActive: () -> Boolean): File {
         val extension = audioHref.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
             .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "audio"
         val target = File(cacheDir, "${sha1(audioHref)}.$extension")
         if (!staleCacheCleared) {
             staleCacheCleared = true
             File(context.cacheDir, "narration").deleteRecursively()
+            val abandonedBefore = System.currentTimeMillis() - ABANDONED_PART_MS
+            File(context.cacheDir, CACHE_DIR).walk()
+                .filter { it.isFile && it.name.endsWith(".part") && it.lastModified() < abandonedBefore }
+                .forEach { it.delete() }
         }
-        pin(target)
+        pin(target, isActive)
         // A cancelled load keeps extracting while the next load starts, so both must not share a file.
         synchronized(locks.getOrPut(target.path) { Any() }) {
             if (target.length() > 0) {
@@ -74,7 +79,8 @@ class EpubNarrationAudioSource(
 
     private val ownPins = mutableListOf<String>()
 
-    private fun pin(file: File) = synchronized(pins) {
+    private fun pin(file: File, isActive: () -> Boolean) = synchronized(pins) {
+        if (!isActive()) throw CancellationException("Narration load was cancelled")
         pins[file.path] = (pins[file.path] ?: 0) + 1
         ownPins += file.path
     }
@@ -94,6 +100,7 @@ class EpubNarrationAudioSource(
         /** Largest audio entry extracted; also bounds a crafted entry that inflates without end. */
         const val MAX_AUDIO_BYTES = 512L * 1024 * 1024
         private const val MAX_CACHE_BYTES = 1024L * 1024 * 1024
+        private const val ABANDONED_PART_MS = 10 * 60_000L
 
         /** Removes the least recently used audio until the cache is under its limit, sparing files in use. */
         private fun trimCache(root: File) {
