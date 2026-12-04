@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.util.removeCovers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -45,7 +46,6 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 class DuplicateDetectionViewModel(
     private val findDuplicateNovels: FindDuplicateNovels = Injekt.get(),
@@ -64,12 +64,6 @@ class DuplicateDetectionViewModel(
     private val pinnedSourceIds: Set<Long> by lazy {
         sourcePreferences.pinnedSources.get().mapNotNull { it.toLongOrNull() }.toSet()
     }
-
-    private val scanGeneration = AtomicLong(0)
-
-    @Volatile
-    private var scanJob: Job? = null
-    private val scanLock = Any()
 
     enum class ContentType {
         ALL,
@@ -165,6 +159,10 @@ class DuplicateDetectionViewModel(
         val truncatedGroupExtraItems: Map<String, List<SelItem>> = emptyMap(),
         /** (scanned, total) while the precise tag recheck is running over a large candidate set. */
         val precheckProgress: Pair<Int, Int>? = null,
+        val hiddenTailCapped: Boolean = false,
+        val hiddenTailSkipped: Boolean = false,
+        /** The automatic hidden-tail reload failed; it is not retried until the next explicit analysis. */
+        val hiddenTailLoadFailed: Boolean = false,
     ) {
 
         /**
@@ -436,14 +434,25 @@ class DuplicateDetectionViewModel(
         if (state.value.listingMode) loadDuplicates() else recomputeFiltered()
     }
 
-    private fun updateIfCurrent(myGen: Long, transform: (State) -> State) {
-        synchronized(scanLock) {
-            if (scanGeneration.get() == myGen) mutableState.update(transform)
-        }
-    }
-
     private fun recomputeFiltered() {
-        updateState { it.copy(filteredDuplicateGroups = it.computeFilteredGroups()) }
+        updateState { state ->
+            val updated = state.copy(filteredDuplicateGroups = state.computeFilteredGroups())
+            // Entries the current filters exclude drop out of the selection, so bulk actions match the notice.
+            if (updated.isLoading || updated.selection.isEmpty()) {
+                updated
+            } else {
+                val eligible = selectionItemGroups(updated).flatten().mapTo(HashSet()) { it.id }
+                updated.copy(selection = updated.selection.filterTo(HashSet()) { it in eligible })
+            }
+        }
+        // The hidden tail is only hydrated while filters allow selecting it; a load that ran under a
+        // filter skipped it, so re-run the load once the filter clears.
+        val current = state.value
+        if (current.hiddenTailSkipped && current.canIncludeHiddenTail && !current.hiddenTailLoadFailed &&
+            !current.isLoading
+        ) {
+            loadDuplicates(preserveDismissed = true)
+        }
     }
 
     fun setSearchQuery(query: String) {
@@ -451,298 +460,333 @@ class DuplicateDetectionViewModel(
         recomputeFiltered()
     }
 
-    fun loadDuplicates() {
-        synchronized(scanLock) {
-            val myGen = scanGeneration.incrementAndGet()
-            scanJob?.cancel()
-            scanJob = launchScan(myGen)
-        }
-    }
+    private val loadLock = Any()
+    private var loadJob: Job? = null
+    private var loadGeneration = 0L
 
-    private fun launchScan(myGen: Long): Job = viewModelScope.launch(Dispatchers.IO) {
-        // Release the previous result before loading a new one so a near-full heap can be reclaimed
-        // first, instead of holding both the old and new data sets at once.
-        updateIfCurrent(myGen) {
+    /**
+     * [preserveDismissed] reloads to hydrate the hidden tail: the current result and its metadata stay
+     * in place until the new one is ready, and stay if the reload fails.
+     */
+    fun loadDuplicates(preserveDismissed: Boolean = false): Unit = synchronized(loadLock) {
+        val generation = ++loadGeneration
+        val previous = loadJob
+        previous?.cancel()
+        // Set before the coroutine starts so a second request sees the load in flight.
+        mutableState.update {
             it.copy(
                 isLoading = true,
                 hasStartedAnalysis = true,
-                duplicateGroups = emptyMap(),
-                filteredDuplicateGroups = emptyMap(),
-                mangaCategories = emptyMap(),
-                mangaCategoryIdSets = emptyMap(),
-                mangaDownloadCounts = emptyMap(),
-                mangaReadCounts = emptyMap(),
-                selectionGroups = emptyList(),
-                allGroupIds = emptyMap(),
-                truncatedGroupExtraItems = emptyMap(),
-                precheckProgress = null,
-                scanGroupsTruncated = false,
-                scanTotalGroups = 0,
+                hiddenTailLoadFailed = if (preserveDismissed) it.hiddenTailLoadFailed else false,
             )
         }
-        try {
-            var truncated = false
-            var listingTotalMatches = 0
-            var scanGroupsTruncated = false
-            var scanTotalGroups = 0
-            var selectionGroups = emptyList<List<SelItem>>()
-            var allGroupIds: Map<String, List<Long>> = emptyMap()
-            var listingHiddenMetrics: List<MangaSelectionMetric> = emptyList()
-            val groups = if (state.value.listingMode) {
-                val restriction = resolveListingCategoryRestriction(state.value)
-                val rawMetrics = mangaRepository.getFavoriteSelectionMetrics(restriction.dbCategoryIds)
+        loadJob = viewModelScope.launch(Dispatchers.IO) {
+            // A superseded scan may be inside non-cancellable work; let it stop before starting another.
+            withContext(NonCancellable) { previous?.join() }
+            fun isCurrent() = synchronized(loadLock) { generation == loadGeneration }
 
-                // Resolve the DB-expressible half of the filter before truncating.
-                val libraryFilterIds = if (state.value.applyLibraryFilters) {
-                    val snapshot = state.value.libraryFilterSnapshot
-                    mangaRepository.getFavoriteIdsMatchingLibraryFilter(
-                        excludedSourceIds = snapshot.excludedExtensions.toList(),
-                        filterUnread = snapshot.filterUnread.toDbInt(),
-                        filterStarted = snapshot.filterStarted.toDbInt(),
-                        filterCompleted = snapshot.filterCompleted.toDbInt(),
-                        filterNovel = snapshot.filterNovel.toDbInt(),
-                        filterChapterCount = snapshot.filterChapterCount.toDbInt(),
-                        chapterCountThreshold = snapshot.filterChapterCountThreshold.toLong(),
-                        includedTagsCsv = buildIncludedTagsCsv(snapshot),
-                    ).toHashSet()
-                } else {
-                    null
+            fun publishIfCurrent(transform: (State) -> State): Boolean = synchronized(loadLock) {
+                if (generation != loadGeneration) return false
+                mutableState.update(transform)
+                true
+            }
+            // Release the previous result before loading a new one so a near-full heap can be reclaimed
+            // first, instead of holding both the old and new data sets at once.
+            if (!preserveDismissed) {
+                publishIfCurrent {
+                    it.copy(
+                        duplicateGroups = emptyMap(),
+                        filteredDuplicateGroups = emptyMap(),
+                        mangaCategories = emptyMap(),
+                        mangaCategoryIdSets = emptyMap(),
+                        mangaDownloadCounts = emptyMap(),
+                        mangaReadCounts = emptyMap(),
+                        selectionGroups = emptyList(),
+                        allGroupIds = emptyMap(),
+                        truncatedGroupExtraItems = emptyMap(),
+                        precheckProgress = null,
+                        scanGroupsTruncated = false,
+                        scanTotalGroups = 0,
+                        hiddenTailCapped = false,
+                    )
                 }
+            }
+            try {
+                var truncated = false
+                var listingTotalMatches = 0
+                var scanGroupsTruncated = false
+                var scanTotalGroups = 0
+                var selectionGroups = emptyList<List<SelItem>>()
+                var allGroupIds: Map<String, List<Long>> = emptyMap()
+                var listingHiddenMetrics: List<MangaSelectionMetric> = emptyList()
+                var hiddenTailCapped = false
+                val groups = if (state.value.listingMode) {
+                    val restriction = resolveListingCategoryRestriction(state.value)
+                    val rawMetrics = mangaRepository.getFavoriteSelectionMetrics(restriction.dbCategoryIds)
 
-                // Restrict before truncating to LISTING_MAX, not after.
-                val restrictedMetrics = rawMetrics.filter { metric ->
-                    (restriction.includedIds == null || metric.id in restriction.includedIds) &&
-                        metric.id !in restriction.excludedIds &&
-                        (libraryFilterIds == null || metric.id in libraryFilterIds)
-                }
-
-                // SQL tag check is a superset only; recheck precisely before truncation.
-                val needsTagRecheck = state.value.applyLibraryFilters &&
-                    (
-                        state.value.libraryFilterSnapshot.includedTags.isNotEmpty() ||
-                            state.value.libraryFilterSnapshot.excludedTags.isNotEmpty() ||
-                            state.value.libraryFilterSnapshot.filterNoTags != TriState.DISABLED
-                        )
-                val metrics = if (needsTagRecheck && restrictedMetrics.size <= TAG_PRECISE_RECHECK_MAX) {
-                    val snapshot = state.value.libraryFilterSnapshot
-                    val total = restrictedMetrics.size
-                    val precise = ArrayList<MangaSelectionMetric>(total)
-                    var scanned = 0
-                    restrictedMetrics.chunked(TAG_PRECHECK_CHUNK).forEach { chunk ->
-                        val genreMap = mangaRepository.getGenresForIds(chunk.map { it.id })
-                        chunk.forEach { metric ->
-                            if (matchesTagFilter(genreMap[metric.id], snapshot)) precise.add(metric)
-                        }
-                        scanned += chunk.size
-                        updateIfCurrent(myGen) {
-                            it.copy(precheckProgress = scanned to total)
-                        }
+                    // Resolve the DB-expressible half of the filter before truncating.
+                    val libraryFilterIds = if (state.value.applyLibraryFilters) {
+                        val snapshot = state.value.libraryFilterSnapshot
+                        mangaRepository.getFavoriteIdsMatchingLibraryFilter(
+                            excludedSourceIds = snapshot.excludedExtensions.toList(),
+                            filterUnread = snapshot.filterUnread.toDbInt(),
+                            filterStarted = snapshot.filterStarted.toDbInt(),
+                            filterCompleted = snapshot.filterCompleted.toDbInt(),
+                            filterNovel = snapshot.filterNovel.toDbInt(),
+                            filterChapterCount = snapshot.filterChapterCount.toDbInt(),
+                            chapterCountThreshold = snapshot.filterChapterCountThreshold.toLong(),
+                            includedTagsCsv = buildIncludedTagsCsv(snapshot),
+                        ).toHashSet()
+                    } else {
+                        null
                     }
-                    precise
-                } else {
-                    if (needsTagRecheck) {
+
+                    // Restrict before truncating to LISTING_MAX, not after.
+                    val restrictedMetrics = rawMetrics.filter { metric ->
+                        (restriction.includedIds == null || metric.id in restriction.includedIds) &&
+                            metric.id !in restriction.excludedIds &&
+                            (libraryFilterIds == null || metric.id in libraryFilterIds)
+                    }
+
+                    // SQL tag check is a superset only; recheck precisely before truncation.
+                    val needsTagRecheck = state.value.applyLibraryFilters &&
+                        (
+                            state.value.libraryFilterSnapshot.includedTags.isNotEmpty() ||
+                                state.value.libraryFilterSnapshot.excludedTags.isNotEmpty() ||
+                                state.value.libraryFilterSnapshot.filterNoTags != TriState.DISABLED
+                            )
+                    val metrics = if (needsTagRecheck && restrictedMetrics.size <= TAG_PRECISE_RECHECK_MAX) {
+                        val snapshot = state.value.libraryFilterSnapshot
+                        val total = restrictedMetrics.size
+                        val precise = ArrayList<MangaSelectionMetric>(total)
+                        var scanned = 0
+                        restrictedMetrics.chunked(TAG_PRECHECK_CHUNK).forEach { chunk ->
+                            val genreMap = mangaRepository.getGenresForIds(chunk.map { it.id })
+                            chunk.forEach { metric ->
+                                if (matchesTagFilter(genreMap[metric.id], snapshot)) precise.add(metric)
+                            }
+                            scanned += chunk.size
+                            publishIfCurrent { it.copy(precheckProgress = scanned to total) }
+                        }
+                        precise
+                    } else {
+                        if (needsTagRecheck) {
+                            logcat(LogPriority.WARN) {
+                                "loadDuplicates: skipping precise tag recheck, " +
+                                    "${restrictedMetrics.size} candidates exceeds $TAG_PRECISE_RECHECK_MAX"
+                            }
+                        }
+                        restrictedMetrics
+                    }
+                    // filterDownloaded has no DB column to prefilter on; it isn't covered by
+                    // getFavoriteIdsMatchingLibraryFilter, so it must be rechecked here against the
+                    // rest of the filters, same as the tag recheck above.
+                    val filterDownloaded = state.value.libraryFilterSnapshot.filterDownloaded
+                    val downloadFilteredMetrics = if (state.value.applyLibraryFilters &&
+                        filterDownloaded != TriState.DISABLED
+                    ) {
+                        val metricMangas = metrics.map {
+                            Manga.create().copy(id = it.id, source = it.source, title = it.title)
+                        }
+                        val downloadCounts = downloadManager.getDownloadCounts(metricMangas)
+                        metrics.filterIndexed { index, metric ->
+                            val manga = metricMangas[index]
+                            applyFilter(filterDownloaded) {
+                                manga.isLocal() || manga.isLocalNovel() || (downloadCounts[metric.id] ?: 0) > 0
+                            }
+                        }
+                    } else {
+                        metrics
+                    }
+                    truncated = downloadFilteredMetrics.size > LISTING_MAX
+                    listingTotalMatches = downloadFilteredMetrics.size
+                    // groupKey is plain-title only (getFavoriteSelectionMetrics deliberately skips the
+                    // alternative_titles column to stay primitive-only across a whole library); a manga
+                    // matched only via an alt title, per findGroupedByIds's union-find, groups differently
+                    // here than in the displayed groups. Accepted tradeoff: rare edge case vs. decoding a
+                    // heavy text column for every favorite in listing mode.
+                    selectionGroups = downloadFilteredMetrics.groupBy { it.groupKey }
+                        .map { (_, items) -> items.map { SelItem(it.id, it.source, it.chapterCount, it.readCount) } }
+                    val hiddenMetrics = downloadFilteredMetrics.drop(LISTING_MAX)
+                    if (hiddenMetrics.size > LISTING_HIDDEN_METRICS_MAX) {
                         logcat(LogPriority.WARN) {
-                            "loadDuplicates: skipping precise tag recheck, " +
-                                "${restrictedMetrics.size} candidates exceeds $TAG_PRECISE_RECHECK_MAX"
+                            "loadDuplicates: listing hidden tail (${hiddenMetrics.size}) exceeds " +
+                                "$LISTING_HIDDEN_METRICS_MAX, some entries won't have real download counts"
                         }
                     }
-                    restrictedMetrics
+                    listingHiddenMetrics = hiddenMetrics.take(LISTING_HIDDEN_METRICS_MAX)
+                    findDuplicateNovels.findGroupedByIds(downloadFilteredMetrics.take(LISTING_MAX).map { it.id })
+                } else {
+                    val scanResult: DuplicateScanResult = findDuplicateNovels.findDuplicatesGrouped(
+                        state.value.matchMode,
+                        state.value.blankTitleFilter,
+                    )
+                    allGroupIds = scanResult.allGroupIds
+                    scanGroupsTruncated = scanResult.truncated
+                    scanTotalGroups = scanResult.totalGroups
+                    scanResult.displayGroups
                 }
-                // filterDownloaded has no DB column to prefilter on; it isn't covered by
-                // getFavoriteIdsMatchingLibraryFilter, so it must be rechecked here against the
-                // rest of the filters, same as the tag recheck above.
-                val filterDownloaded = state.value.libraryFilterSnapshot.filterDownloaded
-                val downloadFilteredMetrics = if (state.value.applyLibraryFilters &&
-                    filterDownloaded != TriState.DISABLED
-                ) {
-                    val metricMangas = metrics.map {
+
+                val allMangaItems = groups.values.flatten()
+                val allMangaIds = allMangaItems.map { it.manga.id }.distinct()
+
+                val mangaCategoriesMap = getCategories.awaitForMangas(allMangaIds)
+                val mangaCategoryIdSets = categoryIdSets(allMangaIds, mangaCategoriesMap)
+
+                // Cover sources of the whole selection set, not just the displayed page, so content-type
+                // and source-priority selection are correct beyond the materialized rows.
+                val allSourceIds = (allMangaItems.map { it.manga.source } + selectionGroups.flatten().map { it.source })
+                    .distinct()
+                val novelSourceIds = allSourceIds.filter { sourceId ->
+                    sourceManager.getOrStub(sourceId).isNovelSource()
+                }.toSet()
+
+                val sourceTypeMap = allSourceIds.associateWith { sourceId ->
+                    classifySourceType(sourceId)
+                }
+
+                // Listing mode's selection set reaches past the materialized LISTING_MAX rows (see
+                // selectionItemGroups), so highest/lowest-download selection needs real counts for the
+                // hidden tail too, not just the materialized page.
+                val downloadCounts = if (listingHiddenMetrics.isEmpty()) {
+                    downloadManager.getDownloadCounts(allMangaItems.map { it.manga })
+                } else {
+                    val hiddenStubs = listingHiddenMetrics.map {
                         Manga.create().copy(id = it.id, source = it.source, title = it.title)
                     }
-                    val downloadCounts = downloadManager.getDownloadCounts(metricMangas)
-                    metrics.filterIndexed { index, metric ->
-                        val manga = metricMangas[index]
-                        applyFilter(filterDownloaded) {
-                            manga.isLocal() || manga.isLocalNovel() || (downloadCounts[metric.id] ?: 0) > 0
-                        }
-                    }
-                } else {
-                    metrics
+                    downloadManager.getDownloadCounts(allMangaItems.map { it.manga } + hiddenStubs)
                 }
-                truncated = downloadFilteredMetrics.size > LISTING_MAX
-                listingTotalMatches = downloadFilteredMetrics.size
-                // groupKey is plain-title only (getFavoriteSelectionMetrics deliberately skips the
-                // alternative_titles column to stay primitive-only across a whole library); a manga
-                // matched only via an alt title, per findGroupedByIds's union-find, groups differently
-                // here than in the displayed groups. Accepted tradeoff: rare edge case vs. decoding a
-                // heavy text column for every favorite in listing mode.
-                selectionGroups = downloadFilteredMetrics.groupBy { it.groupKey }
-                    .map { (_, items) -> items.map { SelItem(it.id, it.source, it.chapterCount, it.readCount) } }
-                val hiddenMetrics = downloadFilteredMetrics.drop(LISTING_MAX)
-                if (hiddenMetrics.size > LISTING_HIDDEN_METRICS_MAX) {
-                    logcat(LogPriority.WARN) {
-                        "loadDuplicates: listing hidden tail (${hiddenMetrics.size}) exceeds " +
-                            "$LISTING_HIDDEN_METRICS_MAX, some entries won't have real download counts"
-                    }
-                }
-                listingHiddenMetrics = hiddenMetrics.take(LISTING_HIDDEN_METRICS_MAX)
-                findDuplicateNovels.findGroupedByIds(downloadFilteredMetrics.take(LISTING_MAX).map { it.id })
-            } else {
-                val scanResult: DuplicateScanResult = findDuplicateNovels.findDuplicatesGrouped(
-                    state.value.matchMode,
-                    state.value.blankTitleFilter,
-                )
-                allGroupIds = scanResult.allGroupIds
-                scanGroupsTruncated = scanResult.truncated
-                scanTotalGroups = scanResult.totalGroups
-                scanResult.displayGroups
-            }
 
-            val allMangaItems = groups.values.flatten()
-            val allMangaIds = allMangaItems.map { it.manga.id }.distinct()
+                val readCounts = allMangaItems.associate { it.manga.id to it.readCount.toInt() }
 
-            val mangaCategoriesMap = getCategories.awaitForMangas(allMangaIds)
-            val mangaCategoryIdSets = categoryIdSets(allMangaIds, mangaCategoriesMap)
-
-            // Cover sources of the whole selection set, not just the displayed page, so content-type
-            // and source-priority selection are correct beyond the materialized rows.
-            val allSourceIds = (allMangaItems.map { it.manga.source } + selectionGroups.flatten().map { it.source })
-                .distinct()
-            val novelSourceIds = allSourceIds.filter { sourceId ->
-                sourceManager.getOrStub(sourceId).isNovelSource()
-            }.toSet()
-
-            val sourceTypeMap = allSourceIds.associateWith { sourceId ->
-                classifySourceType(sourceId)
-            }
-
-            // Listing mode's selection set reaches past the materialized LISTING_MAX rows (see
-            // selectionItemGroups), so highest/lowest-download selection needs real counts for the
-            // hidden tail too, not just the materialized page.
-            val downloadCounts = if (listingHiddenMetrics.isEmpty()) {
-                downloadManager.getDownloadCounts(allMangaItems.map { it.manga })
-            } else {
-                val hiddenStubs = listingHiddenMetrics.map {
-                    Manga.create().copy(id = it.id, source = it.source, title = it.title)
-                }
-                downloadManager.getDownloadCounts(allMangaItems.map { it.manga } + hiddenStubs)
-            }
-
-            val readCounts = allMangaItems.associate { it.manga.id to it.readCount.toInt() }
-
-            // Nothing in this hydration feeds anywhere unless the hidden tail is actually
-            // selectable (see canIncludeHiddenTail); skip the extra pass entirely otherwise,
-            // since a filtered/search view re-runs loadDuplicates on every toggle.
-            val truncatedGroupExtraItems = if (!state.value.canIncludeHiddenTail) {
-                emptyMap()
-            } else {
+                // Nothing in this hydration feeds anywhere unless the hidden tail is actually
+                // selectable (see canIncludeHiddenTail); skip the extra pass entirely otherwise,
+                // since a filtered/search view re-runs loadDuplicates on every toggle.
                 val materializedIds = allMangaItems.mapTo(HashSet()) { it.manga.id }
-                // A group either has a materialized tail beyond the per-group display cap, or
-                // (if the total-group cap dropped it entirely) every one of its members is "hidden".
-                val hiddenIdsByGroup = allGroupIds.mapValues { (_, ids) ->
-                    ids.filterNot { it in materializedIds }.distinct()
-                }.filterValues { it.isNotEmpty() }
-                val perGroupCapped = hiddenIdsByGroup.mapValues { (_, ids) ->
-                    if (ids.size > HIDDEN_TAIL_METRICS_MAX) ids.take(HIDDEN_TAIL_METRICS_MAX) else ids
-                }
-                // Many small dropped groups can sum to as many ids as one big one; cap the total
-                // hydrated too, biggest tails first (same "worst offenders first" as the scan cap).
-                var hiddenRunningTotal = 0
-                val cappedHiddenIdsByGroup = LinkedHashMap<String, List<Long>>()
-                for (entry in perGroupCapped.entries.sortedByDescending { it.value.size }) {
-                    val size = entry.value.size
-                    if (cappedHiddenIdsByGroup.isNotEmpty() && hiddenRunningTotal + size > HIDDEN_TAIL_TOTAL_MAX) {
-                        break
-                    }
-                    cappedHiddenIdsByGroup[entry.key] = entry.value
-                    hiddenRunningTotal += size
-                }
-                if (cappedHiddenIdsByGroup.size < hiddenIdsByGroup.size ||
-                    perGroupCapped.any { (k, v) -> v.size < hiddenIdsByGroup[k]?.size ?: 0 }
-                ) {
-                    logcat(LogPriority.WARN) {
-                        "loadDuplicates: hidden tail exceeds caps ($HIDDEN_TAIL_METRICS_MAX/group, " +
-                            "$HIDDEN_TAIL_TOTAL_MAX total), some entries won't be selectable"
-                    }
-                }
-                if (cappedHiddenIdsByGroup.isEmpty()) {
+                val canIncludeHidden = state.value.canIncludeHiddenTail
+                val hiddenTailSkipped = !canIncludeHidden &&
+                    allGroupIds.values.any { ids -> ids.any { it !in materializedIds } }
+                val truncatedGroupExtraItems = if (!canIncludeHidden) {
                     emptyMap()
                 } else {
-                    val allHiddenIds = cappedHiddenIdsByGroup.values.flatten().distinct()
-                    val metrics = mangaRepository.getSelectionMetricsForIds(allHiddenIds)
-                    val hiddenDownloadCounts = downloadManager.getDownloadCounts(
-                        metrics.map { Manga.create().copy(id = it.id, source = it.source, title = it.title) },
-                    )
-                    val metricsById = metrics.associateBy { it.id }
-                    cappedHiddenIdsByGroup.mapValues { (_, ids) ->
-                        ids.mapNotNull { id ->
-                            metricsById[id]?.let {
-                                SelItem(
-                                    it.id,
-                                    it.source,
-                                    it.chapterCount,
-                                    it.readCount,
-                                    hiddenDownloadCounts[it.id] ?: 0,
-                                )
+                    // A group either has a materialized tail beyond the per-group display cap, or
+                    // (if the total-group cap dropped it entirely) every one of its members is "hidden".
+                    val hiddenIdsByGroup = allGroupIds.mapValues { (_, ids) ->
+                        ids.filterNot { it in materializedIds }.distinct()
+                    }.filterValues { it.isNotEmpty() }
+                    val perGroupCapped = hiddenIdsByGroup.mapValues { (_, ids) ->
+                        if (ids.size > HIDDEN_TAIL_METRICS_MAX) ids.take(HIDDEN_TAIL_METRICS_MAX) else ids
+                    }
+                    // Many small dropped groups can sum to as many ids as one big one; cap the total
+                    // hydrated too, biggest tails first (same "worst offenders first" as the scan cap).
+                    var hiddenRunningTotal = 0
+                    val cappedHiddenIdsByGroup = LinkedHashMap<String, List<Long>>()
+                    for (entry in perGroupCapped.entries.sortedByDescending { it.value.size }) {
+                        val size = entry.value.size
+                        if (cappedHiddenIdsByGroup.isNotEmpty() && hiddenRunningTotal + size > HIDDEN_TAIL_TOTAL_MAX) {
+                            break
+                        }
+                        cappedHiddenIdsByGroup[entry.key] = entry.value
+                        hiddenRunningTotal += size
+                    }
+                    if (cappedHiddenIdsByGroup.size < hiddenIdsByGroup.size ||
+                        perGroupCapped.any { (k, v) -> v.size < hiddenIdsByGroup[k]?.size ?: 0 }
+                    ) {
+                        hiddenTailCapped = true
+                        logcat(LogPriority.WARN) {
+                            "loadDuplicates: hidden tail exceeds caps ($HIDDEN_TAIL_METRICS_MAX/group, " +
+                                "$HIDDEN_TAIL_TOTAL_MAX total), some entries won't be selectable"
+                        }
+                    }
+                    if (cappedHiddenIdsByGroup.isEmpty()) {
+                        emptyMap()
+                    } else {
+                        val allHiddenIds = cappedHiddenIdsByGroup.values.flatten().distinct()
+                        val metrics = mangaRepository.getSelectionMetricsForIds(allHiddenIds)
+                        val hiddenDownloadCounts = downloadManager.getDownloadCounts(
+                            metrics.map { Manga.create().copy(id = it.id, source = it.source, title = it.title) },
+                        )
+                        val metricsById = metrics.associateBy { it.id }
+                        cappedHiddenIdsByGroup.mapValues { (_, ids) ->
+                            ids.mapNotNull { id ->
+                                metricsById[id]?.let {
+                                    SelItem(
+                                        it.id,
+                                        it.source,
+                                        it.chapterCount,
+                                        it.readCount,
+                                        hiddenDownloadCounts[it.id] ?: 0,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            val hiddenTailIds = truncatedGroupExtraItems.values.flatten().map { it.id }.distinct()
-            val hiddenTailCategoryIdSets = if (hiddenTailIds.isEmpty()) {
-                emptyMap()
-            } else {
-                try {
-                    categoryIdSets(hiddenTailIds, getCategories.awaitForMangas(hiddenTailIds))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logcat(LogPriority.WARN, e) { "Hidden-tail category lookup failed" }
+                val hiddenTailIds = truncatedGroupExtraItems.values.flatten().map { it.id }.distinct()
+                val hiddenTailCategoryIdSets = if (hiddenTailIds.isEmpty()) {
                     emptyMap()
+                } else {
+                    try {
+                        categoryIdSets(hiddenTailIds, getCategories.awaitForMangas(hiddenTailIds))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) { "Hidden-tail category lookup failed" }
+                        emptyMap()
+                    }
                 }
-            }
-
-            updateIfCurrent(myGen) {
-                it.copy(
-                    duplicateGroups = groups,
-                    mangaCategories = mangaCategoriesMap,
-                    mangaCategoryIdSets = mangaCategoryIdSets + hiddenTailCategoryIdSets,
-                    novelSourceIds = novelSourceIds,
-                    sourceTypeMap = sourceTypeMap,
-                    mangaDownloadCounts = downloadCounts,
-                    mangaReadCounts = readCounts,
-                    pinnedSourceIds = pinnedSourceIds,
-                    dismissedGroups = emptySet(),
-                    isLoading = false,
-                    listingTruncated = truncated,
-                    listingTotalMatches = listingTotalMatches,
-                    scanGroupsTruncated = scanGroupsTruncated,
-                    scanTotalGroups = scanTotalGroups,
-                    selectionGroups = selectionGroups,
-                    allGroupIds = allGroupIds,
-                    truncatedGroupExtraItems = truncatedGroupExtraItems,
-                    precheckProgress = null,
-                )
-            }
-            recomputeFiltered()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            updateIfCurrent(myGen) {
-                it.copy(
-                    duplicateGroups = emptyMap(),
-                    filteredDuplicateGroups = emptyMap(),
-                    isLoading = false,
-                    precheckProgress = null,
-                    listingTruncated = false,
-                    listingTotalMatches = 0,
-                    scanGroupsTruncated = false,
-                    scanTotalGroups = 0,
-                    selectionGroups = emptyList(),
-                    allGroupIds = emptyMap(),
-                    truncatedGroupExtraItems = emptyMap(),
-                )
+                val published = publishIfCurrent {
+                    it.copy(
+                        duplicateGroups = groups,
+                        mangaCategories = mangaCategoriesMap,
+                        mangaCategoryIdSets = mangaCategoryIdSets + hiddenTailCategoryIdSets,
+                        novelSourceIds = novelSourceIds,
+                        sourceTypeMap = sourceTypeMap,
+                        hiddenTailCapped = hiddenTailCapped,
+                        hiddenTailSkipped = hiddenTailSkipped,
+                        mangaDownloadCounts = downloadCounts,
+                        mangaReadCounts = readCounts,
+                        pinnedSourceIds = pinnedSourceIds,
+                        dismissedGroups = if (preserveDismissed) it.dismissedGroups else emptySet(),
+                        isLoading = false,
+                        listingTruncated = truncated,
+                        listingTotalMatches = listingTotalMatches,
+                        scanGroupsTruncated = scanGroupsTruncated,
+                        scanTotalGroups = scanTotalGroups,
+                        selectionGroups = selectionGroups,
+                        allGroupIds = allGroupIds,
+                        truncatedGroupExtraItems = truncatedGroupExtraItems,
+                        precheckProgress = null,
+                    )
+                }
+                if (published) recomputeFiltered()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isCurrent()) return@launch
+                logcat(LogPriority.ERROR, e) { "loadDuplicates failed" }
+                if (preserveDismissed) {
+                    if (publishIfCurrent { it.copy(isLoading = false, hiddenTailLoadFailed = true) }) {
+                        recomputeFiltered()
+                    }
+                    return@launch
+                }
+                publishIfCurrent {
+                    it.copy(
+                        duplicateGroups = emptyMap(),
+                        filteredDuplicateGroups = emptyMap(),
+                        isLoading = false,
+                        precheckProgress = null,
+                        listingTruncated = false,
+                        listingTotalMatches = 0,
+                        scanGroupsTruncated = false,
+                        scanTotalGroups = 0,
+                        selectionGroups = emptyList(),
+                        allGroupIds = emptyMap(),
+                        truncatedGroupExtraItems = emptyMap(),
+                    )
+                }
             }
         }
     }
@@ -784,15 +828,25 @@ class DuplicateDetectionViewModel(
     }
 
     private fun selectionItemGroups(state: State): List<List<SelItem>> {
+        // A reload replaces the groups and hidden tail; selecting from the old ones could miss entries.
+        if (state.isLoading) return emptyList()
         return if (state.listingMode) {
             val novelIds = state.novelSourceIds
             val downloadCounts = state.mangaDownloadCounts
+            // Selection items carry no title, so a search limits selection to the matching loaded rows.
+            val searchMatchIds = if (state.searchQuery.isBlank()) {
+                null
+            } else {
+                state.filteredDuplicateGroups.values.flatMapTo(HashSet()) { group -> group.map { it.manga.id } }
+            }
             state.selectionGroups.mapNotNull { group ->
                 val filtered = when (state.contentType) {
                     ContentType.ALL -> group
                     ContentType.MANGA -> group.filter { it.source !in novelIds }
                     ContentType.NOVEL -> group.filter { it.source in novelIds }
-                }.map { item -> item.copy(downloadCount = downloadCounts[item.id] ?: item.downloadCount) }
+                }
+                    .filter { searchMatchIds == null || it.id in searchMatchIds }
+                    .map { item -> item.copy(downloadCount = downloadCounts[item.id] ?: item.downloadCount) }
                 filtered.ifEmpty { null }
             }
         } else {
@@ -1219,6 +1273,8 @@ class DuplicateDetectionViewModel(
     }
 
     fun selectionContainsLocalManga(): Boolean {
+        // The groups are unavailable mid-reload; assume local entries so downloads are never offered for them.
+        if (state.value.isLoading) return true
         val selectedIds = state.value.selection
         return selectionItemGroups(state.value).any { group ->
             group.any { it.id in selectedIds && sourceManager.getOrStub(it.source).isLocal() }
@@ -1333,7 +1389,7 @@ class DuplicateDetectionViewModel(
         }
 
     companion object {
-        private const val LISTING_MAX = 2000
+        const val LISTING_MAX = 2000
         private const val LISTING_HIDDEN_METRICS_MAX = 20_000
         private const val UNCATEGORIZED_ID = 0L
         private const val TAG_PRECISE_RECHECK_MAX = 200_000
