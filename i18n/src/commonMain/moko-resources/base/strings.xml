@@ -936,6 +936,7 @@
     <string name="action_clear_category">Clear category…</string>
     <string name="duplicate_listing_mode">List all</string>
     <string name="duplicate_listing_truncated">Showing %1$d of %2$d matching entries. Narrow with category filters, or use Select All to act on all %2$d.</string>
+    <string name="duplicate_listing_truncated_search">Showing %1$d of %2$d matching entries. Search only covers the shown entries, so Select All acts on the shown matches.</string>
     <string name="duplicate_scan_groups_truncated">Loaded the %1$d largest of %2$d duplicate groups. Switch to List All to see more.</string>
     <string name="duplicate_blank_label">Blank titles/URLs:</string>
     <string name="duplicate_blank_exclude">Exclude</string>

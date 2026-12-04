@@ -367,7 +367,11 @@ class DuplicateDetectionScreen : Screen {
                     item(key = "listing_truncated") {
                         Text(
                             text = stringResource(
-                                MR.strings.duplicate_listing_truncated,
+                                if (state.searchQuery.isBlank()) {
+                                    MR.strings.duplicate_listing_truncated
+                                } else {
+                                    MR.strings.duplicate_listing_truncated_search
+                                },
                                 DuplicateDetectionViewModel.LISTING_MAX,
                                 state.listingTotalMatches,
                             ),
@@ -974,8 +978,8 @@ class DuplicateDetectionScreen : Screen {
                         }
 
                         val hiddenEntriesNotice = when {
-                            !state.canIncludeHiddenTail -> MR.strings.duplicate_hidden_entries_excluded
                             state.hiddenTailLoadFailed -> MR.strings.duplicate_hidden_entries_load_failed
+                            !state.canIncludeHiddenTail -> MR.strings.duplicate_hidden_entries_excluded
                             else -> null
                         }
                         if (hiddenEntriesNotice != null &&

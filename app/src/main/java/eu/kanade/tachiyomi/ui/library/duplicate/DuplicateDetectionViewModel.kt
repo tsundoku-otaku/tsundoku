@@ -489,7 +489,7 @@ class DuplicateDetectionViewModel(
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
             // first, instead of holding both the old and new data sets at once.
             if (!preserveDismissed) {
-                mutableState.update {
+                publishIfCurrent {
                     it.copy(
                         duplicateGroups = emptyMap(),
                         filteredDuplicateGroups = emptyMap(),
@@ -1234,6 +1234,8 @@ class DuplicateDetectionViewModel(
     }
 
     fun selectionContainsLocalManga(): Boolean {
+        // The groups are unavailable mid-reload; assume local entries so downloads are never offered for them.
+        if (state.value.isLoading) return true
         val selectedIds = state.value.selection
         return selectionItemGroups(state.value).any { group ->
             group.any { it.id in selectedIds && sourceManager.getOrStub(it.source).isLocal() }
