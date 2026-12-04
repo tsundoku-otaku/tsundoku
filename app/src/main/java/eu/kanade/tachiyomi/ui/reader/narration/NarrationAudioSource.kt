@@ -13,7 +13,6 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 fun interface NarrationAudioSource {
     /** Returns a playable local file for the archive entry [audioHref], extracting it when needed. */
@@ -51,7 +50,7 @@ class EpubNarrationAudioSource(
         }
         pin(target, isActive)
         // A cancelled load keeps extracting while the next load starts, so both must not share a file.
-        synchronized(locks.getOrPut(target.path) { Any() }) {
+        withPathLock(target.path) {
             if (target.length() > 0) {
                 target.setLastModified(System.currentTimeMillis())
                 return target
@@ -130,7 +129,23 @@ class EpubNarrationAudioSource(
         // Files of live sources, counted per source, which playback or an extraction may still read.
         private val pins = HashMap<String, Int>()
 
-        private val locks = ConcurrentHashMap<String, Any>()
+        private class PathLock {
+            var users = 0
+        }
+
+        private val locks = HashMap<String, PathLock>()
+
+        private inline fun <T> withPathLock(path: String, block: () -> T): T {
+            val lock = synchronized(locks) { locks.getOrPut(path) { PathLock() }.also { it.users++ } }
+            try {
+                return synchronized(lock) { block() }
+            } finally {
+                synchronized(locks) {
+                    lock.users--
+                    if (lock.users == 0) locks.remove(path)
+                }
+            }
+        }
 
         @Volatile
         private var staleCacheCleared = false

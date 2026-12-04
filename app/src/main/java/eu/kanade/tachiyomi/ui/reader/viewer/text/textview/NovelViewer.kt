@@ -1234,6 +1234,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
     private var pendingNarrationChapterId: Long? = null
     private var narrationHandoffJob: Job? = null
+    private var pendingNarrationOffset: Pair<Long, Int>? = null
     private var pauseGeneration = 0
 
     private val narration = TextViewNarration(
@@ -1770,6 +1771,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         pendingTtsHandoffAfterPrefetch = false
         activity.cancelHandoffNavigation()
         cancelNarrationHandoff()
+        pendingNarrationOffset = null
         ttsStartGeneration++
         handoffState = TtsHandoffState.Idle
         if (narration.sessionActive) narration.stop()
@@ -1892,6 +1894,12 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         }
         if (deferred) return
         if (useNarration(narrationTarget)) {
+            val pendingId = narrationTarget?.chapter?.chapter?.id
+            if (offset != null && pendingId != null && narrationTarget.isTextSet == false) {
+                cancelNarrationHandoff()
+                pendingNarrationOffset = pendingId to offset
+                return
+            }
             startNarration(narrationTarget, offset)
             return
         }
@@ -2533,6 +2541,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         if (pendingNarrationChapterId == loaded.chapter.chapter.id) {
             pendingNarrationChapterId = null
             startNarration(loaded, handoff = true)
+        }
+        pendingNarrationOffset?.takeIf { it.first == loaded.chapter.chapter.id }?.let { (_, offset) ->
+            pendingNarrationOffset = null
+            startNarration(loaded, offset)
         }
 
         val restoresScroll = loaded.chapter.chapter.id == pendingRestoreChapterId

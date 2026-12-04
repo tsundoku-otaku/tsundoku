@@ -130,6 +130,7 @@ class NarrationController(
                 throw e
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Narration audio extraction failed" }
+                audioSource.release()
                 callbacks.onError(e)
                 return@launch
             }
@@ -176,6 +177,7 @@ class NarrationController(
                     }
             } catch (e: Exception) {
                 created?.release()
+                audioSource.release()
                 logcat(LogPriority.ERROR, e) { "Narration player setup failed" }
                 callbacks.onError(e)
                 return@launch
@@ -227,11 +229,15 @@ class NarrationController(
         if (loadJob?.isActive != true) return
         loadJob?.cancel()
         playWhenLoaded = false
+        audioSource.release()
     }
 
     fun seekToPar(parIndex: Int) {
         requestCount++
-        val timeline = timeline ?: return
+        val timeline = timeline ?: run {
+            lastOverlay?.pars?.indices?.takeIf { !it.isEmpty() }?.let { startParWhenLoaded = parIndex.coerceIn(it) }
+            return
+        }
         val target = parIndex.coerceIn(timeline.pars.indices)
         val loaded = player
         if (loaded == null) {
@@ -277,6 +283,7 @@ class NarrationController(
         startParWhenLoaded = null
         currentPar = -1
         failureAtEnd = null
+        requestCount++
         audioSource.release()
     }
 

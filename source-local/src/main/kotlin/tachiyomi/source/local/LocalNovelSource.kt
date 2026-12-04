@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -545,10 +546,20 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     /** Media overlay for a chapter of a local EPUB, null when it has none, a failure when it could not be read. */
     suspend fun getNarrationInfo(chapterUrl: String): Result<NarrationInfo?> {
-        val lookup = narrationLookupScope.async { runCatching { runInterruptible { findNarrationInfo(chapterUrl) } } }
-        val result = withTimeoutOrNull(NARRATION_LOOKUP_TIMEOUT_MS) { lookup.await() }
-            ?: Result.failure<NarrationInfo?>(TimeoutException("Narration lookup timed out for $chapterUrl"))
-                .also { lookup.cancel() }
+        val lookup = narrationLookupScope.async { runInterruptible { findNarrationInfo(chapterUrl) } }
+        val result = try {
+            withTimeoutOrNull(NARRATION_LOOKUP_TIMEOUT_MS) {
+                try {
+                    Result.success(lookup.await())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            } ?: Result.failure(TimeoutException("Narration lookup timed out for $chapterUrl"))
+        } finally {
+            lookup.cancel()
+        }
         return result.onFailure { logcat(LogPriority.WARN, it) { "Narration lookup failed for $chapterUrl" } }
     }
 

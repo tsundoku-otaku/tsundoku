@@ -70,6 +70,8 @@ internal class WebViewNarration(
 
     val lastFragmentId: String? get() = pars.lastOrNull()?.fragmentId
 
+    val overlayParCount: Int get() = pars.size
+
     val currentFragmentId: String?
         get() = position?.let { pars.getOrNull(it) }?.fragmentId?.takeIf { it.isNotEmpty() }
 
@@ -345,7 +347,8 @@ internal class WebViewNarration(
     /** The book's playback-active class goes on the document root while audio plays. */
     private fun setPlaybackClass(on: Boolean) {
         val cls = playbackActiveClass ?: return
-        evaluateJs("document.documentElement.classList.toggle(${JSONObject.quote(cls)}, $on);")
+        val js = if (on) PLAYBACK_CLASS_ON_JS else PLAYBACK_CLASS_OFF_JS
+        evaluateJs("($js)(document.documentElement, ${JSONObject.quote(cls)});")
     }
 
     private fun pushState(
@@ -370,5 +373,9 @@ internal class WebViewNarration(
 
     private companion object {
         const val DEFAULT_ACTIVE_CLASS = "-epub-media-overlay-active"
+        const val PLAYBACK_CLASS_ON_JS =
+            "function(r, c) { if (!r.classList.contains(c)) { r.classList.add(c); r.dataset.tsundokuNarrationClass = '1'; } }"
+        const val PLAYBACK_CLASS_OFF_JS =
+            "function(r, c) { if (r.dataset.tsundokuNarrationClass) { r.classList.remove(c); delete r.dataset.tsundokuNarrationClass; } }"
     }
 }
