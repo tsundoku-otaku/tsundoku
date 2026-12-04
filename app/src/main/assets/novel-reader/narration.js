@@ -54,25 +54,30 @@
         state.el = null;
     }
 
+    function chapterRoot(chapterId) {
+        if (chapterId == null) return document.body;
+        return document.querySelector('tsundoku-chapter[data-chapter-id="' + chapterId + '"]');
+    }
+
     // Appended chapters share the document, so an id is looked up inside its chapter's element.
     function find(id, chapterId) {
-        var root = chapterId == null ? null :
-            document.querySelector('tsundoku-chapter[data-chapter-id="' + chapterId + '"]');
-        return root ? root.querySelector('#' + CSS.escape(id)) : document.getElementById(id);
+        if (chapterId == null) return document.getElementById(id);
+        var root = chapterRoot(chapterId);
+        return root ? root.querySelector('#' + CSS.escape(id)) : null;
     }
 
     window.__tsundokuNarration = {
-        // Marks the element with [id] as narrated, a missing id just clears the previous mark.
+        // Marks the element with [id] as narrated, or the whole chapter for a par without a fragment.
         setActive: function (id, cls, keepInView, chapterId) {
             clear();
-            if (!id || !cls) return;
-            var el = find(id, chapterId);
+            if (!cls) return;
+            var el = id ? find(id, chapterId) : chapterRoot(chapterId);
             if (!el) return;
             ensureStyle(cls);
             el.classList.add(cls, MARK);
             state.el = el;
             state.cls = cls;
-            if (!keepInView) return;
+            if (!keepInView || !id) return;
             if (T.runtime.pagingEnabled && window.__tdPagedGoToElement) {
                 window.__tdPagedGoToElement(el);
             } else {

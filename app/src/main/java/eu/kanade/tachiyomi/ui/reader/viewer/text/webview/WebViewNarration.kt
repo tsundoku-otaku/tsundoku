@@ -57,7 +57,8 @@ internal class WebViewNarration(
 
     val useNarration: Boolean get() = available && preferences.novelNarrationPreferred.get()
 
-    val paused: Boolean get() = sessionActive && controller?.wantsToPlay != true
+    // Buffering and a pending lookup are not a pause, so this follows what the user asked for.
+    val paused: Boolean get() = sessionActive && !(controller?.wantsToPlay ?: wantsToPlay)
 
     /** Fragment ids of the loaded overlay in reading order. */
     val fragmentIds: List<String> get() = pars.map { it.fragmentId }.filter { it.isNotEmpty() }.distinct()
@@ -72,6 +73,23 @@ internal class WebViewNarration(
         autoPlayOnReady = true
     }
 
+    val handoffArmed: Boolean get() = autoPlayOnReady
+
+    /** Drops the bound overlay while another chapter's document loads, keeping an armed handoff. */
+    fun detach() {
+        if (boundChapterUrl == null) return
+        lookupToken++
+        if (!autoPlayOnReady) {
+            wantsToPlay = false
+            resumePar = null
+        }
+        release(keepSession = autoPlayOnReady)
+        boundChapterUrl = null
+        boundChapterId = null
+        lookupPending = false
+        afterLookup = null
+    }
+
     /** Looks up the overlay of the freshly rendered chapter. Disabled when the content pipeline rewrites text. */
     fun onChapterReady(chapterUrl: String?, chapterId: Long?, narrationBlocked: Boolean) {
         val token = ++lookupToken
@@ -80,6 +98,7 @@ internal class WebViewNarration(
         // A same-chapter re-render or an armed handoff carries the session; any other chapter change ends it.
         val keepSession = autoPlayOnReady || (sessionActive && sameChapter)
         if (!keepSession) wantsToPlay = false
+        if (!sameChapter) clearPage()
         release(keepSession = keepSession)
         boundChapterUrl = chapterUrl
         boundChapterId = chapterId
@@ -112,7 +131,7 @@ internal class WebViewNarration(
                 callbacks = callbacks,
             )
             controller = narrationController
-            selectedRate?.let(narrationController::setRate)
+            narrationController.setRate(selectedRate ?: preferences.novelTtsSpeed.get())
             narrationController.prepare(info.overlay, resumePar ?: 0)
             pushState(available = true, parCount = info.overlay.pars.size, rate = narrationController.rate)
             onSessionChanged()
@@ -146,6 +165,7 @@ internal class WebViewNarration(
         wantsToPlay = false
         resumePar = null
         endSession()
+        clearPage()
         evaluateJs(
             "window.__tsundokuNarration && window.__tsundokuNarration.setState(" +
                 "{ available: false, playing: false, parId: null, position: 0, duration: 0 });",
@@ -153,9 +173,26 @@ internal class WebViewNarration(
         onSessionChanged()
     }
 
+    // Appended chapters share the document, so the previous binding's mark and state must not linger.
+    private fun clearPage() {
+        setPlaybackClass(false)
+        evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
+        evaluateJs(
+            "window.__tsundokuNarration && window.__tsundokuNarration.setState({ playing: false, parId: null, position: 0 });",
+        )
+    }
+
     fun play() {
         wantsToPlay = true
-        val narrationController = controller ?: return
+        val narrationController = controller
+        if (narrationController == null) {
+            // A play request during the lookup starts the overlay once it is ready.
+            if (lookupPending && !sessionActive) {
+                sessionActive = true
+                onSessionChanged()
+            }
+            return
+        }
         sessionActive = true
         narrationController.play()
         onSessionChanged()
@@ -208,6 +245,14 @@ internal class WebViewNarration(
         pushState(rate = controller?.rate ?: rate)
     }
 
+    /** Follows a change of the reader's speech speed, which replaces a rate set by a reader script. */
+    fun onSpeedPreferenceChanged() {
+        selectedRate = null
+        val rate = preferences.novelTtsSpeed.get()
+        controller?.setRate(rate)
+        pushState(rate = controller?.rate ?: rate)
+    }
+
     fun handleCommand(command: String, arg: String) {
         when (command) {
             "play" -> if (controller?.isPlaying == true) Unit else play()
@@ -242,7 +287,8 @@ internal class WebViewNarration(
             if (sessionActive) {
                 evaluateJs(
                     "window.__tsundokuNarration && window.__tsundokuNarration.setActive(" +
-                        "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, true, ${boundChapterId ?: "null"});",
+                        "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, " +
+                        "${preferences.novelTtsKeepHighlightInView.get()}, ${boundChapterId ?: "null"});",
                 )
             }
             pushState(parId = par.fragmentId, position = parIndex)
