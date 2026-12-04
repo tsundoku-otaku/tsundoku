@@ -96,6 +96,8 @@ internal class TextViewNarration(
             host.onSessionChanged()
             return
         }
+        // The previous chapter's audio must not go on while this chapter's overlay is looked up.
+        bound?.pause()
         sessionActive = true
         pausedBeforeLoad = false
         host.onSessionChanged()
@@ -103,6 +105,7 @@ internal class TextViewNarration(
             val info = narrationInfo(chapterUrl)
             if (token != playToken) return@launch
             if (info == null || !sessionActive) {
+                host.clearHighlight()
                 endSession()
                 return@launch
             }
@@ -119,6 +122,7 @@ internal class TextViewNarration(
                 audioSource = EpubNarrationAudioSource(context, info.epubUri),
                 callbacks = callbacks,
             ).also {
+                it.setRate(preferences.novelTtsSpeed.get())
                 it.load(info.overlay, startPar)
                 if (!pausedBeforeLoad) it.play()
             }
@@ -150,6 +154,10 @@ internal class TextViewNarration(
         endSession()
         controller?.seekToPar(0)
         host.clearHighlight()
+    }
+
+    fun onSpeedPreferenceChanged() {
+        controller?.setRate(preferences.novelTtsSpeed.get())
     }
 
     fun step(delta: Int) {
