@@ -221,7 +221,7 @@ class MediaOverlayTest {
     }
 
     @Test
-    fun `epub2 package returns null`() {
+    fun `epub2 package without overlay references returns null`() {
         val epub2 = """
             <package version="2.0"><manifest>
               <item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>

@@ -107,9 +107,8 @@ class EpubWriterNarrationTest {
 
         val entries = write(listOf(EpubWriter.Chapter("C", """<p id="kept">a</p>""", narration = narration)))
 
-        val smil = entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString()
-        assertTrue("#kept" in smil)
-        assertFalse("#gone" in smil)
+        val pars = xml(entries.getValue("OEBPS/smil/chapter0000.smil")).select("par")
+        assertEquals(listOf("chapter0000.xhtml#kept"), pars.map { it.selectFirst("text")!!.attr("src").substringAfterLast('/') })
     }
 
     @Test
