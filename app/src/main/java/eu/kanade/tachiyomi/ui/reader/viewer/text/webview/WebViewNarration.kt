@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
 import eu.kanade.tachiyomi.ui.reader.narration.EpubNarrationAudioSource
 import eu.kanade.tachiyomi.ui.reader.narration.NarrationController
+import eu.kanade.tachiyomi.ui.reader.narration.NarrationSourceChangedException
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +81,9 @@ internal class WebViewNarration(
         get() = position?.let { pars.getOrNull(it) }?.fragmentId?.takeIf { it.isNotEmpty() }
 
     val progress: Pair<Int, Int> get() = (position ?: 0) to (controller?.parCount ?: 0)
+
+    /** Index of the current par, or null before the first one is known. */
+    val knownPar: Int? get() = position
 
     /** Marks that the next chapter that becomes ready should start narrating, used for chapter handoff. */
     fun armAutoPlay() {
@@ -222,8 +226,10 @@ internal class WebViewNarration(
             }
             return
         }
+        val wasActive = sessionActive
         sessionActive = true
         narrationController.play()
+        if (!wasActive) narrationController.republishPar()
         onSessionChanged()
     }
 
@@ -336,7 +342,11 @@ internal class WebViewNarration(
                         "${preferences.novelTtsKeepHighlightInView.get()}, ${boundChapterId ?: "null"});",
                 )
             }
-            pushState(parId = par.fragmentId.takeIf { sessionActive }, position = parIndex)
+            pushState(
+                parId = par.fragmentId.takeIf { sessionActive },
+                position = parIndex,
+                parCount = controller?.parCount?.takeIf { it > 0 },
+            )
             onSessionChanged()
         }
 
@@ -353,6 +363,11 @@ internal class WebViewNarration(
 
         override fun onError(error: Throwable) {
             playing = false
+            if (error is NarrationSourceChangedException) {
+                controller?.release()
+                controller = null
+                lookupFailed = true
+            }
             if (!sessionActive) return
             wantsToPlay = false
             val reason = error.message ?: error.javaClass.simpleName

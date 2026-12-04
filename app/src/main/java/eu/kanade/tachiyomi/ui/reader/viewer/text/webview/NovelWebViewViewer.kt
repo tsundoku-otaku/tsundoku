@@ -208,14 +208,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         """
 
         const val NARRATION_SCROLL_RATIO_JS = """
-            function(id, chapterId) {
+            function(id, chapterId, paged) {
                 var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]');
                 var el = ($NARRATION_FRAGMENT_JS)(id, chapterId);
-                if (!el) return null;
-                if (window.__tdPagedRatioOfElement) {
-                    var paged = window.__tdPagedRatioOfElement(el);
-                    if (paged != null) return paged;
-                }
+                if (!el || !el.getClientRects().length) return null;
+                if (paged) return window.__tdPagedRatioOfElement ? window.__tdPagedRatioOfElement(el) : null;
                 var viewport = window.innerHeight || document.documentElement.clientHeight;
                 var top = el.getBoundingClientRect().top;
                 if (root) {
@@ -271,13 +268,25 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         const val DROP_ANCHOR_TO_FRAGMENT_JS = """
             function(index, ids, chapterId) {
                 var anchor = window.__tdDropAnchor;
+                var caret = window.__tdDropCaret;
                 window.__tdDropAnchor = null;
+                window.__tdDropCaret = null;
+                if (caret && !(anchor && anchor.contains(caret.startContainer))) caret = null;
                 if (anchor && anchor.isConnected) {
                     var before = null;
                     for (var i = 0; i < ids.length; i++) {
                         var f = ($NARRATION_FRAGMENT_JS)(ids[i], chapterId);
                         if (!f) continue;
-                        if (f === anchor || f.contains(anchor) || anchor.contains(f)) return ids[i];
+                        if (f === anchor || f.contains(anchor)) return ids[i];
+                        if (anchor.contains(f)) {
+                            // Several fragments can share the dropped element: take the one at or before the dropped text.
+                            if (!caret || f.contains(caret.startContainer)) return ids[i];
+                            var span = document.createRange();
+                            span.selectNode(f);
+                            if (span.compareBoundaryPoints(Range.START_TO_START, caret) > 0) return before || ids[i];
+                            before = ids[i];
+                            continue;
+                        }
                         if (anchor.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_PRECEDING) {
                             before = ids[i];
                         } else {
@@ -1757,15 +1766,22 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun saveNarrationProgress() {
         if (!narration.sessionActive || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         val chapterId = narration.boundChapterId ?: return
-        val par = narration.progress.first
+        val par = narration.knownPar ?: return
         if (narration.overlayParCount <= 0) return
         val fragment = narration.currentFragmentId.orEmpty()
         val key = chapterId to par
-        if (lastSavedNarrationPar == key || narrationSaveInFlight == key) return
+        if (narrationSaveInFlight == key) return
+        if (lastSavedNarrationPar == key) {
+            narrationSaveInFlight = null
+            narrationSaveSeq++
+            return
+        }
         val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
         narrationSaveInFlight = key
         val seq = ++narrationSaveSeq
-        evaluateJavascriptSafe("($NARRATION_SCROLL_RATIO_JS)(${JSONObject.quote(fragment)}, $chapterId);") { raw ->
+        evaluateJavascriptSafe(
+            "($NARRATION_SCROLL_RATIO_JS)(${JSONObject.quote(fragment)}, $chapterId, ${isPagedModeActive()});",
+        ) { raw ->
             if (narrationSaveInFlight == key) narrationSaveInFlight = null
             if (seq != narrationSaveSeq || !narration.sessionActive) return@evaluateJavascriptSafe
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
@@ -2465,7 +2481,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 activity.saveNovelProgress(page, 100)
             } else {
                 evaluateJavascriptSafe("($FRAGMENT_TEXT_FRACTION_JS)(${JSONObject.quote(lastFragment)}, $endedId, true);") { raw ->
-                    val fraction = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
+                    val fraction = unescapeJsResult(raw).toFloatOrNull() ?: 1f
                     activity.saveNovelProgress(page, (fraction * 100).toInt().coerceIn(0, 100))
                 }
             }
@@ -2881,6 +2897,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                             editableNodes[j].removeAttribute('tabindex');
                         }
 
+                        if (window.__tsundokuNarration) window.__tsundokuNarration.clear();
                         var contents = [];
                         var nodes = document.querySelectorAll('${CHAPTER_TAG_NAME}');
                         for (var i = 0; i < nodes.length; i++) {
@@ -3929,6 +3946,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun stopTtsForNarration() {
         ttsPointStartGeneration++
         pendingTtsAutoStartOnLoad = false
+        pendingTtsPoint = null
+        pendingTtsParagraph = null
+        requestedTtsParagraph = null
+        requestedTtsPoint = null
         clearPendingTtsResume()
         if (!ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused() &&
             ttsController.pendingStartRequest == null
@@ -3944,6 +3965,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     fun startTts() {
         clearPendingTtsResume()
         if (awaitNarrationLookup(retry = ::startTts)) return
+        ttsPointStartGeneration++
         if (narration.useNarration) {
             stopTtsForNarration()
             narration.play()
@@ -3963,6 +3985,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         ttsController.pendingStartRequest = null
+        if (narration.sessionActive) narration.stop()
         ttsController.isTtsAutoPlay = true
         dispatchTtsState()
         if (!webChapterContentReady) {
@@ -4199,7 +4222,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         return@evaluateJavascriptSafe
                     }
                     stopTts()
-                    val id = unescapeJsResult(raw).takeIf { it.isNotBlank() && it != "null" }
+                    val id = raw.takeIf { it != "null" }?.let(::unescapeJsResult)?.takeIf { it.isNotBlank() }
                     if (id != null) narration.playFrom(id) else narration.play()
                 }
             }
@@ -4258,6 +4281,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun readFromPoint(x: Float?, y: Float?, paragraph: Int? = null, pointChapterId: Long? = null) {
         val generation = ++ttsPointStartGeneration
         clearPendingTtsResume()
+        requestedTtsParagraph = null
         requestedTtsPoint = if (x != null && y != null) x to y else null
         if (!webChapterContentReady && preferences.novelNarrationPreferred.get()) {
             // The loading chapter's overlay decides between narration and TTS once it is rendered.
@@ -4269,6 +4293,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (x != null && y != null && pointChapterId == null && preferences.novelNarrationPreferred.get()) {
             // Appended chapters share the viewport, so the overlay is the one of the chapter under the point.
             val script = "window.__tdDropAnchor = document.elementFromPoint($x, $y); " +
+                "window.__tdDropCaret = document.caretRangeFromPoint ? document.caretRangeFromPoint($x, $y) : null; " +
                 "JSON.stringify({ chapter: ($POINT_CHAPTER_JS)($x, $y), " +
                 "paragraph: ($READING_TARGET_JS)($x, $y, null, null) });"
             evaluateJavascriptSafe(script) { raw ->
@@ -4297,7 +4322,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     return@evaluateJavascriptSafe
                 }
                 stopTtsForNarration()
-                val id = unescapeJsResult(raw).takeIf { it.isNotBlank() && it != "null" }
+                val id = raw.takeIf { it != "null" }?.let(::unescapeJsResult)?.takeIf { it.isNotBlank() }
                 if (id != null) narration.playFrom(id) else narration.play()
             }
             return
@@ -4313,6 +4338,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         ttsController.pendingStartRequest = null
+        if (narration.sessionActive) narration.stop()
         ttsController.isTtsAutoPlay = true
         dispatchTtsState()
         if (!webChapterContentReady) {

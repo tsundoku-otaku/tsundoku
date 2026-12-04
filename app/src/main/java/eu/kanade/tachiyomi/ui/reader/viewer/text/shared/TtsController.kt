@@ -93,6 +93,11 @@ class TtsController(
 
     @Volatile private var speakRequest = 0
 
+    // Where the engine is inside the utterance of spokenRangeChunk, relative to the text it was given.
+    @Volatile private var spokenRangeChunk = -1
+
+    @Volatile private var spokenRangeStart = 0
+
     private fun currentUtteranceChunk(utteranceId: String?): Int? {
         val parts = utteranceId?.removePrefix("tts_utterance_")?.split('_') ?: return null
         if (parts.size != 2 || parts[0].toIntOrNull() != speakRequest) return null
@@ -104,6 +109,7 @@ class TtsController(
             override fun onStart(utteranceId: String?) {
                 currentUtteranceChunk(utteranceId)?.let { chunkIndex ->
                     ttsCurrentChunkIndex = chunkIndex
+                    spokenRangeChunk = -1
                     if (chunkIndex != cutChunkIndex) cutChunkIndex = -1
                     callbacks.runOnUiThread { callbacks.onChunkStart(chunkIndex) }
                     if (preferences.novelTtsEnableHighlight.get()) {
@@ -120,14 +126,21 @@ class TtsController(
                 }
             }
 
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                val chunkIndex = currentUtteranceChunk(utteranceId) ?: return
+                spokenRangeStart = start
+                spokenRangeChunk = chunkIndex
+            }
+
             override fun onDone(utteranceId: String?) {
                 val finishedIndex = currentUtteranceChunk(utteranceId) ?: return
                 val isLastChunk = finishedIndex >= ttsChunks.size - 1
                 if (isLastChunk && isTtsAutoPlay && preferences.novelTtsAutoNextChapter.get()) {
+                    val request = speakRequest
                     callbacks.runOnUiThread {
                         scope.launch {
                             delay(LAST_CHUNK_DONE_DELAY_MS)
-                            if (!isSpeaking()) {
+                            if (request == speakRequest && isTtsAutoPlay && !isSpeaking()) {
                                 callbacks.onLastChunkDone()
                             }
                         }
@@ -247,6 +260,7 @@ class TtsController(
         if (ttsInitialized && tts?.isSpeaking == true) {
             ttsPaused = true
             ttsResumeChunkIndex = ttsCurrentChunkIndex
+            speakRequest++
             tts?.stop()
         }
     }
@@ -272,6 +286,8 @@ class TtsController(
         startCharOffset = null
         alignStartToSentence = false
         cutChunkIndex = -1
+        spokenRangeChunk = -1
+        speakRequest++
         if (ttsInitialized) tts?.stop()
         ttsPlaybackChapterIndex = 0
         ttsPlaybackChapterId = null
@@ -321,7 +337,8 @@ class TtsController(
         if (ttsChunks.isEmpty()) return null
         val current = (if (ttsPaused) ttsResumeChunkIndex else ttsCurrentChunkIndex).coerceIn(0, ttsChunks.size - 1)
         val cut = if (current == cutChunkIndex) cutChunkOffset else 0
-        return ttsChunkStartOffsets.getOrNull(current)?.plus(cut)
+        val spoken = if (!ttsPaused && current == spokenRangeChunk) spokenRangeStart else 0
+        return ttsChunkStartOffsets.getOrNull(current)?.plus(cut + spoken)
     }
 
     fun isSpeaking(): Boolean = ttsInitialized && tts?.isSpeaking == true

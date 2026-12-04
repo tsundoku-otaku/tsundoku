@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.textview
 import android.content.Context
 import eu.kanade.tachiyomi.ui.reader.narration.EpubNarrationAudioSource
 import eu.kanade.tachiyomi.ui.reader.narration.NarrationController
+import eu.kanade.tachiyomi.ui.reader.narration.NarrationSourceChangedException
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
@@ -113,9 +114,11 @@ internal class TextViewNarration(
         if (bound != null && boundChapterId == chapterId) {
             switching = false
             pausedBeforeLoad = false
+            val wasActive = sessionActive
             sessionActive = true
-            if (startOffset?.let { parAt(it) }?.let(bound::seekToPar) == false) return
+            if (startOffset?.let { parAt(it) ?: estimatePar(chapterId, it) }?.let(bound::seekToPar) == false) return
             bound.play()
+            if (!wasActive) bound.republishPar()
             host.onSessionChanged()
             return
         }
@@ -272,7 +275,7 @@ internal class TextViewNarration(
 
     private val callbacks = object : NarrationController.Callbacks {
         override fun onParChanged(parIndex: Int, par: Par) {
-            if (!sessionActive) return
+            if (!sessionActive || switching) return
             val chapterId = boundChapterId ?: return
             val range = ranges()?.getOrNull(parIndex)
             if (range != null) {
@@ -291,13 +294,17 @@ internal class TextViewNarration(
 
         override fun onEnded() {
             val chapterId = boundChapterId ?: return
-            if (!sessionActive) return
+            if (!sessionActive || switching) return
             switching = true
             host.onChapterEnded(chapterId)
         }
 
         override fun onError(error: Throwable) {
             playing = false
+            if (error is NarrationSourceChangedException) {
+                releaseController()
+                infoCache.clear()
+            }
             if (!sessionActive || switching) return
             val reason = error.message ?: error.javaClass.simpleName
             context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))

@@ -104,8 +104,16 @@ class EpubWriter(
                 }
             }
 
+            val narrationClass = chapters.firstNotNullOfOrNull { it.narration?.activeClass }
             chapters.forEachIndexed { index, chapter ->
-                writeChapter(zip, index, chapter, includeCustomCss = cssBody != null, includeCustomJs = jsBody != null)
+                writeChapter(
+                    zip,
+                    index,
+                    chapter,
+                    includeCustomCss = cssBody != null,
+                    includeCustomJs = jsBody != null,
+                    narrationClass = narrationClass?.takeIf { chapter.narration != null },
+                )
             }
 
             val overlays = writeNarration(zip, chapters)
@@ -156,6 +164,7 @@ class EpubWriter(
         chapter: Chapter,
         includeCustomCss: Boolean,
         includeCustomJs: Boolean,
+        narrationClass: String? = null,
     ) {
         val chapterPrefix = chapterFilePrefix(index)
         val bodyContent = rewriteChapterHtml(chapter.content, chapterPrefix, chapter.images)
@@ -170,6 +179,9 @@ class EpubWriter(
         } else {
             ""
         }
+        val narrationStyle = narrationClass?.let {
+            "\n        .${cssIdentifier(it)} { background-color: rgba(255, 213, 79, 0.35); }"
+        }.orEmpty()
 
         val content = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
@@ -182,7 +194,7 @@ class EpubWriter(
         h1, h2, h3 { font-family: sans-serif; }
         p { margin: 0.5em 0; text-indent: 1em; }
         .chapter-title { text-align: center; margin-bottom: 2em; }
-        img { max-width: 100%; height: auto; }
+        img { max-width: 100%; height: auto; }$narrationStyle
     </style>$customCssLink$customJsTag
 </head>
 <body>
@@ -408,6 +420,14 @@ $spineItems
     </spine>
 </package>"""
         writeEntry(zip, "OEBPS/content.opf", content)
+    }
+
+    private fun cssIdentifier(value: String): String = buildString {
+        value.forEachIndexed { index, char ->
+            val plain = char in 'a'..'z' || char in 'A'..'Z' || char == '_' || char == '-' ||
+                (char in '0'..'9' && index > 0)
+            if (plain) append(char) else append('\\').append(char.code.toString(16)).append(' ')
+        }
     }
 
     private class AudioOutput(val name: String, val mimeType: String)

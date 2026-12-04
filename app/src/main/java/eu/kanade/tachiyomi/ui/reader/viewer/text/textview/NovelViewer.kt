@@ -370,6 +370,22 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
+    /** Scroll progress, as [calculateCurrentChapterProgress] measures it, that puts [offset] of [loaded] at the top. */
+    private fun scrollProgressOfOffset(loaded: LoadedChapter, offset: Int): Float? {
+        if (!loaded.isTextSet) return null
+        val block = loaded.block
+        val textHeight = block.container.height.takeIf { it > 0 } ?: return null
+        val index = block.chunkStarts.indexOfLast { it <= offset }.takeIf { it >= 0 } ?: return null
+        val chunkView = block.chunkViews.getOrNull(index) ?: return null
+        val layout = chunkView.layout ?: return null
+        val local = (offset - block.chunkStarts[index]).coerceIn(0, (layout.text.length - 1).coerceAtLeast(0))
+        val y = chunkView.top + layout.getLineTop(layout.getLineForOffset(local))
+        val isLast = loadedChapters.lastOrNull() === loaded
+        val range = if (isLast) textHeight - scrollView.height else textHeight
+        if (range <= 0) return null
+        return (y.toFloat() / range).coerceIn(0f, 1f)
+    }
+
     private fun calculateCurrentChapterProgress(scrollY: Int): Float {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return 0f
         val textTop = loaded.block.container.top
@@ -1282,7 +1298,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return
                 val length = loaded.block.fullText?.length?.takeIf { it > 0 } ?: return
                 val page = loaded.chapter.pages?.firstOrNull() ?: return
-                activity.saveNovelProgress(page, (range.first * 100 / length).coerceIn(0, 100))
+                val percent = scrollProgressOfOffset(loaded, range.first)?.let(NovelProgress::progressToPercent)
+                    ?: (range.first * 100 / length)
+                activity.saveNovelProgress(page, percent.coerceIn(0, 100))
             }
 
             override fun onChapterEnded(chapterId: Long) = handoffNarrationToNextChapter(chapterId)
@@ -1383,8 +1401,13 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val endedPage = ended?.chapter?.pages?.firstOrNull()
         val textLength = ended?.block?.fullText?.length ?: 0
         val endOffset = narration.lastParEnd
-        if (endedPage != null && endOffset != null && textLength > 0) {
-            val percent = ((endOffset + 1) * 100 / textLength).coerceIn(0, 100)
+        if (endedPage != null) {
+            val percent = when {
+                endOffset == null || textLength <= 0 -> 100
+                else -> ended?.let { scrollProgressOfOffset(it, (endOffset + 1).coerceAtMost(textLength - 1)) }
+                    ?.let(NovelProgress::progressToPercent)
+                    ?: ((endOffset + 1) * 100 / textLength)
+            }.coerceIn(0, 100)
             if (currentPage?.chapter === endedPage.chapter) {
                 progressSaveJob?.cancel()
                 pendingSave = null
@@ -1397,9 +1420,13 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         val endedIndex = loadedChapters.indexOfFirst { it.chapter.chapter.id == endedChapterId }
-        val loadedNext = loadedChapters.getOrNull(endedIndex + 1)?.takeIf { endedIndex >= 0 && it.isTextSet }
+        val loadedNext = loadedChapters.getOrNull(endedIndex + 1)?.takeIf { endedIndex >= 0 }
         if (loadedNext != null) {
-            startNarration(loadedNext, handoff = true)
+            if (loadedNext.isTextSet) {
+                startNarration(loadedNext, handoff = true)
+            } else {
+                pendingNarrationChapterId = loadedNext.chapter.chapter.id
+            }
             return
         }
         val chapters = activity.viewModel.state.value.viewerChapters ?: currentChapters

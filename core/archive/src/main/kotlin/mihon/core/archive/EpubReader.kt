@@ -119,8 +119,10 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
      */
     fun getMediaOverlay(documentPath: String): MediaOverlay? {
         val packageHref = getPackageHref()
-        val packageDir = getParentDirectory(packageHref)
-        val opf = getPackageDocument(packageHref)
+        return getMediaOverlay(documentPath, getPackageDocument(packageHref), getParentDirectory(packageHref))
+    }
+
+    private fun getMediaOverlay(documentPath: String, opf: Document, packageDir: String): MediaOverlay? {
         val entryPath = documentPath.takeIf { findMediaOverlayItem(opf, it, packageDir, ::resolveZipPath) != null }
             ?: resolveZipPath(packageDir, documentPath)
         return buildMediaOverlay(
@@ -165,15 +167,12 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val opf = getPackageDocument(packageHref)
         val spineIds = opf.select("spine > itemref").mapTo(HashSet()) { it.attr("idref") }
         val mediaTypes by lazy { getManifestMediaTypes() }
+        val names by lazy { entryNames() }
         val candidates = opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }
-        return candidates.take(MAX_PREVIEW_OVERLAYS).any { item ->
+        return candidates.any { item ->
             val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
-            runCatching { getMediaOverlay(documentPath) }.getOrNull()
-                ?.pars
-                ?.filter { isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref]) }
-                ?.mapTo(HashSet()) { it.audioHref }
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { hrefs -> reader.useEntries { entries -> entries.any { it.name in hrefs } } } == true
+            val pars = runCatching { getMediaOverlay(documentPath, opf, packageDir) }.getOrNull()?.pars.orEmpty()
+            pars.any { it.audioHref in names && isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref]) }
         }
     }
 
@@ -621,7 +620,6 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
     companion object {
         private const val LOG_TAG = "EpubReader"
-        private const val MAX_PREVIEW_OVERLAYS = 20
 
         private fun escapeXmlAttribute(value: String): String =
             value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

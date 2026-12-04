@@ -31,15 +31,16 @@
 
     if (window.__tsundokuNarration) return;
 
-    var state = { el: null, added: [] };
+    var state = { el: null, added: [], styles: {} };
     // Also set on the narrated element: the reader theme clears paragraph backgrounds except under this class.
     var MARK = 'tsundoku-narration-active';
 
     function ensureStyle(cls) {
-        var id = 'tsundoku-narration-style-' + cls.replace(/[^A-Za-z0-9_-]/g, '_');
-        if (document.getElementById(id)) return;
+        var key = 'c:' + cls;
+        var existing = state.styles[key];
+        if (existing && existing.isConnected) return;
         var style = document.createElement('style');
-        style.id = id;
+        state.styles[key] = style;
         // :where() keeps specificity at zero so a book's own rule for the class wins.
         style.textContent = ':where(.' + MARK + '.' + CSS.escape(cls) +
             '){background-color:var(--td-tts-highlight-bg,rgba(255,213,79,0.35));border-radius:2px;}';

@@ -538,6 +538,7 @@
     };
     window.__tdPagedRatioOfElement = function (el) {
         if (!enabled || !p.restored) return null;
+        if (!el || !el.getClientRects().length) return null;
         var idx = pageOfElement(el);
         if (idx === null) return null;
         var pc = computePageCount();

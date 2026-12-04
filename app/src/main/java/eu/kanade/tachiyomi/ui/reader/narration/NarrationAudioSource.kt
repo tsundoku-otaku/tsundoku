@@ -15,6 +15,9 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
 
+/** The EPUB behind a narration was replaced, so its overlay and audio binding are stale. */
+class NarrationSourceChangedException(message: String) : IOException(message)
+
 fun interface NarrationAudioSource {
     /** Returns a playable local file for the archive entry [audioHref], extracting it when needed. */
     fun fileFor(audioHref: String, isActive: () -> Boolean): File
@@ -56,27 +59,33 @@ class EpubNarrationAudioSource(
         pin(target, isActive)
         // A cancelled load keeps extracting while the next load starts, so both must not share a file.
         withPathLock(target.path) {
+            if (!isActive()) throw CancellationException("Narration load was cancelled")
             if (target.length() > 0) {
                 target.setLastModified(System.currentTimeMillis())
                 return target
             }
 
-            trimCache(File(context.cacheDir, CACHE_DIR))
             cacheDir.mkdirs()
             val partial = File.createTempFile(target.name, ".part", cacheDir)
+            var reserved = 0L
             try {
                 val descriptor = context.contentResolver.openFileDescriptor(epubUri, "r")
                     ?: error("Cannot open $epubUri")
                 descriptor.use {
                     if (identityFingerprint.isNotEmpty() && fingerprintOf(it) != identityFingerprint) {
-                        throw IOException("$epubUri changed while its audio was read")
+                        throw NarrationSourceChangedException("$epubUri changed while its audio was read")
                     }
                     ArchiveReader(it).use { reader ->
                         val (entry, input) = reader.openEntry(audioHref) ?: error("Missing audio entry $audioHref")
                         val expected = entry.size
                         input.use { stream ->
                             if (expected > MAX_AUDIO_BYTES) throw IOException("Audio entry $audioHref is too large")
-                            partial.outputStream().use { out -> stream.copyLimited(out, isActive = isActive) }
+                            val size = if (expected >= 0) expected else MAX_AUDIO_BYTES
+                            reserve(File(context.cacheDir, CACHE_DIR), size)
+                            reserved = size
+                            partial.outputStream().use { out ->
+                                stream.copyLimited(out, limit = size, isActive = isActive)
+                            }
                         }
                         check(expected < 0 || partial.length() == expected) {
                             "Truncated audio entry $audioHref: ${partial.length()} of $expected bytes"
@@ -87,6 +96,7 @@ class EpubNarrationAudioSource(
                 check(partial.renameTo(target)) { "Cannot finalize $target" }
             } finally {
                 partial.delete()
+                if (reserved > 0) synchronized(pins) { reservedBytes -= reserved }
             }
             return target
         }
@@ -118,24 +128,31 @@ class EpubNarrationAudioSource(
         private const val ABANDONED_PART_MS = 10 * 60_000L
         private const val FINGERPRINT_BYTES = 64 * 1024
 
-        /** Removes the least recently used audio until the cache is under its limit, sparing files in use. */
-        private fun trimCache(root: File) {
-            val files = root.walk().filter { it.isFile }.toList()
-            var total = files.sumOf { it.length() }
-            if (total <= MAX_CACHE_BYTES) return
+        /**
+         * Makes room for [bytes] more audio by removing the least recently used files not in use, and fails when
+         * pinned files and extractions in progress leave no room.
+         */
+        private fun reserve(root: File, bytes: Long) {
             // Deleting under the lock keeps a file from being pinned and returned while it is removed.
             synchronized(pins) {
+                val files = root.walk().filter { it.isFile && !it.name.endsWith(".part") }.toList()
+                var total = files.sumOf { it.length() } + reservedBytes + bytes
                 for (file in files.sortedBy { it.lastModified() }) {
                     if (total <= MAX_CACHE_BYTES) break
-                    if (file.path in pins || file.name.endsWith(".part")) continue
+                    if (file.path in pins) continue
                     val length = file.length()
                     if (file.delete()) total -= length
                 }
+                if (total > MAX_CACHE_BYTES) throw IOException("Narration audio cache is full")
+                reservedBytes += bytes
             }
         }
 
         // Files of live sources, counted per source, which playback or an extraction may still read.
         private val pins = HashMap<String, Int>()
+
+        // Bytes that extractions in progress may still write, guarded by the pins lock.
+        private var reservedBytes = 0L
 
         private class PathLock {
             var users = 0

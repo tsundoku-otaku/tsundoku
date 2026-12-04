@@ -250,6 +250,10 @@ class NarrationController(
             startParWhenLoaded = target
             return true
         }
+        loaded.playerError?.let {
+            failAt(it, target)
+            return false
+        }
         val failure = failureAtEnd
         if (failure != null && parIndex >= timeline.pars.size) {
             failAt(failure, parIndex)
@@ -259,6 +263,12 @@ class NarrationController(
         loaded.seekTo(segment, position)
         publishPar(target)
         return true
+    }
+
+    /** Publishes the current par again, for a new session on a player that kept its position. */
+    fun republishPar() {
+        val timeline = timeline ?: return
+        if (currentPar in timeline.pars.indices) callbacks.onParChanged(currentPar, timeline.pars[currentPar])
     }
 
     fun step(delta: Int, skipSkippable: Boolean = false) {
