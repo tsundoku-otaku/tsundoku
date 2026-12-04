@@ -2348,6 +2348,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun handoffNarrationToNextChapter() {
+        if (!preferences.novelTtsAutoNextChapter.get()) {
+            narration.stop()
+            return
+        }
         if (preferences.novelInfiniteScroll.get() && !isPagedModeActive()) {
             handoffNarrationToAppendedChapter()
             return
@@ -2396,7 +2400,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val chapter = chapterId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id }?.chapter }
             ?: getCurrentTsundokuChapter()?.chapter
             ?: return
-        if (chapter.url == narration.boundChapterUrl) return
+        if (chapter.url == narration.boundChapterUrl && !narration.lookupFailed) return
         narration.onChapterReady(chapter.url, chapter.id, activity.isTranslationEnabled())
     }
 
@@ -3780,6 +3784,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun stopTtsForNarration() {
+        ttsPointStartGeneration++
         if (!ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused() &&
             ttsController.pendingStartRequest == null
         ) {

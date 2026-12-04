@@ -177,14 +177,32 @@ class EpubWriterNarrationTest {
     }
 
     @Test
-    fun `open ended pars without a known audio length skip the duration metadata`() {
+    fun `open ended pars without a known audio length drop the overlay`() {
         val a = audioFile("one.mp3", byteArrayOf(1))
         val narration = EpubWriter.Narration("hl", null, listOf(par("p", "x", 0, -1)), mapOf("x" to a))
 
         val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p">t</p>""", narration = narration)))
 
+        assertNull(entries["OEBPS/smil/chapter0000.smil"])
         assertFalse("media:duration" in entries.getValue("OEBPS/content.opf").decodeToString())
-        assertFalse("clipEnd" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
+    }
+
+    @Test
+    fun `clip ends past the known audio length are clamped for duration metadata`() {
+        val a = audioFile("one.opus", byteArrayOf(1))
+        val narration = EpubWriter.Narration(
+            activeClass = "hl",
+            playbackActiveClass = null,
+            pars = listOf(par("p", "x", 1000, 5000)),
+            audio = mapOf("x" to a),
+            audioDurationsMs = mapOf("x" to 3000L),
+        )
+
+        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p">t</p>""", narration = narration)))
+
+        val opf = entries.getValue("OEBPS/content.opf").decodeToString()
+        assertTrue("""<meta property="media:duration">0:00:02.000</meta>""" in opf)
+        assertTrue(xml(entries.getValue("OEBPS/content.opf")).select("manifest > item").any { it.attr("media-type") == "audio/ogg" })
     }
 
     @Test

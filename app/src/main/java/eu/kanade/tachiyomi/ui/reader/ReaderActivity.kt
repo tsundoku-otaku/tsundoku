@@ -999,13 +999,12 @@ class ReaderActivity : BaseActivity() {
             LaunchedEffect(narrationStateTick) {
                 if (narrationStateTick == 0) return@LaunchedEffect
                 val viewer = state.viewer
-                val wasTtsActive = isTtsActive
                 isTtsActive = when (viewer) {
                     is NovelViewer -> viewer.isTtsActive()
                     is NovelWebViewViewer -> viewer.isTtsActive()
                     else -> false
                 }
-                if (isTtsActive && !wasTtsActive && ttsNotificationSyncJob == null) {
+                if (isTtsActive && ttsNotificationSyncJob == null && readerPreferences.novelTtsBackgroundPlayback.get()) {
                     startBackgroundTtsIfEnabled()
                     syncBackgroundTtsState()
                 }

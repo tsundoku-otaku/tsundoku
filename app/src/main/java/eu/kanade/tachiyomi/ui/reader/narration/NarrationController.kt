@@ -118,22 +118,33 @@ class NarrationController(
             val extractors = DefaultExtractorsFactory()
                 .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
                 .setConstantBitrateSeekingEnabled(true)
-            val exo = ExoPlayer.Builder(context, DefaultMediaSourceFactory(context, extractors))
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
-                        .setUsage(C.USAGE_MEDIA)
-                        .build(),
-                    true,
-                )
-                .setHandleAudioBecomingNoisy(true)
-                .build()
-            exo.addListener(playerListener)
-            exo.setMediaItems(items)
-            exo.playbackParameters = PlaybackParameters(rate)
-            val (segment, position) = timeline.seekTarget(start)
-            exo.seekTo(segment, position)
-            exo.prepare()
+            var created: ExoPlayer? = null
+            val exo = try {
+                ExoPlayer.Builder(context, DefaultMediaSourceFactory(context, extractors))
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                            .setUsage(C.USAGE_MEDIA)
+                            .build(),
+                        true,
+                    )
+                    .setHandleAudioBecomingNoisy(true)
+                    .build()
+                    .also { created = it }
+                    .apply {
+                        addListener(playerListener)
+                        setMediaItems(items)
+                        playbackParameters = PlaybackParameters(rate)
+                        val (segment, position) = timeline.seekTarget(start)
+                        seekTo(segment, position)
+                        prepare()
+                    }
+            } catch (e: Exception) {
+                created?.release()
+                logcat(LogPriority.ERROR, e) { "Narration player setup failed" }
+                callbacks.onError(e)
+                return@launch
+            }
             player = exo
             publishPar(start)
             if (playWhenLoaded) {

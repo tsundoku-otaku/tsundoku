@@ -49,6 +49,9 @@ internal class WebViewNarration(
     var available = false
         private set
 
+    var lookupFailed = false
+        private set
+
     var sessionActive = false
         private set
 
@@ -63,10 +66,12 @@ internal class WebViewNarration(
     /** Fragment ids of the loaded overlay in reading order. */
     val fragmentIds: List<String> get() = pars.map { it.fragmentId }.filter { it.isNotEmpty() }.distinct()
 
-    val currentFragmentId: String?
-        get() = controller?.currentPar?.let { pars.getOrNull(it) }?.fragmentId?.takeIf { it.isNotEmpty() }
+    private val position: Int? get() = controller?.currentPar?.takeIf { it >= 0 } ?: resumePar
 
-    val progress: Pair<Int, Int> get() = (controller?.currentPar?.coerceAtLeast(0) ?: 0) to (controller?.parCount ?: 0)
+    val currentFragmentId: String?
+        get() = position?.let { pars.getOrNull(it) }?.fragmentId?.takeIf { it.isNotEmpty() }
+
+    val progress: Pair<Int, Int> get() = (position ?: 0) to (controller?.parCount ?: 0)
 
     /** Marks that the next chapter that becomes ready should start narrating, used for chapter handoff. */
     fun armAutoPlay() {
@@ -93,6 +98,7 @@ internal class WebViewNarration(
     /** Looks up the overlay of the freshly rendered chapter. Disabled when the content pipeline rewrites text. */
     fun onChapterReady(chapterUrl: String?, chapterId: Long?, narrationBlocked: Boolean) {
         val token = ++lookupToken
+        lookupFailed = false
         val sameChapter = chapterUrl != null && chapterUrl == boundChapterUrl
         resumePar = if (sameChapter) controller?.currentPar?.takeIf { it >= 0 } ?: resumePar else null
         // A same-chapter re-render or an armed handoff carries the session; any other chapter change ends it.
@@ -112,11 +118,13 @@ internal class WebViewNarration(
 
         lookupPending = true
         scope.launch {
-            val info = source.getNarrationInfo(chapterUrl).getOrNull()
+            val result = source.getNarrationInfo(chapterUrl)
             if (token != lookupToken) return@launch
+            val info = result.getOrNull()
             if (info == null) {
                 markUnavailable()
                 finishLookup()
+                if (result.isFailure && token == lookupToken) lookupFailed = true
                 return@launch
             }
 

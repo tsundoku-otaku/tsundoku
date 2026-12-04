@@ -886,6 +886,14 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                 audio[href] = file
             }
         }
+        val durations = audio.mapNotNull { (href, file) -> audioDurationMs(file)?.let { href to it } }.toMap()
+        pars.filter { it.clipEndMs < 0 && it.audioHref in audio && it.audioHref !in durations }
+            .map { it.audioHref }
+            .distinct()
+            .forEach { href ->
+                audio.remove(href)
+                if (failed.add("${localContext.key}|$href")) onAudioFailed()
+            }
         if (audio.isEmpty()) return null
 
         return EpubWriter.Narration(
@@ -893,7 +901,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             playbackActiveClass = overlay.playbackActiveClass,
             pars = pars.filter { it.audioHref in audio },
             audio = audio,
-            audioDurationsMs = audio.mapNotNull { (href, file) -> audioDurationMs(file)?.let { href to it } }.toMap(),
+            audioDurationsMs = durations,
         )
     }
 

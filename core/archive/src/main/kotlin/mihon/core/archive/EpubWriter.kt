@@ -448,6 +448,15 @@ $spineItems
                         ) { index } == index
                 }
             if (pars.isEmpty()) return@forEachIndexed
+            val chapterDuration = pars.sumOf { par ->
+                val fileEnd = narration.audioDurationsMs[par.audioHref]
+                val end = when {
+                    par.clipEndMs < 0 -> fileEnd ?: return@forEachIndexed
+                    fileEnd != null -> minOf(par.clipEndMs, fileEnd)
+                    else -> par.clipEndMs
+                }
+                (end - par.clipBeginMs).coerceAtLeast(0L)
+            }
 
             val smilBody = StringBuilder()
             pars.forEachIndexed { parIdx, par ->
@@ -477,14 +486,7 @@ $smilBody        </seq>
 </smil>"""
             writeEntry(zip, "OEBPS/smil/$prefix.smil", smil)
             chapterSmil[index] = prefix
-            val parDurations = pars.map { par ->
-                (par.clipEndMs.takeIf { it >= 0 } ?: narration.audioDurationsMs[par.audioHref])?.minus(par.clipBeginMs)
-            }
-            durations[index] = if (null !in parDurations) {
-                parDurations.sumOf { it ?: 0L }
-            } else {
-                null
-            }
+            durations[index] = chapterDuration
             activeClass = activeClass ?: narration.activeClass
             playbackActiveClass = playbackActiveClass ?: narration.playbackActiveClass
         }
@@ -606,8 +608,7 @@ $smilBody        </seq>
             "mp3" -> "audio/mpeg"
             "m4a", "mp4" -> "audio/mp4"
             "aac" -> "audio/aac"
-            "ogg", "oga" -> "audio/ogg"
-            "opus" -> "audio/opus"
+            "ogg", "oga", "opus" -> "audio/ogg"
             "wav" -> "audio/wav"
             else -> "audio/mpeg"
         }

@@ -882,7 +882,13 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         applyBackgroundColor()
     }
 
-    private class PendingTtsStart(val chapterId: Long?, val fromViewport: Boolean, val point: Pair<Float, Int>? = null)
+    private class PendingTtsStart(
+        val chapterId: Long?,
+        val fromViewport: Boolean,
+        val point: Pair<Float, Int>? = null,
+        val textTarget: Pair<Long, Int>? = null,
+        val alignToSentence: Boolean? = null,
+    )
 
     // A TTS start waiting for this chapter's text to render.
     private var pendingTtsStart: PendingTtsStart? = null
@@ -901,7 +907,13 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     // Bumped by stopTts and every start, so a deferred start only runs for the request that made it.
     private var ttsStartGeneration = 0
 
-    private fun deferTtsStart(target: LoadedChapter?, fromViewport: Boolean, point: Pair<Float, Int>? = null) {
+    private fun deferTtsStart(
+        target: LoadedChapter?,
+        fromViewport: Boolean,
+        point: Pair<Float, Int>? = null,
+        textTarget: Pair<Long, Int>? = null,
+        alignToSentence: Boolean? = null,
+    ) {
         if (target?.isTextSet == true) {
             logcat(LogPriority.WARN) { "TTS: chapter rendered no text, stopping" }
             stopTts()
@@ -910,7 +922,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val chapterId = target?.chapter?.chapter?.id
             ?: currentPage?.chapter?.chapter?.id
             ?: currentChapters?.currChapter?.chapter?.id
-        pendingTtsStart = PendingTtsStart(chapterId, fromViewport, point)
+        pendingTtsStart = PendingTtsStart(chapterId, fromViewport, point, textTarget, alignToSentence)
     }
 
     // Set when an inf-scroll TTS handoff found nothing prefetched and kicked a prefetch.
@@ -1262,12 +1274,12 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val words = text.split(NARRATION_SEPARATOR).filter { it.isNotEmpty() }
         if (words.isEmpty() || from >= fullText.length) return null
         // Whole words only, so a fragment "he" does not match inside "the".
-        val pattern = Regex(
-            "(?<![\\p{L}\\p{N}])" +
-                words.joinToString(NARRATION_SEPARATOR.pattern) { Regex.escape(it) } +
-                "(?![\\p{L}\\p{N}])",
-        )
-        val match = pattern.find(fullText, from.coerceAtLeast(0))?.range ?: return null
+        val pattern = Regex(words.joinToString(NARRATION_SEPARATOR.pattern) { Regex.escape(it) })
+        var found = pattern.find(fullText, from.coerceAtLeast(0))
+        while (found != null && !found.range.isWholeWordIn(fullText)) {
+            found = pattern.find(fullText, found.range.first + 1)
+        }
+        val match = found?.range ?: return null
         var start = match.first
         var end = match.last
         while (start > from && fullText[start - 1].isNarrationPunctuation()) start--
@@ -1276,6 +1288,15 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun Char.isNarrationPunctuation() = !isWhitespace() && !isLetterOrDigit()
+
+    private fun IntRange.isWholeWordIn(text: String): Boolean {
+        val before = text.getOrNull(first - 1)
+        val after = text.getOrNull(last + 1)
+        return !(before != null && before.isSpacedWordChar() && text[first].isSpacedWordChar()) &&
+            !(after != null && after.isSpacedWordChar() && text[last].isSpacedWordChar())
+    }
+
+    private fun Char.isSpacedWordChar() = isLetterOrDigit() && Character.UnicodeScript.of(code) !in UNSPACED_SCRIPTS
 
     private fun currentNarrationTarget(): LoadedChapter? {
         syncCurrentChapterIndexWithCurrentPage()
@@ -1321,6 +1342,10 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun handoffNarrationToNextChapter(endedChapterId: Long) {
+        if (!preferences.novelTtsAutoNextChapter.get()) {
+            narration.stop()
+            return
+        }
         val endedIndex = loadedChapters.indexOfFirst { it.chapter.chapter.id == endedChapterId }
         val loadedNext = loadedChapters.getOrNull(endedIndex + 1)?.takeIf { endedIndex >= 0 && it.isTextSet }
         if (loadedNext != null) {
@@ -1794,7 +1819,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     ) {
         syncCurrentChapterIndexWithCurrentPage()
         val pointTarget = textTarget?.let { (chapterId, offset) ->
-            loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId && it.isTextSet }?.let { it to offset }
+            loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId }?.let { it to offset }
         } ?: point?.let { (x, y) -> loadedChapters.firstNotNullOfOrNull { locateText(it, y, x) } }
         val target = pointTarget?.first ?: loadedChapters.getOrNull(currentChapterIndex) ?: loadedChapters.firstOrNull()
         val offset = pointTarget?.second ?: target?.let { locateText(it, scrollView.scrollY, null)?.second }
@@ -1835,7 +1860,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         if (target == null || text.isNullOrEmpty()) {
             // Chapter text not rendered yet; defer to onChapterTextSet rather than no-op.
             logcat(LogPriority.WARN) { "TTS: text not ready for viewport start, deferring" }
-            deferTtsStart(target, fromViewport = true, point = point)
+            val textTarget = offset?.let { start -> target?.chapter?.chapter?.id?.let { it to start } }
+            deferTtsStart(target, fromViewport = true, point = point, textTarget = textTarget, alignToSentence = alignToSentence)
             return
         }
         currentChapterIndex = loadedChapters.indexOf(target)
@@ -2494,7 +2520,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 val generation = ttsStartGeneration
                 val start = {
                     if (generation == ttsStartGeneration && ttsController.isTtsAutoPlay && pendingTtsStart == null) {
-                        startTtsFromPoint(pending.point)
+                        startTtsFromPoint(pending.point, pending.textTarget, pending.alignToSentence)
                     }
                 }
                 if (restoresScroll) {
@@ -2817,3 +2843,13 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 }
 
 private val NARRATION_SEPARATOR = Regex("[^\\p{L}\\p{N}]+")
+
+private val UNSPACED_SCRIPTS = setOf(
+    Character.UnicodeScript.HAN,
+    Character.UnicodeScript.HIRAGANA,
+    Character.UnicodeScript.KATAKANA,
+    Character.UnicodeScript.THAI,
+    Character.UnicodeScript.LAO,
+    Character.UnicodeScript.KHMER,
+    Character.UnicodeScript.MYANMAR,
+)
