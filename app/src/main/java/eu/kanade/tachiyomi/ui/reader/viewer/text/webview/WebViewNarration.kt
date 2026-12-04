@@ -108,7 +108,7 @@ internal class WebViewNarration(
         val token = ++lookupToken
         lookupFailed = false
         val sameChapter = chapterUrl != null && chapterUrl == boundChapterUrl
-        resumePar = if (sameChapter) controller?.currentPar?.takeIf { it >= 0 } ?: resumePar else null
+        resumePar = if (sameChapter) controller?.effectivePar?.takeIf { it >= 0 } ?: resumePar else null
         // A same-chapter re-render or an armed handoff carries the session; any other chapter change ends it.
         val keepSession = autoPlayOnReady || (sessionActive && sameChapter)
         if (!keepSession) wantsToPlay = false
@@ -360,7 +360,7 @@ internal class WebViewNarration(
             endSession()
             setPlaybackClass(false)
             evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
-            pushState(playing = false)
+            evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.setState({ playing: false, parId: null });")
         }
     }
 

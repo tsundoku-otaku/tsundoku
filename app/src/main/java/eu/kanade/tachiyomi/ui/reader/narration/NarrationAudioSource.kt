@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.narration
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.system.Os
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import mihon.core.archive.ArchiveReader
@@ -11,7 +12,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -30,9 +30,12 @@ class EpubNarrationAudioSource(
 ) : NarrationAudioSource {
 
     // A replaced EPUB at the same URI gets its own folder, so its audio is never mixed with the old one's.
+    private var identityFingerprint = ""
+
     private val cacheDir: File by lazy {
         val version = DocumentFile.fromSingleUri(context, epubUri)?.let { "${it.length()}:${it.lastModified()}" }.orEmpty()
-        val identity = fingerprint().takeIf { it.isNotEmpty() }?.let { "$epubUri|$version|$it" }
+        identityFingerprint = fingerprint()
+        val identity = identityFingerprint.takeIf { it.isNotEmpty() }?.let { "$epubUri|$version|$it" }
             ?: UUID.randomUUID().toString()
         File(context.cacheDir, "$CACHE_DIR/${sha1(identity)}")
     }
@@ -65,6 +68,9 @@ class EpubNarrationAudioSource(
                 val descriptor = context.contentResolver.openFileDescriptor(epubUri, "r")
                     ?: error("Cannot open $epubUri")
                 descriptor.use {
+                    if (identityFingerprint.isNotEmpty() && fingerprintOf(it) != identityFingerprint) {
+                        throw IOException("$epubUri changed while its audio was read")
+                    }
                     ArchiveReader(it).use { reader ->
                         val (entry, input) = reader.openEntry(audioHref) ?: error("Missing audio entry $audioHref")
                         val expected = entry.size
@@ -154,21 +160,25 @@ class EpubNarrationAudioSource(
     }
 
     private fun fingerprint(): String = runCatching {
-        val descriptor = context.contentResolver.openFileDescriptor(epubUri, "r") ?: return@runCatching ""
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
-            val channel = stream.channel
-            val size = channel.size()
-            val digest = MessageDigest.getInstance("SHA-1")
-            val buffer = ByteBuffer.allocate(FINGERPRINT_BYTES)
-            listOf(0L, (size - FINGERPRINT_BYTES).coerceAtLeast(0L)).distinct().forEach { start ->
-                buffer.clear()
-                while (buffer.hasRemaining() && channel.read(buffer, start + buffer.position()) > 0) Unit
-                buffer.flip()
-                digest.update(buffer)
-            }
-            "$size:" + digest.digest().joinToString("") { "%02x".format(it) }
-        }
+        context.contentResolver.openFileDescriptor(epubUri, "r")?.use(::fingerprintOf).orEmpty()
     }.getOrDefault("")
+
+    private fun fingerprintOf(descriptor: ParcelFileDescriptor): String {
+        val fd = descriptor.fileDescriptor
+        val size = Os.fstat(fd).st_size
+        val digest = MessageDigest.getInstance("SHA-1")
+        val buffer = ByteArray(FINGERPRINT_BYTES)
+        listOf(0L, (size - FINGERPRINT_BYTES).coerceAtLeast(0L)).distinct().forEach { start ->
+            var filled = 0
+            while (filled < buffer.size) {
+                val read = Os.pread(fd, buffer, filled, buffer.size - filled, start + filled)
+                if (read <= 0) break
+                filled += read
+            }
+            digest.update(buffer, 0, filled)
+        }
+        return "$size:" + digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     private fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

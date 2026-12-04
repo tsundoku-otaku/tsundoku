@@ -29,6 +29,7 @@ internal class TextViewNarration(
         fun highlight(chapterId: Long, range: IntRange)
         fun clearHighlight()
         fun onParReached(chapterId: Long, range: IntRange)
+        fun textLength(chapterId: Long): Int?
         fun onChapterEnded(chapterId: Long)
         fun onSessionChanged()
     }
@@ -46,6 +47,7 @@ internal class TextViewNarration(
     val pendingLocation: Pair<Long, Int>?
         get() = requestedChapterId?.let { id -> requestedOffset?.let { id to it } }
     private var parTexts: List<String?> = emptyList()
+    private var parFragmentIds: List<String> = emptyList()
     private var parRanges: List<IntRange?>? = null
     private var playToken = 0
 
@@ -139,8 +141,9 @@ internal class TextViewNarration(
             switching = false
             boundChapterId = chapterId
             parTexts = texts
+            parFragmentIds = info.overlay.pars.map { it.fragmentId }
             parRanges = null
-            val startPar = startOffset?.let { parAt(it) } ?: 0
+            val startPar = startOffset?.let { offset -> parAt(offset) ?: estimatePar(chapterId, offset) } ?: 0
             controller = NarrationController(
                 context = context,
                 scope = scope,
@@ -218,7 +221,23 @@ internal class TextViewNarration(
     private fun ranges(): List<IntRange?>? {
         parRanges?.let { return it }
         val chapterId = boundChapterId ?: return null
-        return host.locate(chapterId, parTexts)?.also { parRanges = it }
+        val firstIndex = HashMap<String, Int>()
+        parFragmentIds.forEachIndexed { index, id -> if (id.isNotEmpty()) firstIndex.putIfAbsent(id, index) }
+        val texts = parTexts.mapIndexed { index, text ->
+            val id = parFragmentIds.getOrNull(index).orEmpty()
+            text.takeIf { id.isEmpty() || firstIndex[id] == index }
+        }
+        val located = host.locate(chapterId, texts) ?: return null
+        return located.mapIndexed { index, range ->
+            val id = parFragmentIds.getOrNull(index).orEmpty()
+            if (id.isEmpty()) range else firstIndex[id]?.let { located.getOrNull(it) }
+        }.also { parRanges = it }
+    }
+
+    private fun estimatePar(chapterId: Long, offset: Int): Int? {
+        val count = parTexts.size.takeIf { it > 0 } ?: return null
+        val length = host.textLength(chapterId)?.takeIf { it > 0 } ?: return null
+        return (offset.toLong() * count / length).toInt().coerceIn(0, count - 1)
     }
 
     private fun parAt(offset: Int): Int? {
@@ -279,7 +298,7 @@ internal class TextViewNarration(
 
         override fun onError(error: Throwable) {
             playing = false
-            if (!sessionActive) return
+            if (!sessionActive || switching) return
             val reason = error.message ?: error.javaClass.simpleName
             context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
             host.clearHighlight()

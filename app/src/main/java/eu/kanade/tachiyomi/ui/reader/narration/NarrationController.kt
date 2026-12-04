@@ -61,6 +61,8 @@ class NarrationController(
     val isLoaded: Boolean get() = player != null
     val parCount: Int get() = timeline?.pars?.size ?: 0
 
+    val effectivePar: Int get() = currentPar.takeIf { it >= 0 } ?: startParWhenLoaded ?: -1
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             callbacks.onPlayingChanged(isPlaying)
@@ -312,9 +314,19 @@ class NarrationController(
         pollJob = scope.launch {
             while (isActive) {
                 publishPosition()
-                delay(POLL_INTERVAL_MS)
+                delay(nextParDelayMs() ?: POLL_INTERVAL_MS)
             }
         }
+    }
+
+    private fun nextParDelayMs(): Long? {
+        val exo = player ?: return null
+        val timeline = timeline ?: return null
+        val segment = exo.currentMediaItemIndex.takeIf { it in timeline.segments.indices } ?: return null
+        val next = currentPar + 1
+        if (next !in timeline.pars.indices || timeline.segmentOfPar(next) != segment) return null
+        val untilNext = timeline.pars[next].clipBeginMs - timeline.clipStartMs(segment) - exo.currentPosition
+        return (untilNext / rate).toLong().coerceIn(1L, POLL_INTERVAL_MS)
     }
 
     private fun stopPolling() {

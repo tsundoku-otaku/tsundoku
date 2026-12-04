@@ -1275,6 +1275,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
             override fun clearHighlight() = clearAllTtsHighlights()
 
+            override fun textLength(chapterId: Long): Int? =
+                loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId }?.block?.fullText?.length
+
             override fun onParReached(chapterId: Long, range: IntRange) {
                 val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return
                 val length = loaded.block.fullText?.length?.takeIf { it > 0 } ?: return
@@ -1379,8 +1382,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val ended = loadedChapters.firstOrNull { it.chapter.chapter.id == endedChapterId }
         val endedPage = ended?.chapter?.pages?.firstOrNull()
         val textLength = ended?.block?.fullText?.length ?: 0
-        val endOffset = narration.lastParEnd ?: (textLength - 1)
-        if (endedPage != null && textLength > 0) {
+        val endOffset = narration.lastParEnd
+        if (endedPage != null && endOffset != null && textLength > 0) {
             val percent = ((endOffset + 1) * 100 / textLength).coerceIn(0, 100)
             if (currentPage?.chapter === endedPage.chapter) {
                 progressSaveJob?.cancel()
@@ -1906,7 +1909,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         clearPendingTtsInit()
         val deferred = awaitNarrationLookup(narrationTarget) {
             val current = target?.let { old -> loadedChapters.firstOrNull { it.chapter.chapter.id == old.chapter.chapter.id } }
-            if (target == null || current === target) startReadingAt(target, offset, point, alignToSentence, fromViewport)
+            when {
+                target != null && current !== target -> Unit
+                fromViewport && offset == null -> startTtsFromPoint(point)
+                else -> startReadingAt(target, offset, point, alignToSentence, fromViewport)
+            }
         }
         if (deferred) return
         if (useNarration(narrationTarget)) {

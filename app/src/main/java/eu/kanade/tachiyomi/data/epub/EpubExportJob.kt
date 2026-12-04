@@ -909,7 +909,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val (keptPars, unresolvedPars) = pars.filter { it.audioHref in audio }
             .partition { it.clipEndMs >= 0 || it.audioHref in durations }
         val keptHrefs = keptPars.mapTo(HashSet()) { it.audioHref }
-        unresolvedPars.map { it.audioHref }.distinct().filter { it !in keptHrefs }.forEach { href ->
+        unresolvedPars.map { it.audioHref }.distinct().forEach { href ->
             if (failed.add("${localContext.key}|$href#duration")) onAudioFailed()
         }
         audio.keys.retainAll(keptHrefs)

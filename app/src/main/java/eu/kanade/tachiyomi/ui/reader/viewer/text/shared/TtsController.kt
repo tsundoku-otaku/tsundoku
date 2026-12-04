@@ -91,10 +91,18 @@ class TtsController(
         }
     }
 
+    @Volatile private var speakRequest = 0
+
+    private fun currentUtteranceChunk(utteranceId: String?): Int? {
+        val parts = utteranceId?.removePrefix("tts_utterance_")?.split('_') ?: return null
+        if (parts.size != 2 || parts[0].toIntOrNull() != speakRequest) return null
+        return parts[1].toIntOrNull()
+    }
+
     private fun setupListener() {
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                utteranceId?.removePrefix("tts_utterance_")?.toIntOrNull()?.let { chunkIndex ->
+                currentUtteranceChunk(utteranceId)?.let { chunkIndex ->
                     ttsCurrentChunkIndex = chunkIndex
                     if (chunkIndex != cutChunkIndex) cutChunkIndex = -1
                     callbacks.runOnUiThread { callbacks.onChunkStart(chunkIndex) }
@@ -113,7 +121,7 @@ class TtsController(
             }
 
             override fun onDone(utteranceId: String?) {
-                val finishedIndex = utteranceId?.removePrefix("tts_utterance_")?.toIntOrNull() ?: -1
+                val finishedIndex = currentUtteranceChunk(utteranceId) ?: return
                 val isLastChunk = finishedIndex >= ttsChunks.size - 1
                 if (isLastChunk && isTtsAutoPlay && preferences.novelTtsAutoNextChapter.get()) {
                     callbacks.runOnUiThread {
@@ -226,11 +234,12 @@ class TtsController(
 
     fun speakChunksFrom(startIndex: Int, firstChunkCut: Int = 0) {
         if (ttsChunks.isEmpty() || startIndex >= ttsChunks.size) return
+        val request = ++speakRequest
         ttsChunks.drop(startIndex).forEachIndexed { i, chunk ->
             val actualIndex = startIndex + i
             val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             val spoken = if (i == 0 && firstChunkCut in 1 until chunk.length) chunk.substring(firstChunkCut) else chunk
-            tts?.speak(spoken, mode, null, "tts_utterance_$actualIndex")
+            tts?.speak(spoken, mode, null, "tts_utterance_${request}_$actualIndex")
         }
     }
 

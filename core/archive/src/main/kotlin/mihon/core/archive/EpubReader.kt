@@ -165,7 +165,8 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val opf = getPackageDocument(packageHref)
         val spineIds = opf.select("spine > itemref").mapTo(HashSet()) { it.attr("idref") }
         val mediaTypes by lazy { getManifestMediaTypes() }
-        return opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }.any { item ->
+        val candidates = opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }
+        return candidates.take(MAX_PREVIEW_OVERLAYS).any { item ->
             val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
             runCatching { getMediaOverlay(documentPath) }.getOrNull()
                 ?.pars
@@ -620,6 +621,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
     companion object {
         private const val LOG_TAG = "EpubReader"
+        private const val MAX_PREVIEW_OVERLAYS = 20
 
         private fun escapeXmlAttribute(value: String): String =
             value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

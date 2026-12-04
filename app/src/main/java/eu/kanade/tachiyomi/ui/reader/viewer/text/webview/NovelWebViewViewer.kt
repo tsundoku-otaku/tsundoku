@@ -268,6 +268,28 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
         """
 
+        const val DROP_ANCHOR_TO_FRAGMENT_JS = """
+            function(index, ids, chapterId) {
+                var anchor = window.__tdDropAnchor;
+                window.__tdDropAnchor = null;
+                if (anchor && anchor.isConnected) {
+                    var before = null;
+                    for (var i = 0; i < ids.length; i++) {
+                        var f = ($NARRATION_FRAGMENT_JS)(ids[i], chapterId);
+                        if (!f) continue;
+                        if (f === anchor || f.contains(anchor) || anchor.contains(f)) return ids[i];
+                        if (anchor.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_PRECEDING) {
+                            before = ids[i];
+                        } else {
+                            return before || ids[i];
+                        }
+                    }
+                    if (before) return before;
+                }
+                return ($PARAGRAPH_TO_FRAGMENT_JS)(index, ids, chapterId);
+            }
+        """
+
         const val TTS_TEXT_EXTRACTION_JS = """
             (function() {
                 var els = $TTS_COLLECT_PARAGRAPHS_JS;
@@ -299,6 +321,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJs = { evaluateJavascriptSafe(it, null) },
         onChapterEnded = ::handoffNarrationToNextChapter,
         onSessionChanged = {
+            invalidateStoppedNarrationSaves()
             dispatchTtsState()
             saveNarrationProgress()
             activity.onNarrationStateChanged()
@@ -1727,11 +1750,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var narrationSaveSeq = 0
     private var narrationOwnsLoadingLatch = false
 
+    private fun invalidateStoppedNarrationSaves() {
+        if (!narration.sessionActive) narrationSaveSeq++
+    }
+
     private fun saveNarrationProgress() {
         if (!narration.sessionActive || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         val chapterId = narration.boundChapterId ?: return
         val par = narration.progress.first
-        val fragment = narration.currentFragmentId ?: return
+        if (narration.overlayParCount <= 0) return
+        val fragment = narration.currentFragmentId.orEmpty()
         val key = chapterId to par
         if (lastSavedNarrationPar == key || narrationSaveInFlight == key) return
         val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
@@ -4240,7 +4268,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         if (x != null && y != null && pointChapterId == null && preferences.novelNarrationPreferred.get()) {
             // Appended chapters share the viewport, so the overlay is the one of the chapter under the point.
-            val script = "JSON.stringify({ chapter: ($POINT_CHAPTER_JS)($x, $y), " +
+            val script = "window.__tdDropAnchor = document.elementFromPoint($x, $y); " +
+                "JSON.stringify({ chapter: ($POINT_CHAPTER_JS)($x, $y), " +
                 "paragraph: ($READING_TARGET_JS)($x, $y, null, null) });"
             evaluateJavascriptSafe(script) { raw ->
                 if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
@@ -4256,7 +4285,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             pendingTtsPoint = null
             val ids = JSONArray(narration.fragmentIds)
             val boundId = narration.boundChapterId
-            val target = if (paragraph != null) {
+            val target = if (paragraph != null && x != null && y != null) {
+                "($DROP_ANCHOR_TO_FRAGMENT_JS)($paragraph, $ids, ${boundId ?: "null"});"
+            } else if (paragraph != null) {
                 "($PARAGRAPH_TO_FRAGMENT_JS)($paragraph, $ids, ${boundId ?: "null"});"
             } else {
                 "($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"}, $ids, ${boundId ?: "null"});"

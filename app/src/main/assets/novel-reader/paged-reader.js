@@ -540,7 +540,7 @@
         if (!enabled || !p.restored) return null;
         var idx = pageOfElement(el);
         if (idx === null) return null;
-        var pc = p.pageCount || computePageCount();
+        var pc = computePageCount();
         return pc > 0 ? (Math.max(0, Math.min(idx, pc - 1)) + 1) / pc : null;
     };
     // Called from Kotlin's restoreScrollPosition when paged mode is active, with the saved

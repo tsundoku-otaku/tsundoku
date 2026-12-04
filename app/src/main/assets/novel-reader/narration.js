@@ -41,7 +41,7 @@
         var style = document.createElement('style');
         style.id = id;
         // :where() keeps specificity at zero so a book's own rule for the class wins.
-        style.textContent = ':where(.' + MARK + '.' + cls.replace(/([^A-Za-z0-9_-])/g, '\\$1') +
+        style.textContent = ':where(.' + MARK + '.' + CSS.escape(cls) +
             '){background-color:var(--td-tts-highlight-bg,rgba(255,213,79,0.35));border-radius:2px;}';
         (document.head || document.documentElement).appendChild(style);
     }
