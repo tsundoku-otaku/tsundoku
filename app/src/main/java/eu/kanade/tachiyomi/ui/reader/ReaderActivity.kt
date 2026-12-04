@@ -1599,6 +1599,7 @@ class ReaderActivity : BaseActivity() {
         stopNovelTtsForManualNav()
         resetNovelPageInfoIfPaged()
         if (!viewModel.loadLinkedNovelChapter(chapter)) return false
+        (viewModel.state.value.viewer as? NovelWebViewViewer)?.onChapterNavigate("link")
         if (!readerPreferences.novelInfiniteScroll.get()) moveToPageIndex(0)
         return true
     }
