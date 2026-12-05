@@ -61,10 +61,12 @@
     }
 
     // Appended chapters share the document, so an id is looked up inside its chapter's element.
+    // Forced lowercase also lowercases the rendered ids.
     function find(id, chapterId) {
-        if (chapterId == null) return document.getElementById(id);
+        if (chapterId == null) return document.getElementById(id) || document.getElementById(id.toLowerCase());
         var root = chapterRoot(chapterId);
-        return root ? root.querySelector('#' + CSS.escape(id)) : null;
+        if (!root) return null;
+        return root.querySelector('#' + CSS.escape(id)) || root.querySelector('#' + CSS.escape(id.toLowerCase()));
     }
 
     window.__tsundokuNarration = {
