@@ -524,17 +524,19 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 if (imageSrc.isBlank()) return@forEach
 
                 val imgElement = Element("img")
-                val svgId = svg.id()
-                val imageId = svgImage.id()
-                imageId.ifEmpty { svgId }.takeIf { it.isNotEmpty() }?.let { imgElement.attr("id", it) }
+                // Overlay pars may target the svg, a group inside it or the image, so every id survives.
+                val ids = (listOf(svg) + svgImage.parents().takeWhile { it !== svg }.reversed() + svgImage)
+                    .map { it.id() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                ids.lastOrNull()?.let { imgElement.attr("id", it) }
                 imgElement.attr("src", imageSrc)
                 imgElement.attr("style", "max-width:100%;height:auto;")
-                // Overlay pars may target either id, so differing ones both survive.
-                if (svgId.isNotEmpty() && imageId.isNotEmpty() && svgId != imageId) {
-                    svg.replaceWith(Element("span").attr("id", svgId).appendChild(imgElement))
-                } else {
-                    svg.replaceWith(imgElement)
+                var replacement: Element = imgElement
+                ids.dropLast(1).asReversed().forEach { id ->
+                    replacement = Element("span").attr("id", id).appendChild(replacement)
                 }
+                svg.replaceWith(replacement)
             }
 
             document.select("img, image").forEach { img ->

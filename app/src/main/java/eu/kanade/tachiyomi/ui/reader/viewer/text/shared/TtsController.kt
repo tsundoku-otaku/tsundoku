@@ -279,7 +279,14 @@ class TtsController(
     fun resume() {
         if (ttsPaused && ttsChunks.isNotEmpty()) {
             ttsPaused = false
-            val cut = if (ttsResumeChunkIndex == cutChunkIndex) cutChunkOffset else 0
+            val base = if (ttsResumeChunkIndex == cutChunkIndex) cutChunkOffset else 0
+            // Resumes at the word the engine reached, not the start of the chunk.
+            val spoken = if (ttsResumeChunkIndex == pausedSpokenChunk) pausedSpokenStart else 0
+            val cut = base + spoken
+            if (spoken > 0) {
+                cutChunkIndex = ttsResumeChunkIndex
+                cutChunkOffset = cut
+            }
             speakChunksFrom(ttsResumeChunkIndex, cut)
         }
     }

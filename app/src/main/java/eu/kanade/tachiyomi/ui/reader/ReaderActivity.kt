@@ -1915,7 +1915,9 @@ class ReaderActivity : BaseActivity() {
      * resumes; [loadNextChapter] would clear it via [stopNovelTtsForManualNav].
      */
     internal fun loadNextChapterForTtsHandoff(): Job =
-        loadNextChapterInternal(fromHandoff = true).also { handoffNavigationJob = it }
+        // A repeated handoff reuses the load in flight rather than queueing a second next chapter.
+        handoffNavigationJob?.takeIf { it.isActive }
+            ?: loadNextChapterInternal(fromHandoff = true).also { handoffNavigationJob = it }
 
     internal fun cancelHandoffNavigation() {
         handoffNavigationJob?.cancel()

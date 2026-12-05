@@ -1416,6 +1416,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             if (isCurrent) lastSavedProgress = 1f
             activity.saveNovelProgress(endedPage, 100)
         }
+        // A read-from-here waiting for its overlay lookup owns playback, so no other chapter starts meanwhile.
+        if (deferredStartGeneration == ttsStartGeneration) {
+            narration.stop()
+            return
+        }
         if (!preferences.novelTtsAutoNextChapter.get()) {
             narration.stop()
             return
