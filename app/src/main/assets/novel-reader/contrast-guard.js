@@ -65,31 +65,31 @@
         return false;
     }
     // An inserted chapter can change the background of text checked before, so every run starts over.
-    Array.prototype.forEach.call(document.querySelectorAll('[data-tsundoku-contrast]'), function (el) {
-        var saved = el.getAttribute('data-tsundoku-contrast');
+    Array.prototype.forEach.call(document.querySelectorAll('[__ATTR_DATA_CONTRAST__]'), function (el) {
+        var saved = el.getAttribute('__ATTR_DATA_CONTRAST__');
         if (saved) el.style.setProperty('color', saved, 'important');
-        el.removeAttribute('data-tsundoku-contrast');
-        el.style.removeProperty('--td-contrast-color');
+        el.removeAttribute('__ATTR_DATA_CONTRAST__');
+        el.style.removeProperty('__CSS_VAR_CONTRAST_COLOR__');
     });
     // The :not(#id) parts only raise specificity above the site's own !important rules.
     var style = document.createElement('style');
     style.id = '__GUARD_ID__';
     style.textContent =
-        '[data-tsundoku-contrast]:not(#td-c):not(#td-c):not(#td-c):not(.td-tts-highlight-bg, .td-tts-highlight-bg *){color:var(--td-contrast-color)!important}';
+        '[__ATTR_DATA_CONTRAST__]:not(#__SPECIFICITY_ID__):not(#__SPECIFICITY_ID__):not(#__SPECIFICITY_ID__):not(.__TTS_HIGHLIGHT_BG_CLASS__, .__TTS_HIGHLIGHT_BG_CLASS__ *){color:var(__CSS_VAR_CONTRAST_COLOR__)!important}';
     document.head.appendChild(style);
-    var root = document.querySelector('tsundoku-chapter') ? 'tsundoku-chapter' : 'body';
+    var root = document.querySelector('__CHAPTER_TAG_NAME__') ? '__CHAPTER_TAG_NAME__' : 'body';
     var fixed = 0;
     Array.prototype.forEach.call(document.querySelectorAll(root + ', ' + root + ' *'), function (el) {
         if (!hasOwnText(el)) return;
         // Spoilers hide text by matching its color to the background on purpose.
-        if (el.closest('[class*="spoiler" i]')) return;
+        if (el.closest('__SPOILER_SELECTOR__')) return;
         var bg = effectiveBackground(el);
         if (contrast(blend(parse(getComputedStyle(el).color), bg), bg) >= __MIN_CONTRAST__) return;
         // An inline !important color would beat any stylesheet rule, so it is set aside until the next run.
         var inline = el.style.getPropertyPriority('color') === 'important' ? el.style.getPropertyValue('color') : '';
         if (inline) el.style.removeProperty('color');
-        el.setAttribute('data-tsundoku-contrast', inline);
-        el.style.setProperty('--td-contrast-color', readableColor(bg));
+        el.setAttribute('__ATTR_DATA_CONTRAST__', inline);
+        el.style.setProperty('__CSS_VAR_CONTRAST_COLOR__', readableColor(bg));
         fixed++;
     });
     if (!fixed) style.remove();

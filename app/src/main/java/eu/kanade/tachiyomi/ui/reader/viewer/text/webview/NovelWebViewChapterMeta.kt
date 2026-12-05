@@ -54,6 +54,102 @@ internal object NovelWebViewChapterMeta {
     const val CSS_VAR_SAFE_TOP = "--tsundoku-safe-top"
     const val CSS_VAR_SAFE_BOTTOM = "--tsundoku-safe-bottom"
 
+    // Every id, class, attribute and CSS variable the reader adds to the page. Snippets target
+    // these, so they share the tsundoku- prefix and are only spelled out here.
+    const val TSUNDOKU_CHAPTER_BOUNDARIES_KEY = "chapterBoundaries"
+
+    const val STYLE_ID_CUSTOM = "tsundoku-custom-style"
+    const val ID_EDIT_MODE_STYLE = "tsundoku-edit-mode-style"
+    const val ATTR_DATA_EDITABLE = "data-tsundoku-editable"
+    const val ID_INLINE_LOADING = "tsundoku-inline-loading"
+    const val ID_INLINE_ERROR = "tsundoku-inline-error"
+    const val ID_NEXT_CHAPTER_BTN_CONTAINER = "tsundoku-next-chapter-button"
+    const val PLAIN_TEXT_CLASS = "tsundoku-plain-text"
+    const val ATTR_DATA_PLAIN_TEXT = "data-tsundoku-plain-text"
+    const val ATTR_DATA_MARKDOWN = "data-tsundoku-markdown"
+
+    const val PAGED_NO_TRANSITION_CLASS = "tsundoku-paged-no-transition"
+    const val PAGED_TRANSITION_CLASS = "tsundoku-paged-chapter-transition"
+    const val PAGED_TRANSITION_BADGE_CLASS = "tsundoku-paged-transition-badge"
+    const val VISIBLE_CLASS = "tsundoku-visible"
+
+    const val TTS_HIGHLIGHT_STYLE_ID = "tsundoku-tts-highlight-style"
+    const val TTS_HIGHLIGHT_BG_CLASS = "tsundoku-tts-highlight-bg"
+    const val TTS_HIGHLIGHT_UNDERLINE_CLASS = "tsundoku-tts-highlight-underline"
+    const val TTS_HIGHLIGHT_OUTLINE_CLASS = "tsundoku-tts-highlight-outline"
+    const val CSS_VAR_TTS_HIGHLIGHT_BG = "--tsundoku-tts-highlight-bg"
+    const val CSS_VAR_TTS_HIGHLIGHT_TEXT = "--tsundoku-tts-highlight-text"
+
+    const val FIND_STYLE_ID = "tsundoku-find-style"
+    const val FIND_MATCH_CLASS = "tsundoku-find-match"
+    const val FIND_CURRENT_CLASS = "tsundoku-find-current"
+    const val FIND_HIGHLIGHT_ALL = "tsundoku-find-all"
+    const val FIND_HIGHLIGHT_CURRENT = "tsundoku-find-current"
+
+    const val STYLE_ID_CONTRAST_GUARD = "tsundoku-contrast-guard"
+    const val ATTR_DATA_CONTRAST = "data-tsundoku-contrast"
+    const val CSS_VAR_CONTRAST_COLOR = "--tsundoku-contrast-color"
+
+    // Never present in the page; repeating :not(#id) only raises selector specificity.
+    const val SPECIFICITY_ID = "tsundoku-specificity"
+
+    // Spoilers hide text by matching its color or background on purpose, so color fixes skip them.
+    const val SPOILER_SELECTOR = "[class*=\"spoiler\" i]"
+
+    const val CSS_VAR_READER_BACKGROUND = "--tsundoku-reader-background"
+    const val CSS_VAR_READER_TEXT = "--tsundoku-reader-text"
+    const val CSS_VAR_APP_BACKGROUND = "--tsundoku-app-background"
+    const val CSS_VAR_APP_ON_BACKGROUND = "--tsundoku-app-on-background"
+    const val CSS_VAR_APP_SURFACE = "--tsundoku-app-surface"
+    const val CSS_VAR_APP_ON_SURFACE = "--tsundoku-app-on-surface"
+    const val CSS_VAR_APP_SURFACE_VARIANT = "--tsundoku-app-surface-variant"
+    const val CSS_VAR_APP_ON_SURFACE_VARIANT = "--tsundoku-app-on-surface-variant"
+    const val CSS_VAR_APP_OUTLINE = "--tsundoku-app-outline"
+
+    // Private window hooks the reader scripts and Kotlin call each other through.
+    const val JS_PAGED = "__tsundokuPaged"
+    const val JS_PAGED_DRAG_TO = "__tsundokuPagedDragTo"
+    const val JS_PAGED_DRAG_RELEASE = "__tsundokuPagedDragRelease"
+    const val JS_PAGED_RELEASE_EDGE_TRANSITION = "__tsundokuPagedReleaseEdgeTransition"
+    const val JS_PAGED_SET_SUSPENDED = "__tsundokuPagedSetSuspended"
+    const val JS_PAGED_REPAGINATE = "__tsundokuPagedRepaginate"
+    const val JS_PAGED_GO_TO_ELEMENT = "__tsundokuPagedGoToElement"
+    const val JS_PAGED_RESTORE_RATIO = "__tsundokuPagedRestoreRatio"
+    const val JS_FRAGMENT_LINKS_INSTALLED = "__tsundokuFragmentLinksInstalled"
+    const val JS_AUTO_SCROLL = "__tsundokuAutoScroll"
+    const val JS_FIND = "__tsundokuFind"
+    const val JS_FIND_STATE = "__tsundokuFindState"
+    const val JS_TTS_STATE = "__tsundokuTtsState"
+
+    // Filled into every novel-reader asset as __KEY__, so the scripts never spell a name out.
+    val ASSET_TOKENS: Map<String, String> = mapOf(
+        "CHAPTER_TAG_NAME" to CHAPTER_TAG_NAME,
+        "TSUNDOKU_OBJECT_NAME" to TSUNDOKU_OBJECT_NAME,
+        "TSUNDOKU_CHAPTER_BOUNDARIES_KEY" to TSUNDOKU_CHAPTER_BOUNDARIES_KEY,
+        "ID_INLINE_LOADING" to ID_INLINE_LOADING,
+        "ID_INLINE_ERROR" to ID_INLINE_ERROR,
+        "PAGED_NO_TRANSITION_CLASS" to PAGED_NO_TRANSITION_CLASS,
+        "PAGED_TRANSITION_CLASS" to PAGED_TRANSITION_CLASS,
+        "PAGED_TRANSITION_BADGE_CLASS" to PAGED_TRANSITION_BADGE_CLASS,
+        "VISIBLE_CLASS" to VISIBLE_CLASS,
+        "TTS_HIGHLIGHT_BG_CLASS" to TTS_HIGHLIGHT_BG_CLASS,
+        "ATTR_DATA_CONTRAST" to ATTR_DATA_CONTRAST,
+        "CSS_VAR_CONTRAST_COLOR" to CSS_VAR_CONTRAST_COLOR,
+        "SPECIFICITY_ID" to SPECIFICITY_ID,
+        "SPOILER_SELECTOR" to SPOILER_SELECTOR,
+        "CSS_VAR_READER_BACKGROUND" to CSS_VAR_READER_BACKGROUND,
+        "CSS_VAR_READER_TEXT" to CSS_VAR_READER_TEXT,
+        "JS_PAGED" to JS_PAGED,
+        "JS_PAGED_DRAG_TO" to JS_PAGED_DRAG_TO,
+        "JS_PAGED_DRAG_RELEASE" to JS_PAGED_DRAG_RELEASE,
+        "JS_PAGED_RELEASE_EDGE_TRANSITION" to JS_PAGED_RELEASE_EDGE_TRANSITION,
+        "JS_PAGED_SET_SUSPENDED" to JS_PAGED_SET_SUSPENDED,
+        "JS_PAGED_REPAGINATE" to JS_PAGED_REPAGINATE,
+        "JS_PAGED_GO_TO_ELEMENT" to JS_PAGED_GO_TO_ELEMENT,
+        "JS_PAGED_RESTORE_RATIO" to JS_PAGED_RESTORE_RATIO,
+        "JS_FRAGMENT_LINKS_INSTALLED" to JS_FRAGMENT_LINKS_INSTALLED,
+    )
+
     fun String.jsEscape(): String =
         this.replace("\\", "\\\\")
             .replace("\"", "\\\"")
@@ -248,7 +344,7 @@ internal object NovelWebViewChapterMeta {
                 goToElement: function(el) {
                     if (!el) return;
                     var paged = window.$TSUNDOKU_OBJECT_NAME.runtime.$TSUNDOKU_PAGING_ENABLED_KEY;
-                    if (paged && window.__tdPagedGoToElement) window.__tdPagedGoToElement(el);
+                    if (paged && window.${JS_PAGED_GO_TO_ELEMENT}) window.${JS_PAGED_GO_TO_ELEMENT}(el);
                     else el.scrollIntoView({ block: 'start' });
                 },
             };

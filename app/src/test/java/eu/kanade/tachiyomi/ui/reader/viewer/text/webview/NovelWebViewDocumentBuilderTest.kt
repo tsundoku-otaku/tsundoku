@@ -125,7 +125,7 @@ class NovelWebViewDocumentBuilderTest {
         // Raw unescaped angle brackets must NOT appear outside the script
         val bodySection = html.substringAfter("<body>")
         // The plain-text container is empty; paragraphs are appended via JS
-        assertTrue(bodySection.contains("<div class=\"${NovelWebViewDocumentBuilder.PLAIN_TEXT_CLASS}\""))
+        assertTrue(bodySection.contains("<div class=\"${NovelWebViewChapterMeta.PLAIN_TEXT_CLASS}\""))
     }
 
     @Test

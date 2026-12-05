@@ -3,6 +3,15 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 import android.app.Activity
 import androidx.core.graphics.ColorUtils
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_APP_BACKGROUND
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_APP_ON_BACKGROUND
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_APP_ON_SURFACE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_APP_ON_SURFACE_VARIANT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_APP_OUTLINE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_APP_SURFACE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_APP_SURFACE_VARIANT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_READER_BACKGROUND
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_READER_TEXT
 
 object ThemeUtils {
 
@@ -314,15 +323,15 @@ object ThemeUtils {
                 --md-sys-color-surface-variant: $mdHexColorSurfaceVariant;
                 --md-sys-color-on-surface-variant: $mdHexColorOnSurfaceVariant;
                 --md-sys-color-outline: $mdHexColorOutline;
-                --tsundoku-reader-background: $readerBgHex;
-                --tsundoku-reader-text: $readerTextHex;
-                --tsundoku-app-background: $appHexColorBackground;
-                --tsundoku-app-on-background: $appHexColorOnBackground;
-                --tsundoku-app-surface: $appHexColorSurface;
-                --tsundoku-app-on-surface: $appHexColorOnSurface;
-                --tsundoku-app-surface-variant: $appHexColorSurfaceVariant;
-                --tsundoku-app-on-surface-variant: $appHexColorOnSurfaceVariant;
-                --tsundoku-app-outline: $appHexColorOutline;
+                $CSS_VAR_READER_BACKGROUND: $readerBgHex;
+                $CSS_VAR_READER_TEXT: $readerTextHex;
+                $CSS_VAR_APP_BACKGROUND: $appHexColorBackground;
+                $CSS_VAR_APP_ON_BACKGROUND: $appHexColorOnBackground;
+                $CSS_VAR_APP_SURFACE: $appHexColorSurface;
+                $CSS_VAR_APP_ON_SURFACE: $appHexColorOnSurface;
+                $CSS_VAR_APP_SURFACE_VARIANT: $appHexColorSurfaceVariant;
+                $CSS_VAR_APP_ON_SURFACE_VARIANT: $appHexColorOnSurfaceVariant;
+                $CSS_VAR_APP_OUTLINE: $appHexColorOutline;
             }
         """.trimIndent()
 

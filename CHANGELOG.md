@@ -23,6 +23,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 
 ### Changed
+- Novel reader ids, classes and CSS variables now all use the `tsundoku-` prefix (`.td-tts-highlight-*` is now `.tsundoku-tts-highlight-*`, `inline-loading` is now `tsundoku-inline-loading`), and `window.chapterBoundaries` moved to `Tsundoku.runtime.chapterBoundaries` [@mrissaoussama](https://github.com/mrissaoussama)
 - Increase chapter title marquee scroll speed [@mrissaoussama](https://github.com/mrissaoussama) [#472](https://github.com/tsundoku-otaku/tsundoku/pull/472)
 - Mangascreen scroll to top/current/bottom buttons have option to move into/out of overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#457](https://github.com/tsundoku-otaku/tsundoku/pull/457)
 - Chapters without a name show "Chapter N" [@mrissaoussama](https://github.com/mrissaoussama) [#486](https://github.com/tsundoku-otaku/tsundoku/pull/486)
