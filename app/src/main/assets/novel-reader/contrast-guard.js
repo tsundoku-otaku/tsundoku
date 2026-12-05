@@ -81,8 +81,6 @@
     var fixed = 0;
     Array.prototype.forEach.call(document.querySelectorAll(root + ', ' + root + ' *'), function (el) {
         if (!hasOwnText(el)) return;
-        // Spoilers hide text by matching its color to the background on purpose.
-        if (el.closest('__SPOILER_SELECTOR__')) return;
         var bg = effectiveBackground(el);
         if (contrast(blend(parse(getComputedStyle(el).color), bg), bg) >= __MIN_CONTRAST__) return;
         // An inline !important color would beat any stylesheet rule, so it is set aside until the next run.

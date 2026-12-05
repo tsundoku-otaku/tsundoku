@@ -17,7 +17,6 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.EVENT_PAGE_CHANGE
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ID_NEXT_CHAPTER_BTN_CONTAINER
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.PAGED_BODY_CLASS
-import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.SPOILER_SELECTOR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.STYLE_ID_CONTRAST_GUARD
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.STYLE_ID_CUSTOM
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID
@@ -93,7 +92,7 @@ internal class NovelWebViewStyler(
 
         val (fontInheritOverride, headingSizeRules) = fontOverrideCss(sourceCssPriority, useOriginalFonts)
 
-        // Spoilers hide text by matching its background, and the TTS highlight rule is less specific.
+        // The TTS highlight rule is less specific.
         val descendantBackgroundReset = if (sourceCssPriority) {
             ""
         } else {
@@ -101,7 +100,7 @@ internal class NovelWebViewStyler(
                 "p", "div", "section", "article", "blockquote",
                 "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "table", "thead", "tbody", "tr", "td", "th",
                 "center",
-            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not($SPOILER_SELECTOR):not(.$TTS_HIGHLIGHT_BG_CLASS)" } +
+            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not(.$TTS_HIGHLIGHT_BG_CLASS)" } +
                 " { background-color: transparent !important; }"
         }
 

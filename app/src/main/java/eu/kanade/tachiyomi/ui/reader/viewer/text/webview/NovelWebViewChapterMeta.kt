@@ -93,9 +93,6 @@ internal object NovelWebViewChapterMeta {
     // Never present in the page; repeating :not(#id) only raises selector specificity.
     const val SPECIFICITY_ID = "tsundoku-specificity"
 
-    // Spoilers hide text by matching its color or background on purpose, so color fixes skip them.
-    const val SPOILER_SELECTOR = "[class*=\"spoiler\" i]"
-
     const val CSS_VAR_READER_BACKGROUND = "--tsundoku-reader-background"
     const val CSS_VAR_READER_TEXT = "--tsundoku-reader-text"
     const val CSS_VAR_APP_BACKGROUND = "--tsundoku-app-background"
@@ -136,7 +133,6 @@ internal object NovelWebViewChapterMeta {
         "ATTR_DATA_CONTRAST" to ATTR_DATA_CONTRAST,
         "CSS_VAR_CONTRAST_COLOR" to CSS_VAR_CONTRAST_COLOR,
         "SPECIFICITY_ID" to SPECIFICITY_ID,
-        "SPOILER_SELECTOR" to SPOILER_SELECTOR,
         "CSS_VAR_READER_BACKGROUND" to CSS_VAR_READER_BACKGROUND,
         "CSS_VAR_READER_TEXT" to CSS_VAR_READER_TEXT,
         "JS_PAGED" to JS_PAGED,
