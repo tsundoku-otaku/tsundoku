@@ -197,64 +197,63 @@ object ThemeUtils {
                 com.google.android.material.R.attr.colorOnErrorContainer,
                 0xFF410E0B,
             )
-        val followApp = theme == "app"
-        val mdSysColorBackground = if (followApp) {
+        val appColorBackground =
             resolveColorAttribute(appTheme, typedValue, android.R.attr.colorBackground, readerBgColor.toLong())
-        } else {
-            readerBgColor
-        }
-        val mdSysColorOnBackground = if (followApp) {
+        val appColorOnBackground =
             resolveColorAttribute(
                 appTheme,
                 typedValue,
                 com.google.android.material.R.attr.colorOnBackground,
                 readerTextColor.toLong(),
             )
-        } else {
-            readerTextColor
-        }
-        val mdSysColorSurface = if (followApp) {
+        val appColorSurface =
             resolveColorAttribute(
                 appTheme,
                 typedValue,
                 com.google.android.material.R.attr.colorSurface,
                 readerBgColor.toLong(),
             )
-        } else {
-            readerBgColor
-        }
-        val mdSysColorOnSurface = if (followApp) {
+        val appColorOnSurface =
             resolveColorAttribute(
                 appTheme,
                 typedValue,
                 com.google.android.material.R.attr.colorOnSurface,
                 readerTextColor.toLong(),
             )
-        } else {
-            readerTextColor
-        }
-        val mdSysColorSurfaceVariant = if (followApp) {
+        val appColorSurfaceVariant =
             resolveColorAttribute(
                 appTheme,
                 typedValue,
                 com.google.android.material.R.attr.colorSurfaceVariant,
                 0xFFCCC7C0,
             )
-        } else {
-            ColorUtils.blendARGB(readerBgColor, readerTextColor, 0.12f)
-        }
-        val mdSysColorOnSurfaceVariant = if (followApp) {
+        val appColorOnSurfaceVariant =
             resolveColorAttribute(
                 appTheme,
                 typedValue,
                 com.google.android.material.R.attr.colorOnSurfaceVariant,
                 0xFF49454E,
             )
+        val appColorOutline =
+            resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorOutline, 0xFF79747E)
+
+        val followApp = theme == "app"
+        val mdSysColorBackground = if (followApp) appColorBackground else readerBgColor
+        val mdSysColorOnBackground = if (followApp) appColorOnBackground else readerTextColor
+        val mdSysColorSurface = if (followApp) appColorSurface else readerBgColor
+        val mdSysColorOnSurface = if (followApp) appColorOnSurface else readerTextColor
+        val mdSysColorSurfaceVariant = if (followApp) {
+            appColorSurfaceVariant
+        } else {
+            ColorUtils.blendARGB(readerBgColor, readerTextColor, 0.12f)
+        }
+        val mdSysColorOnSurfaceVariant = if (followApp) {
+            appColorOnSurfaceVariant
         } else {
             ColorUtils.blendARGB(readerBgColor, readerTextColor, 0.75f)
         }
         val mdSysColorOutline = if (followApp) {
-            resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorOutline, 0xFF79747E)
+            appColorOutline
         } else {
             ColorUtils.blendARGB(readerBgColor, readerTextColor, 0.5f)
         }
@@ -282,6 +281,13 @@ object ThemeUtils {
         val mdHexColorSurfaceVariant = colorToHex(mdSysColorSurfaceVariant)
         val mdHexColorOnSurfaceVariant = colorToHex(mdSysColorOnSurfaceVariant)
         val mdHexColorOutline = colorToHex(mdSysColorOutline)
+        val appHexColorBackground = colorToHex(appColorBackground)
+        val appHexColorOnBackground = colorToHex(appColorOnBackground)
+        val appHexColorSurface = colorToHex(appColorSurface)
+        val appHexColorOnSurface = colorToHex(appColorOnSurface)
+        val appHexColorSurfaceVariant = colorToHex(appColorSurfaceVariant)
+        val appHexColorOnSurfaceVariant = colorToHex(appColorOnSurfaceVariant)
+        val appHexColorOutline = colorToHex(appColorOutline)
 
         val cssVariables = """
             :root {
@@ -310,6 +316,13 @@ object ThemeUtils {
                 --md-sys-color-outline: $mdHexColorOutline;
                 --tsundoku-reader-background: $readerBgHex;
                 --tsundoku-reader-text: $readerTextHex;
+                --tsundoku-app-background: $appHexColorBackground;
+                --tsundoku-app-on-background: $appHexColorOnBackground;
+                --tsundoku-app-surface: $appHexColorSurface;
+                --tsundoku-app-on-surface: $appHexColorOnSurface;
+                --tsundoku-app-surface-variant: $appHexColorSurfaceVariant;
+                --tsundoku-app-on-surface-variant: $appHexColorOnSurfaceVariant;
+                --tsundoku-app-outline: $appHexColorOutline;
             }
         """.trimIndent()
 
@@ -339,7 +352,14 @@ object ThemeUtils {
                 "mdSysColorOnSurfaceVariant": "$mdHexColorOnSurfaceVariant",
                 "mdSysColorOutline": "$mdHexColorOutline",
                 "tsundokuReaderBackground": "$readerBgHex",
-                "tsundokuReaderText": "$readerTextHex"
+                "tsundokuReaderText": "$readerTextHex",
+                "tsundokuAppBackground": "$appHexColorBackground",
+                "tsundokuAppOnBackground": "$appHexColorOnBackground",
+                "tsundokuAppSurface": "$appHexColorSurface",
+                "tsundokuAppOnSurface": "$appHexColorOnSurface",
+                "tsundokuAppSurfaceVariant": "$appHexColorSurfaceVariant",
+                "tsundokuAppOnSurfaceVariant": "$appHexColorOnSurfaceVariant",
+                "tsundokuAppOutline": "$appHexColorOutline"
             }
         """.trimIndent()
 
