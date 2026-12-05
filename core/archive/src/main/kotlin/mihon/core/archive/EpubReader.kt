@@ -192,6 +192,8 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val smilBudget = longArrayOf(MAX_PREVIEW_SMIL_BYTES)
         return candidates.any { item ->
             if (smilBudget[0] <= 0) return false
+            // Each lookup rescans the archive, so even an empty overlay costs part of the budget.
+            smilBudget[0] -= MIN_PREVIEW_SMIL_CHARGE
             val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
             runCatching { getMediaOverlay(documentPath, opf, packageDir, smilBudget) }.getOrNull()
                 ?.pars.orEmpty()
@@ -651,6 +653,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
     companion object {
         private const val LOG_TAG = "EpubReader"
         private const val MAX_PREVIEW_SMIL_BYTES = 32L * 1024 * 1024
+        private const val MIN_PREVIEW_SMIL_CHARGE = 64L * 1024
 
         private fun escapeXmlAttribute(value: String): String =
             value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

@@ -542,8 +542,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         if (textHeight <= 0 || textHeight > scrollView.height) return
 
         lastSavedProgress = 1f
-        lastSavePositionOnly = false
-        saveProgress(1f)
+        lastSavePositionOnly = isNarrated(page)
+        saveProgress(1f, page, lastSavePositionOnly)
         activity.onNovelProgressChanged(1f)
 
         // Trigger infinite scroll append manually.
@@ -594,7 +594,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         if (persist) {
             NovelProgress.forwardChaptersToMarkRead(oldIndex, newIndex, loadedChapters.size).forEach { idx ->
                 loadedChapters.getOrNull(idx)?.chapter?.pages?.firstOrNull()?.let { page ->
-                    activity.saveNovelProgress(page, 100)
+                    // A chapter narration is reading is completed by its end, not by scrolling past it.
+                    activity.saveNovelProgress(page, 100, markRead = !isNarrated(page))
                     logcat(LogPriority.DEBUG) {
                         "NovelViewer: Marking chapter $idx as 100% (moved forward)"
                     }

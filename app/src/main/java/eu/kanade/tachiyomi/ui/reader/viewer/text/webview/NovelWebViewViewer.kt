@@ -2502,23 +2502,36 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val endedId = narration.boundChapterId
         val lastFragment = narration.lastFragmentId
         narrationSaveSeq++
-        endedId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }?.pages?.firstOrNull()?.let { page ->
-            // The read decision follows the share of text narrated, separately from the saved position.
-            if (lastFragment.isNullOrEmpty()) {
-                activity.saveNovelProgress(page, 100, markRead = false, completed = true)
-            } else {
-                evaluateJavascriptSafe("($FRAGMENT_TEXT_FRACTION_JS)(${JSONObject.quote(lastFragment)}, $endedId, true);") { raw ->
-                    val fraction = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
-                    val percent = (fraction * 100).toInt().coerceIn(0, 100)
-                    activity.saveNovelProgress(
-                        page,
-                        percent,
-                        markRead = false,
-                        completed = percent >= preferences.novelMarkAsReadThreshold.get(),
-                    )
-                }
-            }
+        val page = endedId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }?.pages?.firstOrNull()
+        // The read decision follows the share of text narrated, separately from the saved position.
+        if (page == null || lastFragment.isNullOrEmpty()) {
+            page?.let { activity.saveNovelProgress(it, 100, markRead = false, completed = true) }
+            continueNarrationHandoff()
+            return
         }
+        val startGeneration = narrationStartGeneration
+        // Measured before the handoff can replace the document that holds the ended chapter.
+        val fractionJs = "($FRAGMENT_TEXT_FRACTION_JS)(${JSONObject.quote(lastFragment)}, $endedId, true);"
+        evaluateJavascriptSafe(fractionJs) { raw ->
+            unescapeJsResult(raw).toFloatOrNull()?.let { fraction ->
+                val percent = (fraction * 100).toInt().coerceIn(0, 100)
+                activity.saveNovelProgress(
+                    page,
+                    percent,
+                    markRead = false,
+                    completed = percent >= preferences.novelMarkAsReadThreshold.get(),
+                )
+            }
+            if (startGeneration != narrationStartGeneration || !narration.sessionActive ||
+                narration.boundChapterId != endedId
+            ) {
+                return@evaluateJavascriptSafe
+            }
+            continueNarrationHandoff()
+        }
+    }
+
+    private fun continueNarrationHandoff() {
         if (!preferences.novelTtsAutoNextChapter.get()) {
             narration.stop()
             return
@@ -3174,7 +3187,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         @JavascriptInterface
         fun markChapterAsShort() {
             activity.runOnUiThread {
-                lastSavedProgress = 1f
+                recordProgressSample(1f)
                 saveProgress()
                 activity.onNovelProgressChanged(1f)
                 logcat(LogPriority.DEBUG) { "NovelWebViewViewer: Chapter marked as short (fits in viewport)" }
@@ -3980,9 +3993,19 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         ttsController.ensureInitialized()
     }
 
+    // An explicit start replaces a chapter handoff still loading the next page.
+    private fun cancelNarrationPageHandoff() {
+        if (narrationHandoffLoadJob == null && !narration.handoffArmed) return
+        activity.cancelHandoffNavigation()
+        narrationHandoffLoadJob?.cancel()
+        narrationHandoffLoadJob = null
+        narration.disarmAutoPlay()
+    }
+
     private fun stopTtsForNarration() {
         ttsPointStartGeneration++
         narrationStartGeneration++
+        cancelNarrationPageHandoff()
         pendingTtsAutoStartOnLoad = false
         pendingTtsPoint = null
         pendingTtsParagraph = null
@@ -4024,6 +4047,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         ttsController.pendingStartRequest = null
+        cancelNarrationPageHandoff()
         if (narration.sessionActive) narration.stop()
         ttsController.isTtsAutoPlay = true
         dispatchTtsState()
@@ -4378,6 +4402,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         ttsController.pendingStartRequest = null
+        cancelNarrationPageHandoff()
         if (narration.sessionActive) narration.stop()
         ttsController.isTtsAutoPlay = true
         dispatchTtsState()

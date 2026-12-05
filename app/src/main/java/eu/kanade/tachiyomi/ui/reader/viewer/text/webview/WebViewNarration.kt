@@ -92,6 +92,10 @@ internal class WebViewNarration(
 
     val handoffArmed: Boolean get() = autoPlayOnReady
 
+    fun disarmAutoPlay() {
+        autoPlayOnReady = false
+    }
+
     /** Drops the bound overlay while another chapter's document loads, keeping an armed handoff. */
     fun detach() {
         if (boundChapterUrl == null) return
