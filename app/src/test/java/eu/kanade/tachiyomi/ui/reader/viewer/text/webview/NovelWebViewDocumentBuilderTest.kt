@@ -97,15 +97,15 @@ class NovelWebViewDocumentBuilderTest {
         val html = NovelWebViewDocumentBuilder.assemble(minimalInput(css = evilCss))
         // The raw </style> must not appear in the output unescaped
         // (the style tag itself closes correctly; the embedded one is escaped)
-        val styleTagContent = html.substringAfter("tsundoku-custom-style\">").substringBefore("</style>")
+        val styleTagContent = html.substringAfter("td-custom-style\">").substringBefore("</style>")
         assertFalse(styleTagContent.contains("</style>"))
     }
 
     @Test
-    fun `assemble hides chapter headings with tsundoku-chapter scoped selector`() {
+    fun `assemble hides chapter headings with td-chapter scoped selector`() {
         val html = NovelWebViewDocumentBuilder.assemble(minimalInput(hideChapterTitle = true))
-        // Selector must be scoped to tsundoku-chapter, not document-wide
-        assertTrue(html.contains("tsundoku-chapter h1:first-of-type"))
+        // Selector must be scoped to td-chapter, not document-wide
+        assertTrue(html.contains("td-chapter h1:first-of-type"))
         assertTrue(html.contains("display: none !important"))
         // Must NOT use the old document-scoped form
         val styleSection = html.substringAfter("<style>").substringBefore("</style>")
@@ -141,21 +141,21 @@ class NovelWebViewDocumentBuilderTest {
             minimalInput(infiniteScrollEnabled = false),
         )
         // The infinite-scroll-only visible hr-style boundary rule must be absent; the always-shipped
-        // paged-mode override (which forces the divider invisible under html.tsundoku-paged
+        // paged-mode override (which forces the divider invisible under html.td-paged
         // regardless of infinite scroll, see NovelWebViewDocumentBuilder.kt) legitimately still
         // mentions the class name, so this checks for the divider *element* markup instead of the
         // bare class-name substring.
         assertFalse(html.contains("<div class=\"${NovelWebViewChapterMeta.CHAPTER_DIVIDER_CLASS}\""))
     }
 
-    // Paged mode CSS: always embedded, gated at runtime by the .tsundoku-paged class
+    // Paged mode CSS: always embedded, gated at runtime by the .td-paged class
 
     @Test
     fun `assemble always embeds the paged-mode clip and column CSS`() {
         val html = NovelWebViewDocumentBuilder.assemble(minimalInput())
-        assertTrue(html.contains("html.tsundoku-paged"))
-        assertTrue(html.contains("html.tsundoku-paged body"))
-        assertTrue(html.contains("html.tsundoku-paged #${NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID}"))
+        assertTrue(html.contains("html.td-paged"))
+        assertTrue(html.contains("html.td-paged body"))
+        assertTrue(html.contains("html.td-paged #${NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID}"))
     }
 
     @Test
@@ -163,14 +163,14 @@ class NovelWebViewDocumentBuilderTest {
         val html = NovelWebViewDocumentBuilder.assemble(minimalInput())
         val styleSection = html.substringAfter("<style>").substringBefore("</style>")
         val breakRule = Regex(
-            "html\\.tsundoku-paged[^{]*\\{[^}]*break-inside:\\s*avoid",
+            "html\\.td-paged[^{]*\\{[^}]*break-inside:\\s*avoid",
             RegexOption.DOT_MATCHES_ALL,
         )
         assertTrue(breakRule.containsMatchIn(styleSection)) {
-            "Expected a break-inside: avoid rule scoped to .tsundoku-paged, got: $styleSection"
+            "Expected a break-inside: avoid rule scoped to .td-paged, got: $styleSection"
         }
         for (tag in listOf("img", "table", "pre", "blockquote", "figure")) {
-            assertTrue("html.tsundoku-paged $tag" in styleSection) { "Missing paged break-inside rule for <$tag>" }
+            assertTrue("html.td-paged $tag" in styleSection) { "Missing paged break-inside rule for <$tag>" }
         }
     }
 
@@ -181,7 +181,7 @@ class NovelWebViewDocumentBuilderTest {
         )
         assertTrue(
             html.contains(
-                "html.tsundoku-paged .${NovelWebViewChapterMeta.CHAPTER_DIVIDER_CLASS}",
+                "html.td-paged .${NovelWebViewChapterMeta.CHAPTER_DIVIDER_CLASS}",
             ),
         )
     }

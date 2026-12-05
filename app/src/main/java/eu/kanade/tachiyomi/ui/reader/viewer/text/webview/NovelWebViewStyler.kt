@@ -310,7 +310,7 @@ internal class NovelWebViewStyler(
                 for (var __i = 0; __i < __snippets.length; __i++) {
                     var __el = document.createElement('script');
                     __el.textContent = __snippets[__i].code +
-                        '\n//# sourceURL=tsundoku-snippet-' + __snippets[__i].name + '.js';
+                        '\n//# sourceURL=td-snippet-' + __snippets[__i].name + '.js';
                     __host.appendChild(__el);
                     __host.removeChild(__el);
                 }

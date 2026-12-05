@@ -90,7 +90,7 @@ internal object NovelWebViewDocumentBuilder {
         }
 
         val chapterDividerCss = if (input.infiniteScrollEnabled) {
-            """.tsundoku-chapter-divider {
+            """.$CHAPTER_DIVIDER_CLASS {
                         height: 1px;
                         margin: 32px auto;
                         padding: 0;
@@ -130,7 +130,7 @@ internal object NovelWebViewDocumentBuilder {
                 <style>
                     $escapedThemeCss
                     $chapterDividerCss
-                    tsundoku-chapter {
+                    $CHAPTER_TAG_NAME {
                         display: block;
                         contain: content;
                     }

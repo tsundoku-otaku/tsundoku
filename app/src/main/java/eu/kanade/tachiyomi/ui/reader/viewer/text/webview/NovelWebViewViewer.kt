@@ -281,7 +281,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     // Reader-chrome obstruction pushed from ReaderActivity: the transient reader menu bars (shown
     // only with the menu) plus system bars. The novel status bar is NOT here - it gets real layout
-    // space via viewer_container padding. Exposed as --tsundoku-safe-top/bottom +
+    // space via viewer_container padding. Exposed as CSS_VAR_SAFE_TOP/BOTTOM +
     // Tsundoku.runtime.menuVisible so fixed elements clear the menu. Re-applied on each fresh-DOM load.
     // Menu visibility itself isn't cached here -- pushReaderChrome() reads it live off the ViewModel
     // so a DOM reload can't race a stale value against buildTsundokuScript()'s live read of the same
@@ -1210,7 +1210,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     styler.injectScrollTracking()
                     loadedDocumentIsPaged = isPagedModeActive()
                     if (loadedDocumentIsPaged) styler.injectPagedReader()
-                    // Fresh DOM lost the --tsundoku-safe-* vars and menuVisible flag; re-apply them.
+                    // Fresh DOM lost the CSS_VAR_SAFE_* vars and menuVisible flag; re-apply them.
                     pushReaderChrome()
                     styler.injectFragmentLinks()
                     restoreScrollPosition()

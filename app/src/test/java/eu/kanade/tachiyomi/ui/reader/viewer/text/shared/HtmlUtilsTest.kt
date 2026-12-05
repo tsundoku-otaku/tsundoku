@@ -14,7 +14,7 @@ class HtmlUtilsTest {
 
         val html = HtmlUtils.normalizeContentForHtml(content, "chapter.txt")
         assertTrue(html.startsWith("<pre "))
-        assertTrue(html.contains("data-tsundoku-plain-text=\"1\""))
+        assertTrue(html.contains("data-td-plain-text=\"1\""))
         assertTrue(html.contains("Hi\nLine break"))
         assertTrue(html.contains("&lt;quote&gt; para &lt;quote&gt;"))
         assertTrue(html.contains("&lt;bold&gt; should not be bold"))
@@ -26,7 +26,7 @@ class HtmlUtilsTest {
 
         val html = HtmlUtils.normalizeContentForHtml(content, "chapter.txt")
 
-        assertTrue(html.contains("data-tsundoku-plain-text=\"1\""))
+        assertTrue(html.contains("data-td-plain-text=\"1\""))
         assertTrue(html.contains("white-space: pre-wrap"))
         assertTrue(html.contains("&lt;punch&gt;"))
         assertTrue(html.contains("indented line"))
@@ -38,7 +38,7 @@ class HtmlUtilsTest {
 
         val html = HtmlUtils.normalizeContentForHtml(content, "chapter")
 
-        assertTrue(html.contains("data-tsundoku-plain-text=\"1\""))
+        assertTrue(html.contains("data-td-plain-text=\"1\""))
         assertTrue(html.contains("&lt;punch&gt; is not an html tag"))
     }
 
@@ -61,7 +61,7 @@ class HtmlUtilsTest {
         val content = "Amanda defeats &lt;D&gt; rank villain"
         val html = HtmlUtils.normalizeContentForHtml(content, "chapter")
 
-        assertTrue(html.contains("data-tsundoku-plain-text=\"1\""))
+        assertTrue(html.contains("data-td-plain-text=\"1\""))
         // Single-encoded &lt;D&gt; present — will render as <D>
         assertTrue(html.contains("&lt;D&gt;"))
         // Double-encoded &amp;lt; must NOT be present — that renders as &lt;D&gt; on screen
@@ -74,7 +74,7 @@ class HtmlUtilsTest {
         val content = "he&rsquo;s a hero&mdash;well known"
         val html = HtmlUtils.normalizeContentForHtml(content, "chapter")
 
-        assertTrue(html.contains("data-tsundoku-plain-text=\"1\""))
+        assertTrue(html.contains("data-td-plain-text=\"1\""))
         // Entities decoded then re-escaped: rsquo → ' → &#39; / escaped char; mdash → — → literal
         assertFalse(html.contains("&amp;rsquo;"))
         assertFalse(html.contains("&amp;mdash;"))
@@ -85,7 +85,7 @@ class HtmlUtilsTest {
         val content = "Amanda defeats <D> rank villain"
         val html = HtmlUtils.normalizeContentForHtml(content, "chapter")
 
-        assertTrue(html.contains("data-tsundoku-plain-text=\"1\""))
+        assertTrue(html.contains("data-td-plain-text=\"1\""))
         assertTrue(html.contains("&lt;D&gt;"))
         assertFalse(html.contains("<D>"))
     }
@@ -676,7 +676,7 @@ class HtmlUtilsTest {
 
     @Test
     fun `sanitizeForRender parses like the chapter element`() {
-        val out = webView("<p>a</p></tsundoku-chapter><p>b</p>", keepJs = false)
+        val out = webView("<p>a</p></td-chapter><p>b</p>", keepJs = false)
         assertEquals("<p>a</p><p>b</p>", out)
     }
 }
