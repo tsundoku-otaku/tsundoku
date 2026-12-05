@@ -248,6 +248,7 @@ class TtsController(
     fun speakChunksFrom(startIndex: Int, firstChunkCut: Int = 0) {
         if (ttsChunks.isEmpty() || startIndex >= ttsChunks.size) return
         val request = ++speakRequest
+        spokenRangeChunk = -1
         ttsChunks.drop(startIndex).forEachIndexed { i, chunk ->
             val actualIndex = startIndex + i
             val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD

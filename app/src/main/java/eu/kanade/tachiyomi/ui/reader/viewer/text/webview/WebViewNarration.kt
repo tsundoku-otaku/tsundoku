@@ -150,7 +150,7 @@ internal class WebViewNarration(
             val narrationController = NarrationController(
                 context = context,
                 scope = scope,
-                audioSource = EpubNarrationAudioSource(context, info.epubUri),
+                audioSource = EpubNarrationAudioSource(context, info.epubUri, info.fingerprint),
                 callbacks = callbacks,
             )
             controller = narrationController
@@ -234,7 +234,13 @@ internal class WebViewNarration(
     }
 
     fun playFrom(fragmentId: String) {
-        if (controller?.seekToFragment(fragmentId) == false) return
+        val narrationController = controller
+        if (narrationController == null) {
+            // The replacement controller of a pending or retried lookup starts at this fragment.
+            if (lookupPending || lookupFailed) pendingSeek = null to fragmentId
+        } else if (!narrationController.seekToFragment(fragmentId)) {
+            return
+        }
         play()
     }
 

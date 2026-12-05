@@ -2,11 +2,10 @@ package eu.kanade.tachiyomi.ui.reader.narration
 
 import android.content.Context
 import android.net.Uri
-import android.os.ParcelFileDescriptor
-import android.system.Os
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import mihon.core.archive.ArchiveReader
+import mihon.core.archive.archiveFingerprint
 import mihon.core.archive.EpubWriter
 import java.io.File
 import java.io.IOException
@@ -27,17 +26,19 @@ fun interface NarrationAudioSource {
 }
 
 /** Extracts audio entries of a local EPUB into the cache dir before the first play. */
+/** [expectedFingerprint] is the EPUB version the overlay was read from, so audio of a later replacement is refused. */
 class EpubNarrationAudioSource(
     private val context: Context,
     private val epubUri: Uri,
+    private val expectedFingerprint: String = "",
 ) : NarrationAudioSource {
 
     // A replaced EPUB at the same URI gets its own folder, so its audio is never mixed with the old one's.
-    private var identityFingerprint = ""
+    private var identityFingerprint = expectedFingerprint
 
     private val cacheDir: File by lazy {
         val version = DocumentFile.fromSingleUri(context, epubUri)?.let { "${it.length()}:${it.lastModified()}" }.orEmpty()
-        identityFingerprint = fingerprint()
+        if (identityFingerprint.isEmpty()) identityFingerprint = fingerprint()
         val identity = identityFingerprint.takeIf { it.isNotEmpty() }?.let { "$epubUri|$version|$it" }
             ?: UUID.randomUUID().toString()
         File(context.cacheDir, "$CACHE_DIR/${sha1(identity)}")
@@ -72,7 +73,7 @@ class EpubNarrationAudioSource(
                 val descriptor = context.contentResolver.openFileDescriptor(epubUri, "r")
                     ?: error("Cannot open $epubUri")
                 descriptor.use {
-                    if (identityFingerprint.isNotEmpty() && fingerprintOf(it) != identityFingerprint) {
+                    if (identityFingerprint.isNotEmpty() && archiveFingerprint(it) != identityFingerprint) {
                         throw NarrationSourceChangedException("$epubUri changed while its audio was read")
                     }
                     ArchiveReader(it).use { reader ->
@@ -93,7 +94,12 @@ class EpubNarrationAudioSource(
                     }
                 }
                 if (!isActive()) throw CancellationException("Narration load was cancelled")
-                check(partial.renameTo(target)) { "Cannot finalize $target" }
+                // The file is published and its reservation retired together, so a trim never counts it twice.
+                synchronized(pins) {
+                    check(partial.renameTo(target)) { "Cannot finalize $target" }
+                    reservedBytes -= reserved
+                    reserved = 0
+                }
             } finally {
                 partial.delete()
                 if (reserved > 0) synchronized(pins) { reservedBytes -= reserved }
@@ -126,11 +132,10 @@ class EpubNarrationAudioSource(
         const val MAX_AUDIO_BYTES = 512L * 1024 * 1024
         private const val MAX_CACHE_BYTES = 1024L * 1024 * 1024
         private const val ABANDONED_PART_MS = 10 * 60_000L
-        private const val FINGERPRINT_BYTES = 64 * 1024
 
         /**
-         * Makes room for [bytes] more audio by removing the least recently used files not in use, and fails when
-         * pinned files and extractions in progress leave no room.
+         * Makes room for [bytes] more audio by removing the least recently used files not in use. Audio that playback
+         * pins may still take the cache past its limit, so a chapter larger than the cache can play to its end.
          */
         private fun reserve(root: File, bytes: Long) {
             // Deleting under the lock keeps a file from being pinned and returned while it is removed.
@@ -143,7 +148,6 @@ class EpubNarrationAudioSource(
                     val length = file.length()
                     if (file.delete()) total -= length
                 }
-                if (total > MAX_CACHE_BYTES) throw IOException("Narration audio cache is full")
                 reservedBytes += bytes
             }
         }
@@ -177,25 +181,8 @@ class EpubNarrationAudioSource(
     }
 
     private fun fingerprint(): String = runCatching {
-        context.contentResolver.openFileDescriptor(epubUri, "r")?.use(::fingerprintOf).orEmpty()
+        context.contentResolver.openFileDescriptor(epubUri, "r")?.use(::archiveFingerprint).orEmpty()
     }.getOrDefault("")
-
-    private fun fingerprintOf(descriptor: ParcelFileDescriptor): String {
-        val fd = descriptor.fileDescriptor
-        val size = Os.fstat(fd).st_size
-        val digest = MessageDigest.getInstance("SHA-1")
-        val buffer = ByteArray(FINGERPRINT_BYTES)
-        listOf(0L, (size - FINGERPRINT_BYTES).coerceAtLeast(0L)).distinct().forEach { start ->
-            var filled = 0
-            while (filled < buffer.size) {
-                val read = Os.pread(fd, buffer, filled, buffer.size - filled, start + filled)
-                if (read <= 0) break
-                filled += read
-            }
-            digest.update(buffer, 0, filled)
-        }
-        return "$size:" + digest.digest().joinToString("") { "%02x".format(it) }
-    }
 
     private fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

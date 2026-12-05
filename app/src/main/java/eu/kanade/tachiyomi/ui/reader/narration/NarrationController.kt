@@ -275,14 +275,8 @@ class NarrationController(
         require(delta == 1 || delta == -1)
         val pars = lastOverlay?.pars ?: return
         val from = (if (player == null) startParWhenLoaded ?: currentPar else currentPar).coerceAtLeast(0)
-        var index = from + delta
-        while (index in pars.indices) {
-            if (!skipSkippable || !pars[index].skippable) {
-                seekToPar(index)
-                return
-            }
-            index += delta
-        }
+        // The whole overlay, not the playable prefix, so Next can still reach a par whose audio failed.
+        NarrationTimeline.step(pars, from, delta, skipSkippable)?.let(::seekToPar)
     }
 
     fun seekToFragment(fragmentId: String): Boolean {

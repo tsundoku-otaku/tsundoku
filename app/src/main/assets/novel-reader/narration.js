@@ -79,7 +79,8 @@
             for (var i = 0; i < added.length; i++) el.classList.add(added[i]);
             state.el = el;
             state.added = added;
-            if (!keepInView || !id) return;
+            // A hidden element has no layout box, so following it would land on the first page.
+            if (!keepInView || !id || !el.getClientRects().length) return;
             if (T.runtime.pagingEnabled && window.__tdPagedGoToElement) {
                 window.__tdPagedGoToElement(el);
             } else {

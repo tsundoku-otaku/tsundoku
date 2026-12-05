@@ -122,7 +122,13 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         return getMediaOverlay(documentPath, getPackageDocument(packageHref), getParentDirectory(packageHref))
     }
 
-    private fun getMediaOverlay(documentPath: String, opf: Document, packageDir: String): MediaOverlay? {
+    /** [smilBudget] holds the SMIL bytes still allowed to be read, shared across calls. */
+    private fun getMediaOverlay(
+        documentPath: String,
+        opf: Document,
+        packageDir: String,
+        smilBudget: LongArray? = null,
+    ): MediaOverlay? {
         val entryPath = documentPath.takeIf { findMediaOverlayItem(opf, it, packageDir, ::resolveZipPath) != null }
             ?: resolveZipPath(packageDir, documentPath)
         return buildMediaOverlay(
@@ -139,6 +145,10 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 if (bytes == null) {
                     Log.w(LOG_TAG, "Ignoring media overlay $path, larger than $MAX_SMIL_BYTES bytes")
                     return@buildMediaOverlay null
+                }
+                if (smilBudget != null) {
+                    smilBudget[0] -= bytes.size
+                    if (smilBudget[0] < 0) return@buildMediaOverlay null
                 }
                 stripNamespacePrefixes(Jsoup.parse(bytes.inputStream(), null, "", Parser.xmlParser()))
             },
@@ -166,13 +176,25 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val packageDir = getParentDirectory(packageHref)
         val opf = getPackageDocument(packageHref)
         val spineIds = opf.select("spine > itemref").mapTo(HashSet()) { it.attr("idref") }
-        val mediaTypes by lazy { getManifestMediaTypes() }
-        val names by lazy { entryNames() }
         val candidates = opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }
+        if (candidates.isEmpty()) return false
+        val mediaTypes = getManifestMediaTypes()
+        val names = entryNames()
+        // Without any playable audio in the archive, no overlay needs to be parsed.
+        val hasAudio = names.any { name ->
+            val type = mediaTypes[name]
+            isSupportedNarrationAudio(name, type) &&
+                (type?.startsWith("audio/") ?: ('.' in name.substringAfterLast('/')))
+        }
+        if (!hasAudio) return false
+        // Bounds the preview's work on a book whose overlays never reach its audio.
+        val smilBudget = longArrayOf(MAX_PREVIEW_SMIL_BYTES)
         return candidates.any { item ->
+            if (smilBudget[0] <= 0) return false
             val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
-            val pars = runCatching { getMediaOverlay(documentPath, opf, packageDir) }.getOrNull()?.pars.orEmpty()
-            pars.any { it.audioHref in names && isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref]) }
+            runCatching { getMediaOverlay(documentPath, opf, packageDir, smilBudget) }.getOrNull()
+                ?.pars.orEmpty()
+                .any { it.audioHref in names && isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref]) }
         }
     }
 
@@ -620,6 +642,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
     companion object {
         private const val LOG_TAG = "EpubReader"
+        private const val MAX_PREVIEW_SMIL_BYTES = 32L * 1024 * 1024
 
         private fun escapeXmlAttribute(value: String): String =
             value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

@@ -469,7 +469,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     private fun saveProgress(progress: Float, target: ReaderPage? = currentPage) {
         target?.let { page ->
             val progressValue = (progress * 100f).roundToInt().coerceIn(0, 100)
-            activity.saveNovelProgress(page, progressValue)
+            // While narration reads this chapter, its end, not a highlight scroll, completes it.
+            val narrated = narration.sessionActive && narration.requestedChapterId == page.chapter.chapter.id
+            activity.saveNovelProgress(page, progressValue, markRead = !narrated)
             logcat(LogPriority.DEBUG) { "NovelViewer: Saving progress $progressValue% for chapter" }
         }
     }
@@ -1300,8 +1302,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 val page = loaded.chapter.pages?.firstOrNull() ?: return
                 val percent = scrollProgressOfOffset(loaded, range.first)?.let(NovelProgress::progressToPercent)
                     ?: (range.first * 100 / length)
-                // Only the chapter end marks it read, not a par on its last screen.
-                activity.saveNovelProgress(page, percent.coerceIn(0, 99))
+                activity.saveNovelProgress(page, percent.coerceIn(0, 100), markRead = false)
             }
 
             override fun onChapterEnded(chapterId: Long) = handoffNarrationToNextChapter(chapterId)
@@ -1402,7 +1403,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val endedPage = ended?.chapter?.pages?.firstOrNull()
         val textLength = ended?.block?.fullText?.length ?: 0
         val endOffset = narration.lastParEnd
-        if (endedPage != null) {
+        if (endedPage != null && (endOffset != null || textLength <= 0)) {
             val percent = when {
                 endOffset == null || textLength <= 0 -> 100
                 else -> ended?.let { scrollProgressOfOffset(it, (endOffset + 1).coerceAtMost(textLength - 1)) }
@@ -2313,7 +2314,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 chapterQueue.removeById(chapter.chapter.id)
                 val waitsOnInit = ttsController.pendingStartRequest != null &&
                     pendingInitStartChapterId == chapter.chapter.id
-                if (pendingTtsStart?.chapterId == chapter.chapter.id || waitsOnInit) abortPendingTtsOnLoadFailure()
+                if (pendingTtsStart?.chapterId == chapter.chapter.id || waitsOnInit ||
+                    pendingNarrationChapterId == chapter.chapter.id
+                ) {
+                    abortPendingTtsOnLoadFailure()
+                }
                 if (!isAppend) {
                     currentChapterIndex = (loadedChapters.size - 1).coerceAtLeast(0)
                 }
@@ -2414,7 +2419,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             chapterQueue.removeFirst()
             val trimmedId = toRemove.chapter.chapter.id
             val waitsOnInit = ttsController.pendingStartRequest != null && pendingInitStartChapterId == trimmedId
-            if (pendingTtsStart?.chapterId == trimmedId || waitsOnInit) abortPendingTtsOnLoadFailure()
+            if (pendingTtsStart?.chapterId == trimmedId || waitsOnInit || pendingNarrationChapterId == trimmedId) {
+                abortPendingTtsOnLoadFailure()
+            }
 
             if (loadedChapters.isNotEmpty()) {
                 loadedChapters.first().separatorView?.let { sep ->

@@ -1741,7 +1741,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             } else {
                 10
             }
-            activity.saveNovelProgress(page, progressValue, backwardJumpAllowance)
+            // While narration reads this chapter, its end, not a highlight page turn, completes it.
+            val narrated = narration.sessionActive && narration.boundChapterId == page.chapter.chapter.id
+            activity.saveNovelProgress(page, progressValue, backwardJumpAllowance, markRead = !narrated)
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: Saving progress $progressValue%" }
         }
     }
@@ -1760,7 +1762,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var narrationOwnsLoadingLatch = false
 
     private fun invalidateStoppedNarrationSaves() {
-        if (!narration.sessionActive) narrationSaveSeq++
+        if (narration.sessionActive) return
+        narrationSaveSeq++
+        lastSavedNarrationPar = null
+        narrationSaveInFlight = null
     }
 
     private fun saveNarrationProgress() {
@@ -1787,7 +1792,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
-            activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio))
+            activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio), markRead = false)
         }
     }
 
@@ -2481,7 +2486,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 activity.saveNovelProgress(page, 100)
             } else {
                 evaluateJavascriptSafe("($FRAGMENT_TEXT_FRACTION_JS)(${JSONObject.quote(lastFragment)}, $endedId, true);") { raw ->
-                    val fraction = unescapeJsResult(raw).toFloatOrNull() ?: 1f
+                    val fraction = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
                     activity.saveNovelProgress(page, (fraction * 100).toInt().coerceIn(0, 100))
                 }
             }
@@ -4188,7 +4193,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     /** Flips between narration and TTS, continuing a running session from its paragraph. Returns the new preference. */
     fun toggleNarrationMode(): Boolean {
-        val preferred = !preferences.novelNarrationPreferred.get()
+        // A running session switches away from the engine that owns it, whatever the saved preference says.
+        val preferred = if (isTtsActive()) !narration.sessionActive else !preferences.novelNarrationPreferred.get()
         preferences.novelNarrationPreferred.set(preferred)
         if (isTtsActive()) switchReadingMode() else ttsPointStartGeneration++
         return preferred

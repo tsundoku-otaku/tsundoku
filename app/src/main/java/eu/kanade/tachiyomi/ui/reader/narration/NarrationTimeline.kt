@@ -70,14 +70,19 @@ class NarrationTimeline(val pars: List<Par>) {
     }
 
     /** Next par index from [from] in direction [delta], optionally passing over skippable pars. */
-    fun step(from: Int, delta: Int, skipSkippable: Boolean): Int? {
-        require(delta == 1 || delta == -1)
-        var i = from + delta
-        while (i in pars.indices) {
-            if (!skipSkippable || !pars[i].skippable) return i
-            i += delta
+    fun step(from: Int, delta: Int, skipSkippable: Boolean): Int? = step(pars, from, delta, skipSkippable)
+
+    companion object {
+        /** Next index of [pars] from [from] in direction [delta], optionally passing over skippable pars. */
+        fun step(pars: List<Par>, from: Int, delta: Int, skipSkippable: Boolean): Int? {
+            require(delta == 1 || delta == -1)
+            var i = from + delta
+            while (i in pars.indices) {
+                if (!skipSkippable || !pars[i].skippable) return i
+                i += delta
+            }
+            return null
         }
-        return null
     }
 
     /** Par for a text fragment id, used to seek by tapping highlighted text. */

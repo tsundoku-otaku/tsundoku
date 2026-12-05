@@ -23,6 +23,7 @@ import kotlinx.serialization.json.decodeFromStream
 import logcat.LogPriority
 import mihon.core.archive.EpubReader
 import mihon.core.archive.MediaOverlay
+import mihon.core.archive.archiveFingerprint
 import mihon.core.archive.archiveReader
 import mihon.core.archive.epubReader
 import mihon.core.archive.isSupportedNarrationAudio
@@ -50,6 +51,7 @@ import tachiyomi.source.local.io.LocalNovelSourceFileSystem
 import tachiyomi.source.local.metadata.fillMetadata
 import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -540,7 +542,8 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         return Archive.isSupported(file)
     }
 
-    data class NarrationInfo(val overlay: MediaOverlay, val epubUri: android.net.Uri)
+    /** [fingerprint] identifies the EPUB version [overlay] was read from, empty when it could not be read. */
+    data class NarrationInfo(val overlay: MediaOverlay, val epubUri: android.net.Uri, val fingerprint: String)
 
     private val narrationLookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -567,7 +570,8 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         val urlParts = chapterUrl.split("#", limit = 2)
         val file = resolveChapterFile(urlParts[0]) ?: return null
         if (!file.extension.equals("epub", true)) return null
-        return file.epubReader(context).use { epub ->
+        val fingerprint = epubFingerprint(file.uri)
+        val info = file.epubReader(context).use { epub ->
             val chapterHref = urlParts.getOrNull(1)?.takeIf { it.isNotBlank() }
                 ?: epub.getSpinePageHrefs().singleOrNull()
                 ?: return@use null
@@ -593,9 +597,18 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             }
             overlay.copy(pars = pars)
                 .takeIf { it.pars.isNotEmpty() }
-                ?.let { NarrationInfo(it, file.uri) }
+                ?.let { NarrationInfo(it, file.uri, fingerprint) }
+        } ?: return null
+        // A replacement while the overlay was read could pair it with the other version's audio.
+        if (epubFingerprint(file.uri) != fingerprint) {
+            throw IOException("${file.uri} changed while its overlay was read")
         }
+        return info
     }
+
+    private fun epubFingerprint(uri: android.net.Uri): String = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use(::archiveFingerprint).orEmpty()
+    }.getOrDefault("")
 
     fun getFormat(chapter: SChapter): Format {
         try {

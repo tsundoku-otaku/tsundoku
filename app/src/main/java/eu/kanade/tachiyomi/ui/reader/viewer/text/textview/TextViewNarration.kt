@@ -150,7 +150,7 @@ internal class TextViewNarration(
             controller = NarrationController(
                 context = context,
                 scope = scope,
-                audioSource = EpubNarrationAudioSource(context, info.epubUri),
+                audioSource = EpubNarrationAudioSource(context, info.epubUri, info.fingerprint),
                 callbacks = callbacks,
             ).also {
                 it.setRate(preferences.novelTtsSpeed.get())
@@ -295,6 +295,9 @@ internal class TextViewNarration(
         override fun onEnded() {
             val chapterId = boundChapterId ?: return
             if (!sessionActive || switching) return
+            // A mode switch during the handoff resumes after the finished chapter, not where it started.
+            requestedChapterId = chapterId
+            requestedOffset = lastParEnd?.plus(1) ?: host.textLength(chapterId)
             switching = true
             host.onChapterEnded(chapterId)
         }

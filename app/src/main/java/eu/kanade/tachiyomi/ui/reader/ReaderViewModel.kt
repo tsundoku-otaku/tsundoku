@@ -923,7 +923,13 @@ class ReaderViewModel @JvmOverloads constructor(
      * Saves reading progress for novel chapters using percentage (0-100).
      * Used by NovelViewer to save scroll position.
      */
-    fun saveNovelProgress(page: ReaderPage, progressPercentage: Int, backwardJumpAllowancePercent: Int = 10) {
+    /** [markRead] false saves only the position, for a checkpoint that must not complete the chapter. */
+    fun saveNovelProgress(
+        page: ReaderPage,
+        progressPercentage: Int,
+        backwardJumpAllowancePercent: Int = 10,
+        markRead: Boolean = true,
+    ) {
         val selectedChapter = page.chapter
 
         if (incognitoMode) return
@@ -972,7 +978,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 val wasRead = selectedChapter.chapter.read
                 // A report made during the jump keeps its 100% rule even if the jump ended before it ran.
                 val threshold = if (jumpedWhenReported) 100 else markAsReadThreshold
-                if (clampedProgress >= threshold && !wasRead) {
+                if (markRead && clampedProgress >= threshold && !wasRead) {
                     selectedChapter.chapter.read = true
                     updateTrackChapterRead(selectedChapter)
                     deleteChapterIfNeeded(selectedChapter)
