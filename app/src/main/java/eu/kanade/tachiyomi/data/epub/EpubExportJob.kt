@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -21,6 +22,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.narration.copyLimited
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.epub.EpubExportNaming
 import eu.kanade.tachiyomi.util.system.cancelNotification
@@ -35,7 +37,10 @@ import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
+import mihon.core.archive.narrationAudioExtension
+import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -190,6 +195,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
 
         var successCount = 0
         var skippedCount = 0
+        var narrationAudioFailures = 0
         val totalCount = mangaList.size
         val deflateLevel = downloadPreferences.epubCompressionLevel.get()
 
@@ -218,6 +224,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                     val isLocalSource = source.isLocal() || manga.isLocalNovel()
                     val localEpubContexts = mutableMapOf<String, LocalEpubContext>()
                     val localVolumePositions = mutableMapOf<String, Int>()
+                    val extractedNarrationAudio = mutableMapOf<String, File>()
+                    val failedNarrationAudio = mutableSetOf<String>()
 
                     try {
                         for ((chapterIndex, chapter) in chapters.withIndex()) {
@@ -284,6 +292,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                             // Original content
                             var originalContent: String? = null
                             var originalImages: Map<String, ByteArray> = emptyMap()
+                            var originalNarration: EpubWriter.Narration? = null
                             if (translationMode != TranslationMode.TRANSLATED && isDownloaded) {
                                 if (localContext != null) {
                                     val localExport = readLocalEpubChapterForExport(
@@ -294,6 +303,15 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                     if (localExport != null) {
                                         originalContent = localExport.html
                                         originalImages = localExport.images
+                                        originalNarration = extractNarrationForExport(
+                                            localContext = localContext,
+                                            chapterHref = resolvedLocalChapterHref,
+                                            chapterHtml = localExport.html,
+                                            audioDir = File(tempDir, "narration-audio"),
+                                            extracted = extractedNarrationAudio,
+                                            failed = failedNarrationAudio,
+                                            onAudioFailed = { narrationAudioFailures++ },
+                                        )
                                     } else {
                                         originalContent = readOriginalContent(manga, chapter, source)
                                     }
@@ -345,6 +363,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                         volumeNumber = localContext?.volumeNumber,
                                         chapterHref = resolvedLocalChapterHref,
                                         images = originalImages,
+                                        narration = originalNarration,
                                     ),
                                 )
                             }
@@ -454,6 +473,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                         content = ch.originalContent.orEmpty(),
                                         order = ch.order,
                                         images = toEmbeddedImages(ch.images),
+                                        narration = ch.narration,
                                     )
                                 }
 
@@ -518,6 +538,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                                         content = ch.originalContent.orEmpty(),
                                         order = ch.order,
                                         images = toEmbeddedImages(ch.images),
+                                        narration = ch.narration,
                                     )
                                 }
                                 if (originalEpubChapters.isNotEmpty()) {
@@ -643,7 +664,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                 }
             }
 
-            showCompleteNotification(successCount, skippedCount)
+            showCompleteNotification(successCount, skippedCount, narrationAudioFailures)
         } finally {
             // Cleanup
             tempDir.deleteRecursively()
@@ -677,6 +698,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val volumeNumber: Int?,
         val chapterHref: String?,
         val images: Map<String, ByteArray> = emptyMap(),
+        val narration: EpubWriter.Narration? = null,
     )
 
     private data class LocalEpubReference(
@@ -690,7 +712,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val volumeNumber: Int?,
         val reader: mihon.core.archive.EpubReader,
         val toc: List<mihon.core.archive.EpubReader.EpubChapter>,
-    )
+    ) {
+        val hasMediaOverlays: Boolean by lazy { runCatching { reader.hasMediaOverlayItems() }.getOrDefault(true) }
+    }
 
     private data class VolumeUnit(
         val key: String,
@@ -733,10 +757,14 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val novelDirName = pathParts[0]
         val epubFileName = pathParts[1]
 
-        val epubFile = localNovelFileSystem.getBaseDirectory()
-            ?.findFile(novelDirName)
-            ?.findFile(epubFileName)
+        val baseDir = localNovelFileSystem.getBaseDirectory() ?: return null
+        val novelEntry = baseDir.findFile(novelDirName)
+            ?: baseDir.listFiles().orEmpty().firstOrNull {
+                !it.isDirectory && it.nameWithoutExtension.orEmpty().equals(novelDirName, ignoreCase = true)
+            }
             ?: return null
+        // A single-file novel's chapters name the file itself as both parts of the key.
+        val epubFile = (if (novelEntry.isFile) novelEntry else novelEntry.findFile(epubFileName)) ?: return null
 
         val reader = runCatching { epubFile.epubReader(context) }
             .onFailure { error ->
@@ -820,6 +848,100 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         return null
     }
 
+    /** Extracts a local EPUB chapter's overlay audio into [audioDir], deduped across chapters by [extracted]. */
+    private fun extractNarrationForExport(
+        localContext: LocalEpubContext,
+        chapterHref: String?,
+        chapterHtml: String,
+        audioDir: File,
+        extracted: MutableMap<String, File>,
+        failed: MutableSet<String>,
+        onAudioFailed: () -> Unit,
+    ): EpubWriter.Narration? {
+        if (!localContext.hasMediaOverlays) return null
+        val entryPath = chapterHref?.substringBefore('#')?.takeIf { it.isNotBlank() } ?: return null
+        val overlay = runCatching { localContext.reader.getMediaOverlay(entryPath) }
+            .onFailure {
+                logcat(LogPriority.WARN, it) { "Failed to read the media overlay of $entryPath" }
+                onAudioFailed()
+            }
+            .getOrNull() ?: return null
+        val ids = Jsoup.parseBodyFragment(chapterHtml).getElementsByAttribute("id").mapTo(HashSet()) { it.id() }
+        val pars = overlay.pars.filter {
+            it.textHref == overlay.documentPath && (it.fragmentId.isEmpty() || it.fragmentId in ids)
+        }
+        if (pars.isEmpty()) return null
+
+        audioDir.mkdirs()
+        val mediaTypes by lazy { localContext.reader.getManifestMediaTypes() }
+        val audio = linkedMapOf<String, File>()
+        for (href in pars.map { it.audioHref }.distinct()) {
+            val cacheKey = "${localContext.key}|$href"
+            if (cacheKey in failed) continue
+            val file = extracted[cacheKey] ?: runCatching {
+                val ownExtension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
+                    .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
+                // A plain audio/ogg also covers opus, which its own .opus extension tells apart.
+                val declared = mediaTypes[href]?.let(::narrationAudioExtension)
+                    ?.let { if (it == "ogg" && ownExtension.equals("opus", true)) "opus" else it }
+                val extension = declared
+                    ?: ownExtension?.takeIf { it.lowercase() in EpubWriter.AUDIO_EXTENSIONS }
+                    ?: "mp3".takeIf { ownExtension == null && mediaTypes[href] == null }
+                    ?: return@runCatching null
+                if (extension.lowercase() !in EpubWriter.EXPORT_AUDIO_EXTENSIONS) return@runCatching null
+                val target = File(audioDir, "${extracted.size}.$extension")
+                val (entry, input) = localContext.reader.openEntry(href) ?: return@runCatching null
+                val expected = entry.size
+                input.use { target.outputStream().use { out -> it.copyLimited(out) } }
+                if (expected >= 0 && target.length() != expected) {
+                    target.delete()
+                    error("Truncated narration audio $href: ${target.length()} of $expected bytes")
+                }
+                target
+            }.onFailure {
+                logcat(LogPriority.WARN, it) { "Failed to extract narration audio $href" }
+            }.getOrNull()
+            if (file == null) {
+                failed += cacheKey
+                onAudioFailed()
+            }
+            if (file != null) {
+                extracted[cacheKey] = file
+                audio[href] = file
+            }
+        }
+        val durations = audio.mapNotNull { (href, file) -> audioDurationMs(file)?.let { href to it } }.toMap()
+        val (keptPars, unresolvedPars) = pars.filter { it.audioHref in audio }
+            .partition { it.clipEndMs >= 0 || it.audioHref in durations }
+        val keptHrefs = keptPars.mapTo(HashSet()) { it.audioHref }
+        unresolvedPars.map { it.audioHref }.distinct().forEach { href ->
+            if (failed.add("${localContext.key}|$href#duration")) onAudioFailed()
+        }
+        audio.keys.retainAll(keptHrefs)
+        if (audio.isEmpty()) return null
+
+        return EpubWriter.Narration(
+            activeClass = overlay.activeClass,
+            playbackActiveClass = overlay.playbackActiveClass,
+            pars = keptPars,
+            audio = audio,
+            audioDurationsMs = durations,
+        )
+    }
+
+    private fun audioDurationMs(file: File): Long? {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Could not read narration audio length of ${file.name}" }
+            null
+        } finally {
+            retriever.release()
+        }
+    }
+
     private fun resolveExportChapterTitle(
         chapterName: String,
         localContext: LocalEpubContext?,
@@ -850,8 +972,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         chapterHref: String?,
         fallbackOrder: Int?,
     ): mihon.core.archive.EpubReader.EpubChapter? {
-        return findTocEntryForHref(toc, chapterHref)
-            ?: fallbackOrder?.let { order -> toc.getOrNull(order) }
+        if (!chapterHref.isNullOrBlank()) return findTocEntryForHref(toc, chapterHref)
+        return fallbackOrder?.let { order -> toc.getOrNull(order) }
     }
 
     private fun stripVolumePrefix(chapterName: String, volumeLabel: String): String {
@@ -1207,19 +1329,26 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         )
     }
 
-    private fun showCompleteNotification(success: Int, skipped: Int) {
+    private fun showCompleteNotification(success: Int, skipped: Int, narrationAudioFailures: Int) {
         context.cancelNotification(Notifications.ID_EPUB_EXPORT_PROGRESS)
-        val message = if (skipped > 0) {
+        val summary = if (skipped > 0) {
             context.stringResource(TDMR.strings.epub_export_job_complete_with_skipped, success, skipped)
         } else {
             context.stringResource(TDMR.strings.epub_export_job_complete, success)
+        }
+        val message = if (narrationAudioFailures > 0) {
+            summary + "\n" +
+                context.stringResource(TDMR.strings.epub_export_narration_audio_missing, narrationAudioFailures)
+        } else {
+            summary
         }
         context.notify(
             Notifications.ID_EPUB_EXPORT_COMPLETE,
             context.notificationBuilder(Notifications.CHANNEL_EPUB_EXPORT) {
                 setSmallIcon(android.R.drawable.ic_menu_save)
                 setContentTitle(context.stringResource(TDMR.strings.epub_export_job_complete_title))
-                setContentText(message)
+                setContentText(summary)
+                setStyle(NotificationCompat.BigTextStyle().bigText(message))
                 setAutoCancel(true)
             }.build(),
         )

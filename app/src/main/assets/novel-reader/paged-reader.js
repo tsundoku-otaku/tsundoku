@@ -536,6 +536,14 @@
         p.lastRatio = pc > 0 ? (idx + 1) / pc : 0;
         landOnPage(idx, pc, true);
     };
+    window.__tdPagedRatioOfElement = function (el) {
+        if (!enabled || !p.restored) return null;
+        if (!el || !el.getClientRects().length) return null;
+        var idx = pageOfElement(el);
+        if (idx === null) return null;
+        var pc = computePageCount();
+        return pc > 0 ? (Math.max(0, Math.min(idx, pc - 1)) + 1) / pc : null;
+    };
     // Called from Kotlin's restoreScrollPosition when paged mode is active, with the saved
     // percent (0-1) - waits for the container to have real width before landing on the target
     // page, then signals completion the same way the scroll-mode restore does.

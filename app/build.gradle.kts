@@ -355,6 +355,7 @@ dependencies {
 
     // media for tts notification
     implementation(libs.androidx.media)
+    implementation(libs.androidx.media3.exoplayer)
 }
 
 androidComponents {

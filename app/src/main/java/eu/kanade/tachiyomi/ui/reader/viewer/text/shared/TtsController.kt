@@ -91,11 +91,32 @@ class TtsController(
         }
     }
 
+    @Volatile private var speakRequest = 0
+
+    // Where the engine is inside the utterance of spokenRangeChunk, relative to the text it was given.
+    @Volatile private var spokenRangeChunk = -1
+
+    @Volatile private var spokenRangeStart = 0
+
+    // The range start reached in the resume chunk when paused, for engines that report ranges.
+    private var pausedSpokenStart = 0
+    private var pausedSpokenChunk = -1
+
+    private fun utteranceRequest(utteranceId: String?): Int? =
+        utteranceId?.removePrefix("tts_utterance_")?.substringBefore('_')?.toIntOrNull()
+
+    private fun currentUtteranceChunk(utteranceId: String?): Int? {
+        val parts = utteranceId?.removePrefix("tts_utterance_")?.split('_') ?: return null
+        if (parts.size != 2 || parts[0].toIntOrNull() != speakRequest) return null
+        return parts[1].toIntOrNull()
+    }
+
     private fun setupListener() {
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                utteranceId?.removePrefix("tts_utterance_")?.toIntOrNull()?.let { chunkIndex ->
+                currentUtteranceChunk(utteranceId)?.let { chunkIndex ->
                     ttsCurrentChunkIndex = chunkIndex
+                    spokenRangeChunk = -1
                     if (chunkIndex != cutChunkIndex) cutChunkIndex = -1
                     callbacks.runOnUiThread { callbacks.onChunkStart(chunkIndex) }
                     if (preferences.novelTtsEnableHighlight.get()) {
@@ -112,14 +133,22 @@ class TtsController(
                 }
             }
 
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                val chunkIndex = currentUtteranceChunk(utteranceId) ?: return
+                spokenRangeStart = start
+                spokenRangeChunk = chunkIndex
+            }
+
             override fun onDone(utteranceId: String?) {
-                val finishedIndex = utteranceId?.removePrefix("tts_utterance_")?.toIntOrNull() ?: -1
+                val finishedIndex = currentUtteranceChunk(utteranceId) ?: return
                 val isLastChunk = finishedIndex >= ttsChunks.size - 1
                 if (isLastChunk && isTtsAutoPlay && preferences.novelTtsAutoNextChapter.get()) {
+                    // The validated utterance's own request, since a pause can bump speakRequest meanwhile.
+                    val request = utteranceRequest(utteranceId)
                     callbacks.runOnUiThread {
                         scope.launch {
                             delay(LAST_CHUNK_DONE_DELAY_MS)
-                            if (!isSpeaking()) {
+                            if (request == speakRequest && isTtsAutoPlay && !ttsPaused && !isSpeaking()) {
                                 callbacks.onLastChunkDone()
                             }
                         }
@@ -203,7 +232,8 @@ class TtsController(
             val index = offsets.indexOfLast { it <= charOffset }.coerceAtLeast(0)
             offsets.getOrNull(index)?.let { chunkStart ->
                 val local = (charOffset - chunkStart).coerceIn(0, ttsChunks[index].length)
-                firstChunkCut = if (alignStartToSentence) TtsTextUtils.sentenceStart(ttsChunks[index], local) else local
+                firstChunkCut = (if (alignStartToSentence) TtsTextUtils.sentenceStart(ttsChunks[index], local) else local)
+                    .takeIf { it < ttsChunks[index].length } ?: 0
             }
             index
         } else if (hasViewportStartOverride) {
@@ -219,16 +249,19 @@ class TtsController(
         val clampedStart = startIndex.coerceIn(0, (ttsChunks.size - 1).coerceAtLeast(0))
         cutChunkIndex = if (firstChunkCut > 0) clampedStart else -1
         cutChunkOffset = firstChunkCut
+        ttsCurrentChunkIndex = clampedStart
         speakChunksFrom(clampedStart, firstChunkCut)
     }
 
     fun speakChunksFrom(startIndex: Int, firstChunkCut: Int = 0) {
         if (ttsChunks.isEmpty() || startIndex >= ttsChunks.size) return
+        val request = ++speakRequest
+        spokenRangeChunk = -1
         ttsChunks.drop(startIndex).forEachIndexed { i, chunk ->
             val actualIndex = startIndex + i
             val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             val spoken = if (i == 0 && firstChunkCut in 1 until chunk.length) chunk.substring(firstChunkCut) else chunk
-            tts?.speak(spoken, mode, null, "tts_utterance_$actualIndex")
+            tts?.speak(spoken, mode, null, "tts_utterance_${request}_$actualIndex")
         }
     }
 
@@ -236,6 +269,9 @@ class TtsController(
         if (ttsInitialized && tts?.isSpeaking == true) {
             ttsPaused = true
             ttsResumeChunkIndex = ttsCurrentChunkIndex
+            pausedSpokenChunk = spokenRangeChunk
+            pausedSpokenStart = spokenRangeStart
+            speakRequest++
             tts?.stop()
         }
     }
@@ -261,6 +297,8 @@ class TtsController(
         startCharOffset = null
         alignStartToSentence = false
         cutChunkIndex = -1
+        spokenRangeChunk = -1
+        speakRequest++
         if (ttsInitialized) tts?.stop()
         ttsPlaybackChapterIndex = 0
         ttsPlaybackChapterId = null
@@ -304,6 +342,18 @@ class TtsController(
         ttsPaused = false
         tts?.stop()
         speakChunksFrom(target)
+    }
+
+    fun currentCharOffset(): Int? {
+        if (ttsChunks.isEmpty()) return null
+        val current = (if (ttsPaused) ttsResumeChunkIndex else ttsCurrentChunkIndex).coerceIn(0, ttsChunks.size - 1)
+        val cut = if (current == cutChunkIndex) cutChunkOffset else 0
+        val spoken = when {
+            ttsPaused -> if (current == pausedSpokenChunk) pausedSpokenStart else 0
+            current == spokenRangeChunk -> spokenRangeStart
+            else -> 0
+        }
+        return ttsChunkStartOffsets.getOrNull(current)?.plus(cut + spoken)
     }
 
     fun isSpeaking(): Boolean = ttsInitialized && tts?.isSpeaking == true

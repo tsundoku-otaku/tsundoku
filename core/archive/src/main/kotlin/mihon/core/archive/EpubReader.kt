@@ -1,5 +1,6 @@
 package mihon.core.archive
 
+import android.util.Log
 import org.jsoup.Jsoup
 import org.jsoup.nodes.DataNode
 import org.jsoup.nodes.Document
@@ -16,6 +17,19 @@ import java.net.URLDecoder
 class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
     private fun String.urlDecoded(): String = urlDecode(this)
+
+    private fun InputStream.readAtMost(limit: Long): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            val read = read(buffer)
+            if (read < 0) return out.toByteArray()
+            total += read
+            if (total > limit) return null
+            out.write(buffer, 0, read)
+        }
+    }
 
     /**
      * Path separator used by this epub.
@@ -97,6 +111,97 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val doc = getPackageDocument(ref)
         val pages = getPagesFromDocument(doc)
         return getImagesFromPages(pages, ref)
+    }
+
+    /**
+     * Media overlay of the spine document [documentPath], a zip entry path or one relative to the package
+     * document, or null when it has none.
+     */
+    fun getMediaOverlay(documentPath: String): MediaOverlay? {
+        val packageHref = getPackageHref()
+        return getMediaOverlay(documentPath, getPackageDocument(packageHref), getParentDirectory(packageHref))
+    }
+
+    /** [smilBudget] holds the SMIL bytes still allowed to be read, shared across calls. */
+    private fun getMediaOverlay(
+        documentPath: String,
+        opf: Document,
+        packageDir: String,
+        smilBudget: LongArray? = null,
+    ): MediaOverlay? {
+        // An existing raw entry is that document even without an overlay, so another one's is never taken for it.
+        val entryPath = when {
+            findMediaOverlayItem(opf, documentPath, packageDir, ::resolveZipPath) != null -> documentPath
+            getInputStream(documentPath)?.use { true } == true -> documentPath
+            else -> resolveZipPath(packageDir, documentPath)
+        }
+        return buildMediaOverlay(
+            opf = opf,
+            documentPath = entryPath,
+            packageDir = packageDir,
+            resolve = ::resolveZipPath,
+            parentOf = ::getParentDirectory,
+            readSmil = { path ->
+                val opened = reader.openEntry(path) ?: return@buildMediaOverlay null
+                val bytes = opened.second.use { input ->
+                    if (opened.first.size > MAX_SMIL_BYTES) null else input.readAtMost(MAX_SMIL_BYTES)
+                }
+                if (bytes == null) {
+                    Log.w(LOG_TAG, "Ignoring media overlay $path, larger than $MAX_SMIL_BYTES bytes")
+                    return@buildMediaOverlay null
+                }
+                if (smilBudget != null) {
+                    smilBudget[0] -= bytes.size
+                    if (smilBudget[0] < 0) return@buildMediaOverlay null
+                }
+                stripNamespacePrefixes(Jsoup.parse(bytes.inputStream(), null, "", Parser.xmlParser()))
+            },
+        )
+    }
+
+    fun getEntry(entryName: String): ArchiveEntry? = reader.getEntry(entryName)
+
+    fun openEntry(entryName: String): Pair<ArchiveEntry, InputStream>? = reader.openEntry(entryName)
+
+    fun getManifestMediaTypes(): Map<String, String> {
+        val packageHref = getPackageHref()
+        val packageDir = getParentDirectory(packageHref)
+        return getPackageDocument(packageHref).select("manifest > item")
+            .filter { it.attr("media-type").isNotBlank() }
+            .associate { resolveZipPath(packageDir, urlDecodePath(it.attr("href"))) to it.attr("media-type") }
+    }
+
+    fun hasMediaOverlayItems(): Boolean =
+        getPackageDocument(getPackageHref()).selectFirst("manifest > item[media-overlay]") != null
+
+    /** Names of all entries in the archive. */
+    fun entryNames(): Set<String> = reader.useEntries { entries -> entries.mapTo(HashSet()) { it.name } }
+
+    /** True when at least one spine document has an overlay with playable pars. */
+    fun hasAnyMediaOverlay(): Boolean {
+        val packageHref = getPackageHref()
+        val packageDir = getParentDirectory(packageHref)
+        val opf = getPackageDocument(packageHref)
+        val spineIds = opf.select("spine > itemref").mapTo(HashSet()) { it.attr("idref") }
+        val candidates = opf.select("manifest > item[media-overlay]").filter { it.attr("id") in spineIds }
+        if (candidates.isEmpty()) return false
+        val mediaTypes = getManifestMediaTypes()
+        val names = entryNames()
+        // Without any playable audio in the archive, no overlay needs to be parsed.
+        // The same rule the narration lookup applies to each par's audio.
+        val hasAudio = names.any { name -> isSupportedNarrationAudio(name, mediaTypes[name]) }
+        if (!hasAudio) return false
+        // Bounds the preview's work on a book whose overlays never reach its audio.
+        val smilBudget = longArrayOf(MAX_PREVIEW_SMIL_BYTES)
+        return candidates.any { item ->
+            if (smilBudget[0] <= 0) return false
+            // Each lookup rescans the archive, so even an empty overlay costs part of the budget.
+            smilBudget[0] -= MIN_PREVIEW_SMIL_CHARGE
+            val documentPath = resolveZipPath(packageDir, urlDecodePath(item.attr("href")))
+            runCatching { getMediaOverlay(documentPath, opf, packageDir, smilBudget) }.getOrNull()
+                ?.pars.orEmpty()
+                .any { it.audioHref in names && isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref]) }
+        }
     }
 
     /**
@@ -396,7 +501,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
 
         val entryPath = when {
             pathPart.isBlank() -> packagePath
-            getInputStream(pathPart) != null -> pathPart
+            getInputStream(pathPart)?.use { true } == true -> pathPart
             else -> resolveZipPath(packageBasePath, pathPart)
         }
 
@@ -419,9 +524,17 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 if (imageSrc.isBlank()) return@forEach
 
                 val imgElement = Element("img")
+                val svgId = svg.id()
+                val imageId = svgImage.id()
+                imageId.ifEmpty { svgId }.takeIf { it.isNotEmpty() }?.let { imgElement.attr("id", it) }
                 imgElement.attr("src", imageSrc)
                 imgElement.attr("style", "max-width:100%;height:auto;")
-                svg.replaceWith(imgElement)
+                // Overlay pars may target either id, so differing ones both survive.
+                if (svgId.isNotEmpty() && imageId.isNotEmpty() && svgId != imageId) {
+                    svg.replaceWith(Element("span").attr("id", svgId).appendChild(imgElement))
+                } else {
+                    svg.replaceWith(imgElement)
+                }
             }
 
             document.select("img, image").forEach { img ->
@@ -524,7 +637,15 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
             val fragmentHtml = effectiveFragment?.let { extractFragmentHtml(document, it) }.orEmpty()
             when {
                 fragmentHtml.isNotBlank() -> fragmentHtml
-                bodyOnly -> document.body().html().ifBlank { document.outerHtml() }
+                bodyOnly -> document.body().let { body ->
+                    val inner = body.html()
+                    when {
+                        inner.isBlank() -> document.outerHtml()
+                        else -> listOfNotNull(body.id(), document.selectFirst("html")?.id())
+                            .filter { it.isNotEmpty() }
+                            .fold(inner) { html, id -> "<div id=\"${escapeXmlAttribute(id)}\">$html</div>" }
+                    }
+                }
                 else -> document.outerHtml()
             }
         } ?: ""
@@ -533,6 +654,13 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
     private fun buildExportImageId(imagePath: String): String = computeExportImageId(imagePath)
 
     companion object {
+        private const val LOG_TAG = "EpubReader"
+        private const val MAX_PREVIEW_SMIL_BYTES = 32L * 1024 * 1024
+        private const val MIN_PREVIEW_SMIL_CHARGE = 64L * 1024
+
+        private fun escapeXmlAttribute(value: String): String =
+            value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
         private fun urlDecode(value: String): String =
             runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
 
