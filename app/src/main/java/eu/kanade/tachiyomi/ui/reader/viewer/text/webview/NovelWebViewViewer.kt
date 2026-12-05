@@ -1816,7 +1816,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val key = chapterId to par
         if (narrationSaveInFlight == key) return
         // A deliberate seek retries its checkpoint even when an earlier save of that par was rejected.
-        if (lastSavedNarrationPar == key && !narration.isSeekTarget(chapterId, par)) {
+        if (lastSavedNarrationPar == key && !narration.hasSeekGrant(chapterId)) {
             narrationSaveInFlight = null
             narrationSaveSeq++
             return

@@ -319,15 +319,15 @@ internal class WebViewNarration(
         onSessionChanged()
     }
 
-    /** Whether [chapterId] at [par] is the result of an explicit seek whose checkpoint is not saved yet. */
-    fun isSeekTarget(chapterId: Long, par: Int): Boolean = seekTarget == (chapterId to par)
+    /** Whether an explicit seek in [chapterId] still waits for its checkpoint to be saved. */
+    fun hasSeekGrant(chapterId: Long): Boolean = seekTarget?.first == chapterId
 
     /**
      * True once for the first checkpoint of [chapterId] saved after an explicit seek, which may move far back.
      * Playback can move past the seek target before its save lands, so any par of that chapter consumes it.
      */
     fun takeUserSeek(chapterId: Long): Boolean =
-        (seekTarget?.first == chapterId).also { if (it) seekTarget = null }
+        hasSeekGrant(chapterId).also { if (it) seekTarget = null }
 
     fun dropSeekGrant() {
         seekTarget = null
