@@ -166,9 +166,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         const val READING_TARGET_JS = """
             function(x, y, ids, chapterId) {
                 var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
-                var targets = ids
-                    ? ids.map(function(id) { return ($NARRATION_FRAGMENT_JS)(id, chapterId); }).filter(Boolean)
-                    : paragraphs;
+                // The overlay's own ids are returned, since forced lowercase can change the rendered ones.
+                var targetIds = [];
+                var targets = ids ? [] : paragraphs;
+                if (ids) {
+                    ids.forEach(function(id) {
+                        var el = ($NARRATION_FRAGMENT_JS)(id, chapterId);
+                        if (el) { targets.push(el); targetIds.push(id); }
+                    });
+                }
                 var vh = window.innerHeight || document.documentElement.clientHeight;
                 var vw = window.innerWidth || document.documentElement.clientWidth;
                 function hit(el, useX) {
@@ -186,14 +192,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 var passes = x == null ? [false] : [true, false];
                 for (var p = 0; p < passes.length; p++) {
                     for (var i = 0; i < targets.length; i++) {
-                        if (hit(targets[i], passes[p])) return ids ? targets[i].id : i;
+                        if (hit(targets[i], passes[p])) return ids ? targetIds[i] : i;
                     }
                 }
                 if (!ids) return 0;
                 var before = null;
                 for (var k = 0; k < targets.length; k++) {
                     var box = targets[k].getBoundingClientRect();
-                    if (box.bottom <= 0 || box.right <= 0 || (y != null && box.bottom <= y)) before = targets[k].id;
+                    if (box.bottom <= 0 || box.right <= 0 || (y != null && box.bottom <= y)) before = targetIds[k];
                 }
                 return before;
             }
@@ -466,6 +472,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     // Survives ttsController.stop() - set when TTS triggers a non-inf-scroll chapter load.
     private var pendingTtsAutoStartOnLoad = false
+    private var lastDispatchedTtsState: String? = null
 
     // Set when a reload stopped TTS, to start it again from the restored position.
     private var resumeTtsAfterRestore = false
@@ -2384,7 +2391,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             forcedLowercase = preferences.novelForceTextLowercase.get(),
             menuVisible = activity.viewModel.state.value.menuVisible,
             immersive = !activity.viewModel.state.value.menuVisible,
-            ttsState = currentTtsState(),
+            ttsState = currentTtsState().also { lastDispatchedTtsState = it },
             loadingChapter = !webChapterContentReady,
         )
         return NovelWebViewChapterMeta.buildTsundokuScript(context)
@@ -2450,6 +2457,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun dispatchTtsState() {
         val state = currentTtsState()
+        if (state == lastDispatchedTtsState) return
+        lastDispatchedTtsState = state
         dispatchTsundokuEvent(
             NovelWebViewChapterMeta.EVENT_TTS_STATE,
             "t.runtime.${NovelWebViewChapterMeta.TSUNDOKU_TTS_STATE_KEY} = '$state';",
@@ -2554,6 +2563,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     /** Defers [retry] while the overlay lookup that decides between narration and TTS runs. */
+    private fun canNarrate(): Boolean =
+        preferences.novelNarrationPreferred.get() &&
+            activity.viewModel.getSource() is tachiyomi.source.local.LocalNovelSource
+
     private fun awaitNarrationLookup(chapterId: Long? = null, retry: () -> Unit): Boolean {
         if (!preferences.novelNarrationPreferred.get()) return false
         bindNarrationToReadingChapter(chapterId)
@@ -3988,7 +4001,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             narration.play()
             return
         }
-        if (!webChapterContentReady && preferences.novelNarrationPreferred.get()) {
+        if (!webChapterContentReady && canNarrate()) {
             // The loading chapter's overlay decides between narration and TTS once it is rendered.
             pendingTtsAutoStartOnLoad = true
             return
@@ -4305,7 +4318,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         clearPendingTtsResume()
         requestedTtsParagraph = null
         requestedTtsPoint = if (x != null && y != null) x to y else null
-        if (!webChapterContentReady && preferences.novelNarrationPreferred.get()) {
+        if (!webChapterContentReady && canNarrate()) {
             // The loading chapter's overlay decides between narration and TTS once it is rendered.
             pendingTtsPoint = if (x != null && y != null) x to y else null
             pendingTtsParagraph = paragraph

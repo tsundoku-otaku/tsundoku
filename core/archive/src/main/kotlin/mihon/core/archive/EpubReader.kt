@@ -171,6 +171,9 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
             .associate { resolveZipPath(packageDir, urlDecodePath(it.attr("href"))) to it.attr("media-type") }
     }
 
+    fun hasMediaOverlayItems(): Boolean =
+        getPackageDocument(getPackageHref()).selectFirst("manifest > item[media-overlay]") != null
+
     /** Names of all entries in the archive. */
     fun entryNames(): Set<String> = reader.useEntries { entries -> entries.mapTo(HashSet()) { it.name } }
 

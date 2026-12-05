@@ -712,7 +712,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val volumeNumber: Int?,
         val reader: mihon.core.archive.EpubReader,
         val toc: List<mihon.core.archive.EpubReader.EpubChapter>,
-    )
+    ) {
+        val hasMediaOverlays: Boolean by lazy { runCatching { reader.hasMediaOverlayItems() }.getOrDefault(true) }
+    }
 
     private data class VolumeUnit(
         val key: String,
@@ -856,6 +858,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         failed: MutableSet<String>,
         onAudioFailed: () -> Unit,
     ): EpubWriter.Narration? {
+        if (!localContext.hasMediaOverlays) return null
         val entryPath = chapterHref?.substringBefore('#')?.takeIf { it.isNotBlank() } ?: return null
         val overlay = runCatching { localContext.reader.getMediaOverlay(entryPath) }
             .onFailure {
