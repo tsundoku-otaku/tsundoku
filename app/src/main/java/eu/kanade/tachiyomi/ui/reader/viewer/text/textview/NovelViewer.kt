@@ -168,8 +168,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
     // Blocks flushing the backward-entry 1f baseline until a real scroll sample replaces it.
     private var awaitingFirstScrollSample = false
 
-    // The page and progress of the debounced save not yet written.
-    private var pendingSave: Pair<ReaderPage, Float>? = null
+    // The page, progress and position-only flag of the debounced save not yet written.
+    private var pendingSave: Triple<ReaderPage, Float, Boolean>? = null
+
+    // Whether lastSavedProgress was sampled while narration read its chapter.
+    private var lastSavePositionOnly = false
     private companion object {
         const val CHAPTER_ENTRY_GRACE_MS = 800L
         const val SEPARATOR_GUARD_TIMEOUT_MS = 1000L
@@ -427,6 +430,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         if (intPercent == lastIntPercent) return
 
         lastSavedProgress = snapped
+        val page = currentPage
+        val positionOnly = page != null && isNarrated(page)
+        lastSavePositionOnly = positionOnly
         progressSaveJob?.cancel()
         // An earlier chapter's save kept through a separator toggle isn't replaced by this one.
         flushRetainedSave()
@@ -434,16 +440,15 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         // doesn't fire a DB write on every 1% tick (parity with the WebView save path).
         if (intPercent >= 100) {
             pendingSave = null
-            saveProgress(snapped)
+            saveProgress(snapped, page, positionOnly)
             return
         }
         // The page is taken now, so a chapter switch before the save lands can't receive this progress.
-        val page = currentPage
-        pendingSave = page?.let { it to snapped }
+        pendingSave = page?.let { Triple(it, snapped, positionOnly) }
         progressSaveJob = scope.launch {
             delay(PROGRESS_SAVE_DEBOUNCE_MS)
             pendingSave = null
-            saveProgress(snapped, page)
+            saveProgress(snapped, page, positionOnly)
         }
     }
 
@@ -455,23 +460,29 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         progressSaveJob?.cancel()
         flushRetainedSave()
         if (awaitingFirstScrollSample) return
-        if (lastSavedProgress > 0f) saveProgress(lastSavedProgress)
+        if (lastSavedProgress > 0f) saveProgress(lastSavedProgress, positionOnly = lastSavePositionOnly.takeIf { it })
     }
 
     // A debounced save still waiting for an earlier chapter (kept through a separator toggle) lands
     // before it is cancelled; the current chapter's own progress goes through the normal path.
     private fun flushRetainedSave() {
-        val (page, progress) = pendingSave ?: return
+        val (page, progress, positionOnly) = pendingSave ?: return
         pendingSave = null
-        if (page !== currentPage) saveProgress(progress, page)
+        if (page !== currentPage) saveProgress(progress, page, positionOnly)
     }
 
-    private fun saveProgress(progress: Float, target: ReaderPage? = currentPage) {
+    // While narration reads this chapter, its end, not a highlight scroll, completes it.
+    private fun isNarrated(page: ReaderPage): Boolean =
+        narration.sessionActive && narration.requestedChapterId == page.chapter.chapter.id
+
+    private fun saveProgress(
+        progress: Float,
+        target: ReaderPage? = currentPage,
+        positionOnly: Boolean? = null,
+    ) {
         target?.let { page ->
             val progressValue = (progress * 100f).roundToInt().coerceIn(0, 100)
-            // While narration reads this chapter, its end, not a highlight scroll, completes it.
-            val narrated = narration.sessionActive && narration.requestedChapterId == page.chapter.chapter.id
-            activity.saveNovelProgress(page, progressValue, markRead = !narrated)
+            activity.saveNovelProgress(page, progressValue, markRead = !(positionOnly ?: isNarrated(page)))
             logcat(LogPriority.DEBUG) { "NovelViewer: Saving progress $progressValue% for chapter" }
         }
     }
@@ -531,6 +542,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         if (textHeight <= 0 || textHeight > scrollView.height) return
 
         lastSavedProgress = 1f
+        lastSavePositionOnly = false
         saveProgress(1f)
         activity.onNovelProgressChanged(1f)
 
@@ -575,6 +587,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
 
         val initialProgress = if (newIndex > oldIndex) 0f else 1f
         lastSavedProgress = initialProgress
+        lastSavePositionOnly = false
         awaitingFirstScrollSample = true
         chapterEntryTime = now
 
@@ -1410,12 +1423,19 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                     ?.let(NovelProgress::progressToPercent)
                     ?: ((endOffset + 1) * 100 / textLength)
             }.coerceIn(0, 100)
+            // The resume position reaches 100% a viewport before the text ends, so the read decision uses text coverage.
+            val coveredPercent = if (endOffset == null || textLength <= 0) 100 else (endOffset + 1) * 100 / textLength
             if (currentPage?.chapter === endedPage.chapter) {
                 progressSaveJob?.cancel()
                 pendingSave = null
                 lastSavedProgress = percent / 100f
+                lastSavePositionOnly = false
             }
-            activity.saveNovelProgress(endedPage, percent)
+            activity.saveNovelProgress(
+                endedPage,
+                percent,
+                markRead = coveredPercent >= preferences.novelMarkAsReadThreshold.get(),
+            )
         }
         if (!preferences.novelTtsAutoNextChapter.get()) {
             narration.stop()
@@ -1480,7 +1500,14 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         preferences.novelNarrationPreferred.set(preferred)
         if (wasActive) {
             val loaded = location?.let { (id, _) -> loadedChapters.firstOrNull { it.chapter.chapter.id == id } }
-            if (location != null && loaded != null) startReadingAt(loaded, location.second) else startTts()
+            val textLength = loaded?.block?.fullText?.length ?: 0
+            when {
+                location == null || loaded == null -> startTts()
+                // A chapter narration finished continues with the loaded next one, or stays stopped.
+                textLength > 0 && location.second >= textLength ->
+                    loadedChapters.getOrNull(loadedChapters.indexOf(loaded) + 1)?.let { startReadingAt(it, 0) }
+                else -> startReadingAt(loaded, location.second)
+            }
         }
         return preferred
     }
@@ -2035,7 +2062,9 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         // Flush synchronously, cancel the debounce first so scope.cancel() can't drop a pending save.
         progressSaveJob?.cancel()
         flushRetainedSave()
-        if (lastSavedProgress > 0f && !awaitingFirstScrollSample) saveProgress(lastSavedProgress)
+        if (lastSavedProgress > 0f && !awaitingFirstScrollSample) {
+            saveProgress(lastSavedProgress, positionOnly = lastSavePositionOnly.takeIf { it })
+        }
 
         ttsController.destroy()
         narration.release()
@@ -2406,7 +2435,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val maxChapters = 3
         while (loadedChapters.size > maxChapters && currentChapterIndex > 0) {
             val toRemove = loadedChapters.first()
-            if (narration.sessionActive && toRemove.chapter.chapter.id == narration.requestedChapterId) break
+            if (narration.sessionActive && toRemove.chapter.chapter.id == narration.requestedChapterId) {
+                // Playing or handing off keeps the chapter; a paused session left behind ends so the queue stays bounded.
+                if (!narration.paused || pendingNarrationChapterId != null || narrationHandoffJob != null) break
+                narration.stop()
+            }
             var removedHeight = toRemove.headerView.height + toRemove.block.container.height
 
             toRemove.separatorView?.let { sep ->
@@ -2611,8 +2644,16 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 startNarration(loaded, offset)
             } else {
                 loaded.block.container.doOnLayout {
-                    if (pending.generation == ttsStartGeneration && pending.pauses == pauseGeneration) {
-                        startTtsFromPoint(pending.point)
+                    if (pending.generation != ttsStartGeneration || pending.pauses != pauseGeneration) {
+                        return@doOnLayout
+                    }
+                    val point = pending.point
+                    if (point != null) {
+                        startTtsFromPoint(point)
+                    } else {
+                        // The recorded chapter, not the current page, which a scroll may have moved meanwhile.
+                        val offset = locateText(loaded, scrollView.scrollY, null)?.second ?: 0
+                        startReadingAt(loaded, offset, fromViewport = true)
                     }
                 }
             }

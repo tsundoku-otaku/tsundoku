@@ -104,7 +104,8 @@ class EpubWriter(
                 }
             }
 
-            val narrationClass = chapters.firstNotNullOfOrNull { it.narration?.activeClass }
+            // Written first so the chapter CSS uses the class the OPF declares, from the narration that survived.
+            val overlays = writeNarration(zip, chapters)
             chapters.forEachIndexed { index, chapter ->
                 writeChapter(
                     zip,
@@ -112,11 +113,9 @@ class EpubWriter(
                     chapter,
                     includeCustomCss = cssBody != null,
                     includeCustomJs = jsBody != null,
-                    narrationClass = narrationClass?.takeIf { chapter.narration != null },
+                    narrationClass = overlays.activeClass?.takeIf { index in overlays.chapterSmil },
                 )
             }
-
-            val overlays = writeNarration(zip, chapters)
 
             writeNavDocument(zip, chapters)
             writeNcxDocument(zip, metadata, chapters, bookId)
@@ -436,6 +435,7 @@ $spineItems
         val chapterSmil: Map<Int, String>,
         val audioFiles: List<AudioOutput>,
         val metadata: String,
+        val activeClass: String?,
     )
 
     /** Writes SMIL documents and audio files for chapters that carry [Chapter.narration]. */
@@ -541,7 +541,7 @@ $smilBody        </seq>
             }
         }.trimEnd()
 
-        return NarrationOutput(chapterSmil, audioNames.values.toList(), metadata)
+        return NarrationOutput(chapterSmil, audioNames.values.toList(), metadata, activeClass)
     }
 
     /** Audio is already compressed, so it is deflated at level 0. */

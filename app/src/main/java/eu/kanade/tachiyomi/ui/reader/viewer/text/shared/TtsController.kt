@@ -98,6 +98,13 @@ class TtsController(
 
     @Volatile private var spokenRangeStart = 0
 
+    // The range start reached in the resume chunk when paused, for engines that report ranges.
+    private var pausedSpokenStart = 0
+    private var pausedSpokenChunk = -1
+
+    private fun utteranceRequest(utteranceId: String?): Int? =
+        utteranceId?.removePrefix("tts_utterance_")?.substringBefore('_')?.toIntOrNull()
+
     private fun currentUtteranceChunk(utteranceId: String?): Int? {
         val parts = utteranceId?.removePrefix("tts_utterance_")?.split('_') ?: return null
         if (parts.size != 2 || parts[0].toIntOrNull() != speakRequest) return null
@@ -136,11 +143,12 @@ class TtsController(
                 val finishedIndex = currentUtteranceChunk(utteranceId) ?: return
                 val isLastChunk = finishedIndex >= ttsChunks.size - 1
                 if (isLastChunk && isTtsAutoPlay && preferences.novelTtsAutoNextChapter.get()) {
-                    val request = speakRequest
+                    // The validated utterance's own request, since a pause can bump speakRequest meanwhile.
+                    val request = utteranceRequest(utteranceId)
                     callbacks.runOnUiThread {
                         scope.launch {
                             delay(LAST_CHUNK_DONE_DELAY_MS)
-                            if (request == speakRequest && isTtsAutoPlay && !isSpeaking()) {
+                            if (request == speakRequest && isTtsAutoPlay && !ttsPaused && !isSpeaking()) {
                                 callbacks.onLastChunkDone()
                             }
                         }
@@ -261,6 +269,8 @@ class TtsController(
         if (ttsInitialized && tts?.isSpeaking == true) {
             ttsPaused = true
             ttsResumeChunkIndex = ttsCurrentChunkIndex
+            pausedSpokenChunk = spokenRangeChunk
+            pausedSpokenStart = spokenRangeStart
             speakRequest++
             tts?.stop()
         }
@@ -338,7 +348,11 @@ class TtsController(
         if (ttsChunks.isEmpty()) return null
         val current = (if (ttsPaused) ttsResumeChunkIndex else ttsCurrentChunkIndex).coerceIn(0, ttsChunks.size - 1)
         val cut = if (current == cutChunkIndex) cutChunkOffset else 0
-        val spoken = if (!ttsPaused && current == spokenRangeChunk) spokenRangeStart else 0
+        val spoken = when {
+            ttsPaused -> if (current == pausedSpokenChunk) pausedSpokenStart else 0
+            current == spokenRangeChunk -> spokenRangeStart
+            else -> 0
+        }
         return ttsChunkStartOffsets.getOrNull(current)?.plus(cut + spoken)
     }
 

@@ -945,8 +945,10 @@ class ReaderViewModel @JvmOverloads constructor(
                 val clampedProgress = progressPercentage.coerceIn(0, 100)
                 val currentProgress = selectedChapter.chapter.last_page_read
 
-                // Skip save if progress hasn't changed at all
-                if (clampedProgress == currentProgress) return@withLock
+                // Skip save if progress hasn't changed and there is no read state to complete
+                if (clampedProgress == currentProgress && (!markRead || selectedChapter.chapter.read)) {
+                    return@withLock
+                }
 
                 // Reject large backward jumps, including spurious 0% reports that fire during
                 // relayout/recreation (e.g. orientation lock). A 0 used to be exempted here,

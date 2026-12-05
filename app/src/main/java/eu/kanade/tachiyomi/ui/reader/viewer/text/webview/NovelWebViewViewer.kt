@@ -340,6 +340,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var contentJob: Job? = null
     private var appendJob: Job? = null
     private var narrationAppendJob: Job? = null
+
+    // Bumped by every explicit narration start, so a handoff begun before it does not replace that playback.
+    private var narrationStartGeneration = 0
     private var narrationHandoffLoadJob: Job? = null
     private var lastTouchUpUptime = 0L
     private var attachListener: View.OnAttachStateChangeListener? = null
@@ -2510,6 +2513,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun handoffNarrationToAppendedChapter() {
         val endedId = narration.boundChapterId
         val stopGeneration = ttsStopGeneration
+        val startGeneration = narrationStartGeneration
         narrationAppendJob?.cancel()
         narrationAppendJob = scope.launch {
             withTimeoutOrNull(30_000L) {
@@ -2528,7 +2532,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     }
                 }
             }
-            if (stopGeneration != ttsStopGeneration || !narration.sessionActive || narration.boundChapterId != endedId) {
+            if (stopGeneration != ttsStopGeneration || startGeneration != narrationStartGeneration ||
+                !narration.sessionActive || narration.boundChapterId != endedId
+            ) {
                 return@launch
             }
             val endedIndex = loadedChapters.indexOfFirst { it.chapter.id == endedId }
@@ -3950,6 +3956,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun stopTtsForNarration() {
         ttsPointStartGeneration++
+        narrationStartGeneration++
         pendingTtsAutoStartOnLoad = false
         pendingTtsPoint = null
         pendingTtsParagraph = null
@@ -3969,8 +3976,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     fun startTts() {
         clearPendingTtsResume()
-        if (awaitNarrationLookup(retry = ::startTts)) return
+        // Claimed before the lookup wait, so an older drop's callback can't replace this Play.
         ttsPointStartGeneration++
+        if (awaitNarrationLookup(retry = ::startTts)) return
         if (narration.useNarration) {
             stopTtsForNarration()
             narration.play()

@@ -181,10 +181,11 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val mediaTypes = getManifestMediaTypes()
         val names = entryNames()
         // Without any playable audio in the archive, no overlay needs to be parsed.
+        // An untyped entry without an extension (such as mimetype) is not taken for audio.
         val hasAudio = names.any { name ->
             val type = mediaTypes[name]
             isSupportedNarrationAudio(name, type) &&
-                (type?.startsWith("audio/") ?: ('.' in name.substringAfterLast('/')))
+                (type?.startsWith("audio/") == true || '.' in name.substringAfterLast('/'))
         }
         if (!hasAudio) return false
         // Bounds the preview's work on a book whose overlays never reach its audio.
@@ -518,10 +519,17 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 if (imageSrc.isBlank()) return@forEach
 
                 val imgElement = Element("img")
-                svg.id().ifEmpty { svgImage.id() }.takeIf { it.isNotEmpty() }?.let { imgElement.attr("id", it) }
+                val svgId = svg.id()
+                val imageId = svgImage.id()
+                imageId.ifEmpty { svgId }.takeIf { it.isNotEmpty() }?.let { imgElement.attr("id", it) }
                 imgElement.attr("src", imageSrc)
                 imgElement.attr("style", "max-width:100%;height:auto;")
-                svg.replaceWith(imgElement)
+                // Overlay pars may target either id, so differing ones both survive.
+                if (svgId.isNotEmpty() && imageId.isNotEmpty() && svgId != imageId) {
+                    svg.replaceWith(Element("span").attr("id", svgId).appendChild(imgElement))
+                } else {
+                    svg.replaceWith(imgElement)
+                }
             }
 
             document.select("img, image").forEach { img ->
