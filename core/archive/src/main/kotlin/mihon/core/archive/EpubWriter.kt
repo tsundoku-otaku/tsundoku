@@ -247,9 +247,15 @@ class EpubWriter(
             }
 
             if (img != null) {
-                if (img.id().isEmpty() && picture.id().isNotEmpty()) img.attr("id", picture.id())
+                val pictureId = picture.id()
+                if (img.id().isEmpty() && pictureId.isNotEmpty()) img.attr("id", pictureId)
                 picture.select("source").remove()
-                picture.replaceWith(img)
+                // Overlay pars may target either id, so differing ones both survive.
+                if (pictureId.isNotEmpty() && img.id() != pictureId) {
+                    picture.replaceWith(doc.createElement("span").attr("id", pictureId).appendChild(img))
+                } else {
+                    picture.replaceWith(img)
+                }
             } else {
                 picture.remove()
             }

@@ -4085,6 +4085,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         activity.cancelHandoffNavigation()
         narrationHandoffLoadJob?.cancel()
         narrationHandoffLoadJob = null
+        // A narration handoff still appending the next chapter ends with the playback.
+        narrationAppendJob?.cancel()
+        narrationAppendJob = null
         if (narration.sessionActive) narration.stop()
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): stopTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
