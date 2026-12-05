@@ -480,7 +480,7 @@ class ReaderActivity : BaseActivity() {
 
         // Reader menu bars are transient overlays, so reserving layout for them would churn the
         // WebView size on every toggle. Report their measured heights (system bars included) to the
-        // page as --tsundoku-safe-top/bottom + menuVisible. Read only inside snapshotFlow with
+        // page as CSS_VAR_SAFE_TOP/BOTTOM + menuVisible. Read only inside snapshotFlow with
         // remembered callbacks so scroll-driven recompositions stay off the per-frame path.
         val menuTopBarPx = remember { mutableIntStateOf(0) }
         val menuBottomBarPx = remember { mutableIntStateOf(0) }
@@ -2042,7 +2042,7 @@ class ReaderActivity : BaseActivity() {
         if (isPagedActive(state)) state.novelPageCount else 0
 
     // Called right before a paged-mode chapter switch starts: the new chapter's page info only
-    // arrives later (async, once __tdPagedRestoreRatio finishes), so without this the status bar
+    // arrives later (async, once JS_PAGED_RESTORE_RATIO finishes), so without this the status bar
     // would keep showing the outgoing chapter's page index/count in the meantime.
     private fun resetNovelPageInfoIfPaged() {
         if (isPagedActive(viewModel.state.value)) {

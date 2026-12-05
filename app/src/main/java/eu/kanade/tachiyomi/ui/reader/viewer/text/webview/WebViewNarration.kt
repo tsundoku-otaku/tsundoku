@@ -204,7 +204,7 @@ internal class WebViewNarration(
         endSession()
         clearPage()
         evaluateJs(
-            "window.__tsundokuNarration && window.__tsundokuNarration.setState(" +
+            "window.__tdNarration && window.__tdNarration.setState(" +
                 "{ available: false, playing: false, parId: null, position: 0, duration: 0 });",
         )
         onSessionChanged()
@@ -213,9 +213,9 @@ internal class WebViewNarration(
     // Appended chapters share the document, so the previous binding's mark and state must not linger.
     private fun clearPage() {
         setPlaybackClass(false)
-        evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
+        evaluateJs("window.__tdNarration && window.__tdNarration.clear();")
         evaluateJs(
-            "window.__tsundokuNarration && window.__tsundokuNarration.setState(" +
+            "window.__tdNarration && window.__tdNarration.setState(" +
                 "{ available: false, playing: false, parId: null, position: 0, duration: 0 });",
         )
     }
@@ -276,9 +276,9 @@ internal class WebViewNarration(
         endSession()
         setPlaybackClass(false)
         controller?.seekToPar(0)
-        evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
+        evaluateJs("window.__tdNarration && window.__tdNarration.clear();")
         evaluateJs(
-            "window.__tsundokuNarration && window.__tsundokuNarration.setState({ playing: false, parId: null, position: 0 });",
+            "window.__tdNarration && window.__tdNarration.setState({ playing: false, parId: null, position: 0 });",
         )
     }
 
@@ -358,10 +358,10 @@ internal class WebViewNarration(
             resumePar = parIndex
             // Idle narration marks nothing; a stop during loading must not bring the mark back.
             if (sessionActive && !preferences.novelTtsEnableHighlight.get()) {
-                evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
+                evaluateJs("window.__tdNarration && window.__tdNarration.clear();")
             } else if (sessionActive) {
                 evaluateJs(
-                    "window.__tsundokuNarration && window.__tsundokuNarration.setActive(" +
+                    "window.__tdNarration && window.__tdNarration.setActive(" +
                         "${JSONObject.quote(par.fragmentId)}, ${JSONObject.quote(activeClass)}, " +
                         "${preferences.novelTtsKeepHighlightInView.get()}, ${boundChapterId ?: "null"});",
                 )
@@ -398,8 +398,8 @@ internal class WebViewNarration(
             context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
             endSession()
             setPlaybackClass(false)
-            evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.clear();")
-            evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.setState({ playing: false, parId: null });")
+            evaluateJs("window.__tdNarration && window.__tdNarration.clear();")
+            evaluateJs("window.__tdNarration && window.__tdNarration.setState({ playing: false, parId: null });")
         }
     }
 
@@ -427,7 +427,7 @@ internal class WebViewNarration(
             rate?.let { add("rate: $it") }
         }
         if (fields.isEmpty()) return
-        evaluateJs("window.__tsundokuNarration && window.__tsundokuNarration.setState({ ${fields.joinToString(", ")} });")
+        evaluateJs("window.__tdNarration && window.__tdNarration.setState({ ${fields.joinToString(", ")} });")
     }
 
     private companion object {

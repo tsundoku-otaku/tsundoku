@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 import android.content.Context
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ErrorFormatter
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ID_INLINE_ERROR
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ID_INLINE_LOADING
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -189,8 +191,6 @@ internal class NovelWebViewInlineFeedback(
         .replace("\n", "\\n")
 
     companion object {
-        const val ID_INLINE_LOADING = "inline-loading"
-        const val ID_INLINE_ERROR = "inline-error"
         private const val AUTO_DISMISS_MS = 8_000L
     }
 }

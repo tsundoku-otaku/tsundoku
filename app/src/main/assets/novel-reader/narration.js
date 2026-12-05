@@ -29,11 +29,11 @@
     };
     T.actions.setNarrationRate = function (rate) { send('rate', rate); };
 
-    if (window.__tsundokuNarration) return;
+    if (window.__tdNarration) return;
 
     var state = { el: null, added: [], styles: {} };
     // Also set on the narrated element: the reader theme clears paragraph backgrounds except under this class.
-    var MARK = 'tsundoku-narration-active';
+    var MARK = 'td-narration-active';
 
     function ensureStyle(cls) {
         var key = 'c:' + cls;
@@ -57,7 +57,7 @@
 
     function chapterRoot(chapterId) {
         if (chapterId == null) return document.body;
-        return document.querySelector('tsundoku-chapter[data-chapter-id="' + chapterId + '"]');
+        return document.querySelector('td-chapter[data-chapter-id="' + chapterId + '"]');
     }
 
     // Appended chapters share the document, so an id is looked up inside its chapter's element.
@@ -69,7 +69,7 @@
         return root.querySelector('#' + CSS.escape(id)) || root.querySelector('#' + CSS.escape(id.toLowerCase()));
     }
 
-    window.__tsundokuNarration = {
+    window.__tdNarration = {
         // Marks the element with [id] as narrated, or the whole chapter for a par without a fragment.
         setActive: function (id, cls, keepInView, chapterId) {
             clear();
