@@ -116,7 +116,8 @@ internal class WebViewNarration(
     /** Looks up the overlay of the freshly rendered chapter. Disabled when the content pipeline rewrites text. */
     fun onChapterReady(chapterUrl: String?, chapterId: Long?, narrationBlocked: Boolean) {
         // The chapter that just ended reloading must not consume the handoff and play again from its start.
-        if (autoPlayOnReady && chapterId != null && chapterId == armedAfterChapterId) {
+        val reloadOfEnded = autoPlayOnReady && chapterId != null && chapterId == armedAfterChapterId
+        if (reloadOfEnded) {
             val successorUrl = boundChapterUrl
             val successorId = boundChapterId
             // A successor already bound keeps the handoff, looked up again for the reloaded document.
@@ -124,7 +125,7 @@ internal class WebViewNarration(
                 onChapterReady(successorUrl, successorId, narrationBlocked)
                 return
             }
-            autoPlayOnReady = false
+            // Before the successor is bound, the ended chapter is bound idle and the handoff stays armed for it.
         }
         val token = ++lookupToken
         lookupFailed = false
@@ -189,8 +190,8 @@ internal class WebViewNarration(
             resumePar?.let { index -> pars.getOrNull(index)?.let { callbacks.onParChanged(index, it) } }
             onSessionChanged()
 
-            val startNow = (autoPlayOnReady || sessionActive) && wantsToPlay
-            autoPlayOnReady = false
+            val startNow = !reloadOfEnded && (autoPlayOnReady || sessionActive) && wantsToPlay
+            if (!reloadOfEnded) autoPlayOnReady = false
             if (startNow) play()
             finishLookup()
         }
@@ -321,9 +322,16 @@ internal class WebViewNarration(
     /** Whether [chapterId] at [par] is the result of an explicit seek whose checkpoint is not saved yet. */
     fun isSeekTarget(chapterId: Long, par: Int): Boolean = seekTarget == (chapterId to par)
 
-    /** True once for the checkpoint an explicit seek produced, which is saved even when it moves far back. */
-    fun takeUserSeek(chapterId: Long, par: Int): Boolean =
-        isSeekTarget(chapterId, par).also { if (it) seekTarget = null }
+    /**
+     * True once for the first checkpoint of [chapterId] saved after an explicit seek, which may move far back.
+     * Playback can move past the seek target before its save lands, so any par of that chapter consumes it.
+     */
+    fun takeUserSeek(chapterId: Long): Boolean =
+        (seekTarget?.first == chapterId).also { if (it) seekTarget = null }
+
+    fun dropSeekGrant() {
+        seekTarget = null
+    }
 
     fun seekToIndex(index: Int) {
         val narrationController = controller

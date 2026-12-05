@@ -1803,7 +1803,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun saveNarrationProgress() {
-        if (!narration.sessionActive || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        if (!narration.sessionActive) return
+        if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            // The scroll bridge saves foreground positions; a foreground seek must not widen a later background save.
+            narration.dropSeekGrant()
+            return
+        }
         val chapterId = narration.boundChapterId ?: return
         val par = narration.knownPar ?: return
         if (narration.overlayParCount <= 0) return
@@ -1827,7 +1832,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
-            val allowance = if (narration.takeUserSeek(chapterId, par)) 100 else 10
+            val allowance = if (narration.takeUserSeek(chapterId)) 100 else 10
             activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio), allowance)
         }
     }
