@@ -71,8 +71,6 @@ internal class WebViewNarration(
 
     private val position: Int? get() = controller?.currentPar?.takeIf { it >= 0 } ?: resumePar
 
-    val lastFragmentId: String? get() = pars.lastOrNull()?.fragmentId
-
     val overlayParCount: Int get() = pars.size
 
     val awaitingLookup: Boolean get() = lookupPending && afterLookup != null

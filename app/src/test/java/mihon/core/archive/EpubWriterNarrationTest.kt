@@ -235,7 +235,8 @@ class EpubWriterNarrationTest {
         val opf = entries.getValue("OEBPS/content.opf").decodeToString()
         assertTrue("""<meta property="media:duration">0:00:02.000</meta>""" in opf)
         assertTrue("""clipEnd="0:00:03.000"""" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
-        assertTrue(xml(entries.getValue("OEBPS/content.opf")).select("manifest > item").any { it.attr("media-type") == "audio/ogg" })
+        val mediaTypes = xml(entries.getValue("OEBPS/content.opf")).select("manifest > item").map { it.attr("media-type") }
+        assertTrue("audio/ogg; codecs=opus" in mediaTypes)
     }
 
     @Test

@@ -636,7 +636,9 @@ $smilBody        </seq>
             "mp3" -> "audio/mpeg"
             "m4a", "mp4" -> "audio/mp4"
             "aac" -> "audio/aac"
-            "ogg", "oga", "opus" -> "audio/ogg"
+            // The codecs parameter lets a later import tell opus from vorbis.
+            "opus" -> "audio/ogg; codecs=opus"
+            "ogg", "oga" -> "audio/ogg"
             "wav" -> "audio/wav"
             else -> "audio/mpeg"
         }

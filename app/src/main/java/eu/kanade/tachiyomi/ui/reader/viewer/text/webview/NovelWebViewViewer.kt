@@ -194,19 +194,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
         """
 
-        const val FRAGMENT_TEXT_FRACTION_JS = """
-            function(id, chapterId, atEnd) {
-                var el = ($NARRATION_FRAGMENT_JS)(id, chapterId);
-                var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]') || document.body;
-                var total = root ? root.textContent.length : 0;
-                if (!el || !total) return null;
-                var range = document.createRange();
-                range.setStart(root, 0);
-                if (atEnd) range.setEndAfter(el); else range.setEndBefore(el);
-                return Math.min(1, range.toString().length / total);
-            }
-        """
-
         const val NARRATION_SCROLL_RATIO_JS = """
             function(id, chapterId, paged) {
                 var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]');
@@ -1725,17 +1712,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private var lastPersistedPercent = -1
 
-    // The chapter narration was reading when lastSavedProgress was sampled, so a later flush keeps it position-only.
-    private var positionOnlyChapterId: Long? = null
-
-    private fun isNarrated(page: ReaderPage?): Boolean =
-        page != null && narration.sessionActive && narration.boundChapterId == page.chapter.chapter.id
-
-    private fun recordProgressSample(progress: Float) {
-        lastSavedProgress = progress
-        positionOnlyChapterId = currentPage?.takeIf(::isNarrated)?.chapter?.chapter?.id
-    }
-
     private fun saveProgress() {
         currentPage?.let { page ->
             val progressValue = NovelProgress.progressToPercent(lastSavedProgress)
@@ -1756,9 +1732,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             } else {
                 10
             }
-            // While narration reads this chapter, its end, not a highlight page turn, completes it.
-            val narrated = isNarrated(page) || positionOnlyChapterId == page.chapter.chapter.id
-            activity.saveNovelProgress(page, progressValue, backwardJumpAllowance, markRead = !narrated)
+            activity.saveNovelProgress(page, progressValue, backwardJumpAllowance)
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: Saving progress $progressValue%" }
         }
     }
@@ -1810,10 +1784,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             // Narration moves back only on a deliberate seek or step, so its position is kept even then.
             activity.saveNovelProgress(
                 page,
-                // Below 100 until the chapter end, which saves the finished position.
-                NovelProgress.progressToPercent(ratio).coerceAtMost(99),
+                NovelProgress.progressToPercent(ratio),
                 backwardJumpAllowancePercent = 100,
-                markRead = false,
             )
         }
     }
@@ -2501,35 +2473,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun handoffNarrationToNextChapter() {
         val endedId = narration.boundChapterId
-        val lastFragment = narration.lastFragmentId
         narrationSaveSeq++
-        val page = endedId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }?.pages?.firstOrNull()
-        // The read decision follows the share of text narrated, separately from the saved position.
-        if (page == null || lastFragment.isNullOrEmpty()) {
-            page?.let { activity.saveNovelProgress(it, 100, markRead = false, completed = true) }
-            continueNarrationHandoff()
-            return
+        endedId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }?.pages?.firstOrNull()?.let { page ->
+            activity.saveNovelProgress(page, 100)
         }
-        val startGeneration = narrationStartGeneration
-        // Measured before the handoff can replace the document that holds the ended chapter.
-        val fractionJs = "($FRAGMENT_TEXT_FRACTION_JS)(${JSONObject.quote(lastFragment)}, $endedId, true);"
-        evaluateJavascriptSafe(fractionJs) { raw ->
-            unescapeJsResult(raw).toFloatOrNull()?.let { fraction ->
-                val percent = (fraction * 100).toInt().coerceIn(0, 100)
-                activity.saveNovelProgress(
-                    page,
-                    percent,
-                    markRead = false,
-                    completed = percent >= preferences.novelMarkAsReadThreshold.get(),
-                )
-            }
-            if (startGeneration != narrationStartGeneration || !narration.sessionActive ||
-                narration.boundChapterId != endedId
-            ) {
-                return@evaluateJavascriptSafe
-            }
-            continueNarrationHandoff()
-        }
+        continueNarrationHandoff()
     }
 
     private fun continueNarrationHandoff() {
@@ -3043,7 +2991,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             activity.runOnUiThread {
                 if (isRestoringScroll) return@runOnUiThread
                 awaitingFirstScrollSample = false
-                recordProgressSample(progress)
+                lastSavedProgress = progress
                 if (NovelProgress.progressToPercent(progress) == lastPersistedPercent) return@runOnUiThread
                 saveProgress()
             }
@@ -3057,7 +3005,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 // nor let it clobber lastSavedProgress with a stale in-flight value.
                 if (System.currentTimeMillis() - lastUserSeekAt < SEEK_ECHO_SUPPRESS_MS) return@runOnUiThread
                 awaitingFirstScrollSample = false
-                recordProgressSample(progress)
+                lastSavedProgress = progress
                 activity.onNovelProgressChanged(progress)
             }
         }
@@ -3082,8 +3030,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     NovelProgress.forwardChaptersToMarkRead(oldIndex, chapterIndex, loadedChapters.size)
                         .forEach { idx ->
                             loadedChapters.getOrNull(idx)?.pages?.firstOrNull()?.let { page ->
-                                // A chapter narration is reading is completed by its end, not by scrolling past it.
-                                activity.saveNovelProgress(page, 100, markRead = !isNarrated(page))
+                                activity.saveNovelProgress(page, 100)
                                 logcat(LogPriority.DEBUG) {
                                     "NovelWebViewViewer: Marking chapter index $idx as 100% (moved forward)"
                                 }
@@ -3188,7 +3135,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         @JavascriptInterface
         fun markChapterAsShort() {
             activity.runOnUiThread {
-                recordProgressSample(1f)
+                lastSavedProgress = 1f
                 saveProgress()
                 activity.onNovelProgressChanged(1f)
                 logcat(LogPriority.DEBUG) { "NovelWebViewViewer: Chapter marked as short (fits in viewport)" }
