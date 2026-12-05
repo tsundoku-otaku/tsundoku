@@ -57,6 +57,8 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsTextUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ATTR_DATA_EDITABLE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ATTR_DATA_PLAIN_TEXT
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_DIVIDER_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_ID_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_NUMBER_ATTR
@@ -64,9 +66,34 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TAG_NAME
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TITLE_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_URL_ATTR
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_TTS_HIGHLIGHT_BG
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_TTS_HIGHLIGHT_TEXT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_CURRENT_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_HIGHLIGHT_ALL
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_HIGHLIGHT_CURRENT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_MATCH_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_STYLE_ID
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ID_EDIT_MODE_STYLE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_AUTO_SCROLL
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_FIND
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_FIND_STATE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_DRAG_RELEASE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_DRAG_TO
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_GO_TO_ELEMENT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_RELEASE_EDGE_TRANSITION
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_REPAGINATE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_RESTORE_RATIO
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_SET_SUSPENDED
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_TTS_STATE
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_BOUNDARIES_KEY
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_OUTLINE_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_STYLE_ID
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_UNDERLINE_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.unescapeJsResult
 import eu.kanade.tachiyomi.util.system.openInBrowser
@@ -98,8 +125,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private companion object {
         const val REMEMBER_MENU_ITEM_ID = 0xBEEF // arbitrary unique ID
-        const val ATTR_DATA_EDITABLE = "data-tsundoku-editable"
-        const val ID_EDIT_MODE_STYLE = "edit-mode-style"
         const val SEEK_ECHO_SUPPRESS_MS = 350L
         const val AUTO_SCROLL_START_VERIFY_MS = 400L
         const val AUTO_SCROLL_MAX_START_ATTEMPTS = 3
@@ -256,7 +281,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     // Reader-chrome obstruction pushed from ReaderActivity: the transient reader menu bars (shown
     // only with the menu) plus system bars. The novel status bar is NOT here - it gets real layout
-    // space via viewer_container padding. Exposed as --tsundoku-safe-top/bottom +
+    // space via viewer_container padding. Exposed as CSS_VAR_SAFE_TOP/BOTTOM +
     // Tsundoku.runtime.menuVisible so fixed elements clear the menu. Re-applied on each fresh-DOM load.
     // Menu visibility itself isn't cached here -- pushReaderChrome() reads it live off the ViewModel
     // so a DOM reload can't race a stale value against buildTsundokuScript()'s live read of the same
@@ -494,25 +519,25 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         val jsCode = """
             (function() {
-                var state = window.__tdTtsState || (window.__tdTtsState = {});
+                var state = window.${JS_TTS_STATE} || (window.${JS_TTS_STATE} = {});
                 if (!state.styleEl) {
                     state.styleEl = document.createElement('style');
-                    state.styleEl.id = 'td-tts-highlight-style';
+                    state.styleEl.id = '$TTS_HIGHLIGHT_STYLE_ID';
                     state.styleEl.textContent =
-                        '.td-tts-highlight-bg{background:var(--td-tts-highlight-bg)!important;color:var(--td-tts-highlight-text)!important;border-radius:6px;padding:0 .2em;}' +
-                        '.td-tts-highlight-underline{text-decoration:underline 2px var(--td-tts-highlight-bg)!important;text-underline-offset:0.2em;}' +
-                        '.td-tts-highlight-outline{outline:2px solid var(--td-tts-highlight-bg)!important;outline-offset:2px;border-radius:8px;padding:0 .2em;}' +
-                        '$CHAPTER_TAG_NAME:has(.td-tts-highlight-outline){contain:layout style;}' ;
+                        '.$TTS_HIGHLIGHT_BG_CLASS{background:var($CSS_VAR_TTS_HIGHLIGHT_BG)!important;color:var($CSS_VAR_TTS_HIGHLIGHT_TEXT)!important;border-radius:6px;padding:0 .2em;}' +
+                        '.$TTS_HIGHLIGHT_UNDERLINE_CLASS{text-decoration:underline 2px var($CSS_VAR_TTS_HIGHLIGHT_BG)!important;text-underline-offset:0.2em;}' +
+                        '.$TTS_HIGHLIGHT_OUTLINE_CLASS{outline:2px solid var($CSS_VAR_TTS_HIGHLIGHT_BG)!important;outline-offset:2px;border-radius:8px;padding:0 .2em;}' +
+                        '$CHAPTER_TAG_NAME:has(.$TTS_HIGHLIGHT_OUTLINE_CLASS){contain:layout style;}' ;
                     document.head.appendChild(state.styleEl);
                 }
 
-                document.documentElement.style.setProperty('--td-tts-highlight-bg', '$highlightColor');
-                document.documentElement.style.setProperty('--td-tts-highlight-text', '$highlightTextColor');
+                document.documentElement.style.setProperty('$CSS_VAR_TTS_HIGHLIGHT_BG', '$highlightColor');
+                document.documentElement.style.setProperty('$CSS_VAR_TTS_HIGHLIGHT_TEXT', '$highlightTextColor');
 
                 var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
 
                 if (state.currentEl) {
-                    state.currentEl.classList.remove('td-tts-highlight-bg', 'td-tts-highlight-underline', 'td-tts-highlight-outline');
+                    state.currentEl.classList.remove('$TTS_HIGHLIGHT_BG_CLASS', '$TTS_HIGHLIGHT_UNDERLINE_CLASS', '$TTS_HIGHLIGHT_OUTLINE_CLASS');
                 }
 
                 var targetIndex = Math.min(Math.max($paragraphIndex, 0), Math.max(paragraphs.length - 1, 0));
@@ -524,11 +549,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
                 var style = $highlightStyle;
                 if (style === 'underline') {
-                    target.classList.add('td-tts-highlight-underline');
+                    target.classList.add('$TTS_HIGHLIGHT_UNDERLINE_CLASS');
                 } else if (style === 'outline') {
-                    target.classList.add('td-tts-highlight-outline');
+                    target.classList.add('$TTS_HIGHLIGHT_OUTLINE_CLASS');
                 } else {
-                    target.classList.add('td-tts-highlight-bg');
+                    target.classList.add('$TTS_HIGHLIGHT_BG_CLASS');
                 }
 
                 state.currentEl = target;
@@ -536,8 +561,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     var pagedActive = window.$TSUNDOKU_OBJECT_NAME &&
                         window.$TSUNDOKU_OBJECT_NAME.runtime &&
                         window.$TSUNDOKU_OBJECT_NAME.runtime.pagingEnabled;
-                    if (pagedActive && window.__tdPagedGoToElement) {
-                        window.__tdPagedGoToElement(target);
+                    if (pagedActive && window.${JS_PAGED_GO_TO_ELEMENT}) {
+                        window.${JS_PAGED_GO_TO_ELEMENT}(target);
                     } else {
                         target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
                     }
@@ -552,9 +577,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe(
             """
             (function() {
-                var state = window.__tdTtsState;
+                var state = window.${JS_TTS_STATE};
                 if (state && state.currentEl) {
-                    state.currentEl.classList.remove('td-tts-highlight-bg', 'td-tts-highlight-underline', 'td-tts-highlight-outline');
+                    state.currentEl.classList.remove('$TTS_HIGHLIGHT_BG_CLASS', '$TTS_HIGHLIGHT_UNDERLINE_CLASS', '$TTS_HIGHLIGHT_OUTLINE_CLASS');
                     state.currentEl = null;
                 }
             })();
@@ -582,7 +607,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         val chapterId = currentPage?.chapter?.chapter?.id ?: return
-        evaluateJavascriptSafe(findEngineJs(chapterId) + "window.__tdFind.prepare(${quoteForJson(q)});") { result ->
+        evaluateJavascriptSafe(findEngineJs(chapterId) + "window.${JS_FIND}.prepare(${quoteForJson(q)});") { result ->
             if (generation != findRequestGeneration) return@evaluateJavascriptSafe
             val (count, _) = parseFindResult(result)
             if (count > 0) stepFind(1, generation) else activity.onNovelFindResult(0, -1)
@@ -599,7 +624,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe(
             buildString {
                 if (chapterId != null) append(findEngineJs(chapterId))
-                append("if (window.__tdFind) { window.__tdFind.clear(); }")
+                append("if (window.${JS_FIND}) { window.${JS_FIND}.clear(); }")
             },
         )
         activity.onNovelFindResult(0, -1)
@@ -607,7 +632,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun stepFind(dir: Int, generation: Int) {
         val chapterId = currentPage?.chapter?.chapter?.id ?: return
-        evaluateJavascriptSafe(findEngineJs(chapterId) + "window.__tdFind.go($dir);") { result ->
+        evaluateJavascriptSafe(findEngineJs(chapterId) + "window.${JS_FIND}.go($dir);") { result ->
             if (generation != findRequestGeneration) return@evaluateJavascriptSafe
             parseFindResult(result).let { (total, current) ->
                 if (total > 0) activity.onNovelFindResult(total, current)
@@ -629,7 +654,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     /**
      * The find engine, idempotently installed on window. Works against the same paragraph
      * enumeration as the TTS highlight so scrolling behaves identically (paged mode uses
-     * __tdPagedGoToElement; scroll mode uses window.scrollTo).
+     * JS_PAGED_GO_TO_ELEMENT; scroll mode uses window.scrollTo).
      */
     private fun findEngineJs(chapterId: Long): String {
         val tagName = NovelWebViewChapterMeta.CHAPTER_TAG_NAME
@@ -637,11 +662,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         return """
             (function() {
                 var chapterId = '$chapterId';
-                if (window.__tdFind) {
-                    window.__tdFind.setChapter(chapterId);
+                if (window.${JS_FIND}) {
+                    window.${JS_FIND}.setChapter(chapterId);
                     return;
                 }
-                var S = window.__tdFindState || (window.__tdFindState = {
+                var S = window.${JS_FIND_STATE} || (window.${JS_FIND_STATE} = {
                     chapterId: null,
                     matches: [],
                     current: -1,
@@ -653,12 +678,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 function ensureStyle() {
                     if (S.styleEl) { return; }
                     S.styleEl = document.createElement('style');
-                    S.styleEl.id = 'td-find-style';
+                    S.styleEl.id = '$FIND_STYLE_ID';
                     S.styleEl.textContent =
-                        '.td-find-match{background:rgba(255,145,0,.35);border-radius:3px;}' +
-                        '.td-find-current{background:rgba(255,145,0,.95);color:#101010;border-radius:3px;}' +
-                        '::highlight(td-find-all){background-color:rgba(255,145,0,.35);}' +
-                        '::highlight(td-find-current){background-color:rgba(255,145,0,.95);color:#101010;}';
+                        '.$FIND_MATCH_CLASS{background:rgba(255,145,0,.35);border-radius:3px;}' +
+                        '.$FIND_CURRENT_CLASS{background:rgba(255,145,0,.95);color:#101010;border-radius:3px;}' +
+                        '::highlight($FIND_HIGHLIGHT_ALL){background-color:rgba(255,145,0,.35);}' +
+                        '::highlight($FIND_HIGHLIGHT_CURRENT){background-color:rgba(255,145,0,.95);color:#101010;}';
                     document.head.appendChild(S.styleEl);
                 }
 
@@ -747,8 +772,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
                 function clearHighlights() {
                     if (!supportsHighlights()) { return; }
-                    CSS.highlights.delete('td-find-all');
-                    CSS.highlights.delete('td-find-current');
+                    CSS.highlights.delete('$FIND_HIGHLIGHT_ALL');
+                    CSS.highlights.delete('$FIND_HIGHLIGHT_CURRENT');
                 }
 
                 function rangeFor(nodes, offset, len) {
@@ -791,12 +816,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     for (var i = 0; i < S.matches.length; i++) {
                         if (S.matches[i].range) { all.add(S.matches[i].range); }
                     }
-                    CSS.highlights.set('td-find-all', all);
+                    CSS.highlights.set('$FIND_HIGHLIGHT_ALL', all);
                     var current = S.matches[S.current];
                     if (current && current.range) {
                         var cur = new Highlight();
                         cur.add(current.range);
-                        CSS.highlights.set('td-find-current', cur);
+                        CSS.highlights.set('$FIND_HIGHLIGHT_CURRENT', cur);
                     }
                     return true;
                 }
@@ -853,7 +878,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                             if (localEnd < len) { selected.splitText(localEnd); }
                             if (localStart > 0) { selected = selected.splitText(localStart); }
                             var span = document.createElement('span');
-                            span.className = 'td-find-match td-find-current';
+                            span.className = '$FIND_MATCH_CLASS $FIND_CURRENT_CLASS';
                             selected.parentNode.replaceChild(span, selected);
                             span.appendChild(selected);
                             S.spans.push(span);
@@ -866,8 +891,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
                 function scrollToEl(el) {
                     var T = window.$TSUNDOKU_OBJECT_NAME;
-                    if (T && T.runtime && T.runtime.pagingEnabled && window.__tdPagedGoToElement) {
-                        window.__tdPagedGoToElement(el);
+                    if (T && T.runtime && T.runtime.pagingEnabled && window.${JS_PAGED_GO_TO_ELEMENT}) {
+                        window.${JS_PAGED_GO_TO_ELEMENT}(el);
                     } else {
                         el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
                     }
@@ -876,8 +901,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 function scrollToRange(range) {
                     var T = window.$TSUNDOKU_OBJECT_NAME;
                     var el = range.startContainer.parentElement || range.startContainer.parentNode;
-                    if (T && T.runtime && T.runtime.pagingEnabled && window.__tdPagedGoToElement && el) {
-                        window.__tdPagedGoToElement(el);
+                    if (T && T.runtime && T.runtime.pagingEnabled && window.${JS_PAGED_GO_TO_ELEMENT} && el) {
+                        window.${JS_PAGED_GO_TO_ELEMENT}(el);
                         return;
                     }
                     var rect = range.getBoundingClientRect();
@@ -924,7 +949,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     S.current = -1;
                 }
 
-                window.__tdFind = { setChapter: setChapter, prepare: prepare, go: go, clear: clearAll };
+                window.${JS_FIND} = { setChapter: setChapter, prepare: prepare, go: go, clear: clearAll };
             })();
         """.trimIndent()
     }
@@ -1185,7 +1210,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     styler.injectScrollTracking()
                     loadedDocumentIsPaged = isPagedModeActive()
                     if (loadedDocumentIsPaged) styler.injectPagedReader()
-                    // Fresh DOM lost the --tsundoku-safe-* vars and menuVisible flag; re-apply them.
+                    // Fresh DOM lost the CSS_VAR_SAFE_* vars and menuVisible flag; re-apply them.
                     pushReaderChrome()
                     styler.injectFragmentLinks()
                     restoreScrollPosition()
@@ -1339,7 +1364,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 val paged = isPagedModeActive()
                 styler.injectStyles(keepPosition = keepPosition && !paged)
                 if (paged) {
-                    evaluateJavascriptSafe("if (window.__tdPagedRepaginate) window.__tdPagedRepaginate();")
+                    evaluateJavascriptSafe("if (window.${JS_PAGED_REPAGINATE}) window.${JS_PAGED_REPAGINATE}();")
                 }
             },
             onScriptChanged = {
@@ -1415,7 +1440,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
             if (isPagedModeActive()) {
                 evaluateJavascriptSafe(
-                    "if (window.__tdPagedRestoreRatio) window.__tdPagedRestoreRatio($progress, $token);",
+                    "if (window.${JS_PAGED_RESTORE_RATIO}) window.${JS_PAGED_RESTORE_RATIO}($progress, $token);",
                 )
                 webView.postDelayed({ liftRestoreGuard(token) }, 3000)
                 return
@@ -1472,7 +1497,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             activity.onNovelProgressChanged(0f)
             if (isPagedModeActive()) {
                 evaluateJavascriptSafe(
-                    "if (window.__tdPagedRestoreRatio) window.__tdPagedRestoreRatio(0, $token);",
+                    "if (window.${JS_PAGED_RESTORE_RATIO}) window.${JS_PAGED_RESTORE_RATIO}(0, $token);",
                 )
                 webView.postDelayed({ liftRestoreGuard(token) }, 3000)
                 return
@@ -1618,7 +1643,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         // Paged mode never has scroll room (docHeight - viewport is always ~0),
                         // so "short" means "fits on one page" instead. Require p.restored: before
                         // that, pageCount still holds its unmeasured default of 1.
-                        var pd = window.__tdPaged;
+                        var pd = window.${JS_PAGED};
                         return !!(pd && pd.restored && typeof pd.pageCount === 'number' && pd.pageCount <= 1);
                     }
                     var docHeight = Math.max(
@@ -1649,7 +1674,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     resizeObserver.disconnect();
                 }
                 function deadline(remainingRetries) {
-                    if ($isPaged && !called && !(window.__tdPaged && window.__tdPaged.restored) && remainingRetries > 0) {
+                    if ($isPaged && !called && !(window.${JS_PAGED} && window.${JS_PAGED}.restored) && remainingRetries > 0) {
                         setTimeout(function() { deadline(remainingRetries - 1); }, 150);
                         return;
                     }
@@ -1717,7 +1742,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (previousChapterId != chapterId) {
             findRequestGeneration++
             activity.dismissFindBar()
-            evaluateJavascriptSafe("if (window.__tdFind) { window.__tdFind.clear(); }")
+            evaluateJavascriptSafe("if (window.${JS_FIND}) { window.${JS_FIND}.clear(); }")
             activity.onNovelFindResult(0, -1)
         }
         lastPreloadRequestedNextChapterId = null
@@ -2083,7 +2108,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         loadedDocumentHasChapter = chapterId != -1L
 
         // A fresh document discards the old find engine state along with the old DOM.
-        evaluateJavascriptSafe("if (window.__tdFind) { window.__tdFind.clear(); }")
+        evaluateJavascriptSafe("if (window.${JS_FIND}) { window.${JS_FIND}.clear(); }")
         activity.onNovelFindResult(0, -1)
 
         // Inputs are gathered on Main (touch viewer state), but the heavy work - the image-URL
@@ -2527,8 +2552,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         val script = """
             (function() {
-                if (window.__tdPagedSetSuspended) {
-                    window.__tdPagedSetSuspended('$isEditing' === 'true');
+                if (window.${JS_PAGED_SET_SUSPENDED}) {
+                    window.${JS_PAGED_SET_SUSPENDED}('$isEditing' === 'true');
                 }
                 function enableEdit() {
                     document.designMode = 'off';
@@ -2572,7 +2597,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                             style.parentNode.removeChild(style);
                         }
 
-                        var editableNodes = document.querySelectorAll('[data-tsundoku-editable="1"]');
+                        var editableNodes = document.querySelectorAll('[$ATTR_DATA_EDITABLE="1"]');
                         for (var j = 0; j < editableNodes.length; j++) {
                             editableNodes[j].removeAttribute('contenteditable');
                             editableNodes[j].removeAttribute('${ATTR_DATA_EDITABLE}');
@@ -2942,7 +2967,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     // crossing found no adjacent chapter - no document reload is coming to clear them on its own.
     private fun releasePagedEdgeTransition() {
         evaluateJavascriptSafe(
-            "(function(){ if (window.__tdPagedReleaseEdgeTransition) window.__tdPagedReleaseEdgeTransition(); })();",
+            "(function(){ if (window.${JS_PAGED_RELEASE_EDGE_TRANSITION}) window.${JS_PAGED_RELEASE_EDGE_TRANSITION}(); })();",
             null,
         )
     }
@@ -3379,7 +3404,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var pagedDragActive = false
 
     // Live finger-follow for paged mode: forwards each touch move as a fraction of the WebView's
-    // own width to paged-reader.js's __tdPagedDragTo, which drives the transform in real time
+    // own width to paged-reader.js's JS_PAGED_DRAG_TO, which drives the transform in real time
     // (LNReader-style, instead of only reacting after a completed fling).
     private fun handlePagedDragTouch(event: MotionEvent, viewWidthPx: Int) {
         when (event.actionMasked) {
@@ -3401,7 +3426,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 }
                 if (pagedDragActive && viewWidthPx > 0) {
                     val fraction = dx / viewWidthPx.toFloat()
-                    evaluateJavascriptSafe("if (window.__tdPagedDragTo) window.__tdPagedDragTo($fraction);")
+                    evaluateJavascriptSafe("if (window.${JS_PAGED_DRAG_TO}) window.${JS_PAGED_DRAG_TO}($fraction);")
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -3414,7 +3439,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     } else {
                         (event.x - pagedDragStartX) / viewWidthPx.toFloat()
                     }
-                    evaluateJavascriptSafe("if (window.__tdPagedDragRelease) window.__tdPagedDragRelease($fraction);")
+                    evaluateJavascriptSafe("if (window.${JS_PAGED_DRAG_RELEASE}) window.${JS_PAGED_DRAG_RELEASE}($fraction);")
                 }
                 pagedDragDetermined = false
                 pagedDragActive = false
@@ -3447,7 +3472,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe(
             """
             (function() {
-                var s = window.__tdAutoScroll || (window.__tdAutoScroll = {});
+                var s = window.${JS_AUTO_SCROLL} || (window.${JS_AUTO_SCROLL} = {});
                 s.pxPerSec = $pxPerSec;
                 if (s.running) return;
                 s.running = true;
@@ -3480,7 +3505,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 return@postDelayed
             }
             evaluateJavascriptSafe(
-                "(function(){ return !!(window.__tdAutoScroll && window.__tdAutoScroll.running); })();",
+                "(function(){ return !!(window.${JS_AUTO_SCROLL} && window.${JS_AUTO_SCROLL}.running); })();",
             ) { running ->
                 if (!isAutoScrolling || session != autoScrollSession || attempt != autoScrollStartAttempt) {
                     return@evaluateJavascriptSafe
@@ -3503,7 +3528,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe(
             """
             (function() {
-                var s = window.__tdAutoScroll;
+                var s = window.${JS_AUTO_SCROLL};
                 if (s) { s.running = false; if (s.raf) cancelAnimationFrame(s.raf); }
             })();
             """.trimIndent(),
@@ -3532,7 +3557,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             // to a page via the same ratio math restoreScrollPosition uses, against the CURRENT
             // pageCount (not a raw saved page index), so it's correct regardless of font size etc.
             evaluateJavascriptSafe(
-                "if (window.__tdPagedRepaginate) window.__tdPagedRepaginate($progress / 100);",
+                "if (window.${JS_PAGED_REPAGINATE}) window.${JS_PAGED_REPAGINATE}($progress / 100);",
             )
             return
         }
@@ -3542,7 +3567,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             (function() {
                 var frac = $progress / 100;
                 var viewport = window.innerHeight || document.documentElement.clientHeight;
-                var boundaries = window.chapterBoundaries || [];
+                var boundaries = window.$TSUNDOKU_OBJECT_NAME?.runtime?.$TSUNDOKU_CHAPTER_BOUNDARIES_KEY || [];
                 if (boundaries.length > 1) {
                     // The slider shows per-chapter progress, so seek within the current chapter
                     // (not the whole loaded document) or the landing point won't match the display.
@@ -3893,9 +3918,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             if (node && node.nodeType === 3) node = node.parentNode;
             var para = -1;
             try {
-                var chapterEl = (node && node.closest) ? node.closest('tsundoku-chapter') : null;
+                var chapterEl = (node && node.closest) ? node.closest('$CHAPTER_TAG_NAME') : null;
                 if (chapterEl) {
-                    var plain = chapterEl.querySelector('[data-tsundoku-plain-text]');
+                    var plain = chapterEl.querySelector('[$ATTR_DATA_PLAIN_TEXT]');
                     if (plain) {
                         var pre = document.createRange();
                         pre.selectNodeContents(plain);

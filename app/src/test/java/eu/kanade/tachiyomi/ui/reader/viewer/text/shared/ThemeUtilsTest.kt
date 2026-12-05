@@ -84,11 +84,11 @@ class ThemeUtilsTest {
     @Test
     fun `updateJs re-applies css variables and theme object`() {
         val tokens = ThemeUtils.ThemeTokens(
-            cssVariables = ":root { --tsundoku-reader-background: #112233; }",
+            cssVariables = ":root { --td-reader-background: #112233; }",
             jsObject = "{}",
         )
         val js = tokens.updateJs
-        assertTrue(js.contains("setProperty('--tsundoku-reader-background','#112233')"), js)
+        assertTrue(js.contains("setProperty('--td-reader-background','#112233')"), js)
         assertTrue(js.contains("window.TsundokuTheme={}"), js)
     }
 

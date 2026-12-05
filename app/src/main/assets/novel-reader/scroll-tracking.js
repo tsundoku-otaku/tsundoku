@@ -47,7 +47,7 @@
     // callback is edge-triggered and won't otherwise re-fire for the same idx) is re-reported.
     runtime.resetChapterTracking = function () { runtime.lastChapterIdxSeen = -1; };
 
-    window.chapterBoundaries = window.chapterBoundaries || [];
+    runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__ = runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__ || [];
     runtime.knownDividerCount = runtime.knownDividerCount || 0;
 
     function computeState() {
@@ -69,16 +69,16 @@
         var idx = 0;
         var chapterId = null;
         var isLast = true;
-        if (infiniteScrollEnabled && window.chapterBoundaries.length > 1) {
-            for (var i = 0; i < window.chapterBoundaries.length; i++) {
-                if (scrollTop >= window.chapterBoundaries[i].startOffset) idx = i; else break;
+        if (infiniteScrollEnabled && runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__.length > 1) {
+            for (var i = 0; i < runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__.length; i++) {
+                if (scrollTop >= runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__[i].startOffset) idx = i; else break;
             }
-            var boundary = window.chapterBoundaries[idx];
+            var boundary = runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__[idx];
             chapterId = boundary.chapterId;
             var chapterScrollY = Math.max(scrollTop - boundary.startOffset, 0);
             // Only the last loaded chapter has an unreachable trailing viewport, middle chapters
             // end at the next divider, so subtract innerHeight only for the last one.
-            isLast = idx === window.chapterBoundaries.length - 1;
+            isLast = idx === runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__.length - 1;
             if (isLast && boundary.height <= viewport) {
                 // A last chapter shorter than the viewport has no scroll room of its own, so
                 // chapterScrollY stays 0 and it would never reach the load threshold or 100%.
@@ -149,8 +149,8 @@
         }
 
         if (!runtime.loadingNext && infiniteScrollEnabled && !runtime.noMoreChapters) {
-            var shouldLoadNext = window.chapterBoundaries.length > 1
-                ? (s.idx === window.chapterBoundaries.length - 1) && (s.chapterProgress >= loadThreshold)
+            var shouldLoadNext = runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__.length > 1
+                ? (s.idx === runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__.length - 1) && (s.chapterProgress >= loadThreshold)
                 : s.progress >= loadThreshold;
             if (shouldLoadNext) {
                 runtime.loadingNext = true;
@@ -198,7 +198,7 @@
     }
 
     window.addChapterBoundary = function (chapterId, startOffset, height) {
-        window.chapterBoundaries.push({
+        runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__.push({
             chapterId: chapterId,
             startOffset: startOffset,
             height: height
@@ -216,7 +216,7 @@
         // document.body.firstChild - above every divider; treating that as the document end makes
         // docEnd ~= 0 and corrupts every boundary height. Only honour it when it actually follows
         // the last divider in DOM order.
-        var banner = document.getElementById('inline-loading') || document.getElementById('inline-error');
+        var banner = document.getElementById('__ID_INLINE_LOADING__') || document.getElementById('__ID_INLINE_ERROR__');
         var lastDivider = dividers[dividers.length - 1];
         var bannerTrails = !!banner && (!lastDivider ||
             (lastDivider.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
@@ -238,7 +238,7 @@
                 height: endOffset - startOffset
             });
         });
-        window.chapterBoundaries = boundaries;
+        runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__ = boundaries;
         runtime.knownDividerCount = dividers.length;
     };
 

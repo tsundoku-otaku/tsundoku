@@ -3,6 +3,9 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.HtmlUtils.titlePatterns
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ATTR_DATA_MARKDOWN
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ATTR_DATA_PLAIN_TEXT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TAG_NAME
 import logcat.LogPriority
 import logcat.logcat
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -25,7 +28,6 @@ object HtmlUtils {
     private val frontMatterRegex = Regex("^\\uFEFF?---\\s*\\r?\\n([\\s\\S]*?)\\r?\\n---\\s*(\\r?\\n|$)")
     private const val CHAPTER_TITLE_SEARCH_LIMIT = 3000
     private const val MAX_SANITIZE_PASSES = 4
-    private const val CHAPTER_CONTAINER_TAG = "tsundoku-chapter"
 
     private val htmlTagRegex = Regex(
         "<\\s*(html|head|body|div|p|span|br|h[1-6]|img|a|table|ul|ol|li|blockquote|article|section|!doctype)\\b",
@@ -141,7 +143,7 @@ object HtmlUtils {
             val flavour = GFMFlavourDescriptor()
             val parsedTree = MarkdownParser(flavour).buildMarkdownTreeFromString(markdown)
             val rendered = HtmlGenerator(markdown, parsedTree, flavour).generateHtml()
-            "<div data-tsundoku-markdown=\"1\">$rendered</div>"
+            "<div $ATTR_DATA_MARKDOWN=\"1\">$rendered</div>"
         } catch (e: Exception) {
             logcat(LogPriority.WARN) { "Markdown render fallback to plain text: ${e.message}" }
             plainTextToHtml(markdown)
@@ -160,7 +162,7 @@ object HtmlUtils {
             normalized
         }
         val escaped = escapeHtml(decoded)
-        return "<pre data-tsundoku-plain-text=\"1\" style=\"white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; margin: 0;\">$escaped</pre>"
+        return "<pre $ATTR_DATA_PLAIN_TEXT=\"1\" style=\"white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; margin: 0;\">$escaped</pre>"
     }
 
     internal fun escapeHtml(text: String): String {
@@ -318,7 +320,7 @@ object HtmlUtils {
         // stable here is stable there too.
         val doc = Document.createShell("")
         doc.outputSettings().prettyPrint(false)
-        val body = doc.body().appendElement(CHAPTER_CONTAINER_TAG)
+        val body = doc.body().appendElement(CHAPTER_TAG_NAME)
         body.appendChildren(Parser.parseFragment(content, body, ""))
         var changed = false
 

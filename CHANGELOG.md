@@ -16,12 +16,14 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Add dictionary to context menu [@wasu-code](https://github.com/wasu-code) [#473](https://github.com/tsundoku-otaku/tsundoku/pull/473)
 - Filter presets can save the search text [@mrissaoussama](https://github.com/mrissaoussama) [#448](https://github.com/tsundoku-otaku/tsundoku/pull/448)
 - Change a category's content type [@mrissaoussama](https://github.com/mrissaoussama) [#465](https://github.com/tsundoku-otaku/tsundoku/pull/465)
+- Expose app theme colors to novel reader snippets as `--td-app-*` CSS variables [@mrissaoussama](https://github.com/mrissaoussama) [#508](https://github.com/tsundoku-otaku/tsundoku/pull/508)
 - Drag the read-from-here button to start TTS at any point [@mrissaoussama](https://github.com/mrissaoussama) [#492](https://github.com/tsundoku-otaku/tsundoku/pull/492)
 - Optional setting to drop dead pooled connections sooner [@mrissaoussama](https://github.com/mrissaoussama) [#489](https://github.com/tsundoku-otaku/tsundoku/pull/489)
 - Search box in long browse filter groups [@mrissaoussama](https://github.com/mrissaoussama) [#487](https://github.com/tsundoku-otaku/tsundoku/pull/487)
 
 
 ### Changed
+- Novel reader ids, classes, attributes and CSS variables now all use the `td-` prefix (`tsundoku-chapter` is now `td-chapter`) [@mrissaoussama](https://github.com/mrissaoussama) [#508](https://github.com/tsundoku-otaku/tsundoku/pull/508)
 - Increase chapter title marquee scroll speed [@mrissaoussama](https://github.com/mrissaoussama) [#472](https://github.com/tsundoku-otaku/tsundoku/pull/472)
 - Mangascreen scroll to top/current/bottom buttons have option to move into/out of overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#457](https://github.com/tsundoku-otaku/tsundoku/pull/457)
 - Chapters without a name show "Chapter N" [@mrissaoussama](https://github.com/mrissaoussama) [#486](https://github.com/tsundoku-otaku/tsundoku/pull/486)

@@ -6,18 +6,18 @@ import java.net.URI
 
 internal object NovelWebViewChapterMeta {
 
-    const val CHAPTER_TAG_NAME = "tsundoku-chapter"
+    const val CHAPTER_TAG_NAME = "td-chapter"
     const val CHAPTER_ID_ATTR = "data-chapter-id"
     const val CHAPTER_TITLE_ATTR = "data-chapter-title"
     const val CHAPTER_NUMBER_ATTR = "data-chapter-number"
     const val CHAPTER_PATH_ATTR = "data-chapter-path"
     const val CHAPTER_URL_ATTR = "data-chapter-url"
-    const val TSUNDOKU_CHAPTER_ATTR = "data-tsundoku-chapter"
-    const val CHAPTER_DIVIDER_CLASS = "tsundoku-chapter-divider"
-    const val TSUNDOKU_CHAPTERS_CONTAINER_ID = "tsundoku-chapters-container"
+    const val TSUNDOKU_CHAPTER_ATTR = "data-td-chapter"
+    const val CHAPTER_DIVIDER_CLASS = "td-chapter-divider"
+    const val TSUNDOKU_CHAPTERS_CONTAINER_ID = "td-chapters-container"
 
     // Paged mode: class toggled on <html> by paged-reader.js, and the CSS multicol target.
-    const val PAGED_BODY_CLASS = "tsundoku-paged"
+    const val PAGED_BODY_CLASS = "td-paged"
 
     const val TSUNDOKU_OBJECT_NAME = "Tsundoku"
     const val TSUNDOKU_NOVEL_URL_KEY = "novelUrl"
@@ -51,8 +51,100 @@ internal object NovelWebViewChapterMeta {
 
     // Safe-area CSS custom properties: the reader menu bar heights the page must clear (0 while the
     // menu is hidden). Single source of truth for both the injector and the CSS that reads them.
-    const val CSS_VAR_SAFE_TOP = "--tsundoku-safe-top"
-    const val CSS_VAR_SAFE_BOTTOM = "--tsundoku-safe-bottom"
+    const val CSS_VAR_SAFE_TOP = "--td-safe-top"
+    const val CSS_VAR_SAFE_BOTTOM = "--td-safe-bottom"
+
+    // Every id, class, attribute and CSS variable the reader adds to the page. Snippets target
+    // these, so they share the td- prefix and are only spelled out here.
+    const val TSUNDOKU_CHAPTER_BOUNDARIES_KEY = "chapterBoundaries"
+
+    const val STYLE_ID_CUSTOM = "td-custom-style"
+    const val ID_EDIT_MODE_STYLE = "td-edit-mode-style"
+    const val ATTR_DATA_EDITABLE = "data-td-editable"
+    const val ID_INLINE_LOADING = "td-inline-loading"
+    const val ID_INLINE_ERROR = "td-inline-error"
+    const val ID_NEXT_CHAPTER_BTN_CONTAINER = "td-next-chapter-button"
+    const val PLAIN_TEXT_CLASS = "td-plain-text"
+    const val ATTR_DATA_PLAIN_TEXT = "data-td-plain-text"
+    const val ATTR_DATA_MARKDOWN = "data-td-markdown"
+
+    const val PAGED_NO_TRANSITION_CLASS = "td-paged-no-transition"
+    const val PAGED_TRANSITION_CLASS = "td-paged-chapter-transition"
+    const val PAGED_TRANSITION_BADGE_CLASS = "td-paged-transition-badge"
+    const val VISIBLE_CLASS = "td-visible"
+
+    const val TTS_HIGHLIGHT_STYLE_ID = "td-tts-highlight-style"
+    const val TTS_HIGHLIGHT_BG_CLASS = "td-tts-highlight-bg"
+    const val TTS_HIGHLIGHT_UNDERLINE_CLASS = "td-tts-highlight-underline"
+    const val TTS_HIGHLIGHT_OUTLINE_CLASS = "td-tts-highlight-outline"
+    const val CSS_VAR_TTS_HIGHLIGHT_BG = "--td-tts-highlight-bg"
+    const val CSS_VAR_TTS_HIGHLIGHT_TEXT = "--td-tts-highlight-text"
+
+    const val FIND_STYLE_ID = "td-find-style"
+    const val FIND_MATCH_CLASS = "td-find-match"
+    const val FIND_CURRENT_CLASS = "td-find-current"
+    const val FIND_HIGHLIGHT_ALL = "td-find-all"
+    const val FIND_HIGHLIGHT_CURRENT = "td-find-current"
+
+    const val STYLE_ID_CONTRAST_GUARD = "td-contrast-guard"
+    const val ATTR_DATA_CONTRAST = "data-td-contrast"
+    const val CSS_VAR_CONTRAST_COLOR = "--td-contrast-color"
+
+    // Never present in the page; repeating :not(#id) only raises selector specificity.
+    const val SPECIFICITY_ID = "td-specificity"
+
+    const val CSS_VAR_READER_BACKGROUND = "--td-reader-background"
+    const val CSS_VAR_READER_TEXT = "--td-reader-text"
+    const val CSS_VAR_APP_BACKGROUND = "--td-app-background"
+    const val CSS_VAR_APP_ON_BACKGROUND = "--td-app-on-background"
+    const val CSS_VAR_APP_SURFACE = "--td-app-surface"
+    const val CSS_VAR_APP_ON_SURFACE = "--td-app-on-surface"
+    const val CSS_VAR_APP_SURFACE_VARIANT = "--td-app-surface-variant"
+    const val CSS_VAR_APP_ON_SURFACE_VARIANT = "--td-app-on-surface-variant"
+    const val CSS_VAR_APP_OUTLINE = "--td-app-outline"
+
+    // Private window hooks the reader scripts and Kotlin call each other through.
+    const val JS_PAGED = "__tdPaged"
+    const val JS_PAGED_DRAG_TO = "__tdPagedDragTo"
+    const val JS_PAGED_DRAG_RELEASE = "__tdPagedDragRelease"
+    const val JS_PAGED_RELEASE_EDGE_TRANSITION = "__tdPagedReleaseEdgeTransition"
+    const val JS_PAGED_SET_SUSPENDED = "__tdPagedSetSuspended"
+    const val JS_PAGED_REPAGINATE = "__tdPagedRepaginate"
+    const val JS_PAGED_GO_TO_ELEMENT = "__tdPagedGoToElement"
+    const val JS_PAGED_RESTORE_RATIO = "__tdPagedRestoreRatio"
+    const val JS_FRAGMENT_LINKS_INSTALLED = "__tdFragmentLinksInstalled"
+    const val JS_AUTO_SCROLL = "__tdAutoScroll"
+    const val JS_FIND = "__tdFind"
+    const val JS_FIND_STATE = "__tdFindState"
+    const val JS_TTS_STATE = "__tdTtsState"
+
+    // Filled into every novel-reader asset as __KEY__, so the scripts never spell a name out.
+    val ASSET_TOKENS: Map<String, String> = mapOf(
+        "CHAPTER_TAG_NAME" to CHAPTER_TAG_NAME,
+        "TSUNDOKU_OBJECT_NAME" to TSUNDOKU_OBJECT_NAME,
+        "TSUNDOKU_CHAPTER_BOUNDARIES_KEY" to TSUNDOKU_CHAPTER_BOUNDARIES_KEY,
+        "ID_INLINE_LOADING" to ID_INLINE_LOADING,
+        "ID_INLINE_ERROR" to ID_INLINE_ERROR,
+        "PAGED_NO_TRANSITION_CLASS" to PAGED_NO_TRANSITION_CLASS,
+        "PAGED_TRANSITION_CLASS" to PAGED_TRANSITION_CLASS,
+        "PAGED_TRANSITION_BADGE_CLASS" to PAGED_TRANSITION_BADGE_CLASS,
+        "VISIBLE_CLASS" to VISIBLE_CLASS,
+        "TTS_HIGHLIGHT_BG_CLASS" to TTS_HIGHLIGHT_BG_CLASS,
+        "ATTR_DATA_CONTRAST" to ATTR_DATA_CONTRAST,
+        "CSS_VAR_CONTRAST_COLOR" to CSS_VAR_CONTRAST_COLOR,
+        "SPECIFICITY_ID" to SPECIFICITY_ID,
+        "CSS_VAR_READER_BACKGROUND" to CSS_VAR_READER_BACKGROUND,
+        "CSS_VAR_READER_TEXT" to CSS_VAR_READER_TEXT,
+        "JS_PAGED" to JS_PAGED,
+        "JS_PAGED_DRAG_TO" to JS_PAGED_DRAG_TO,
+        "JS_PAGED_DRAG_RELEASE" to JS_PAGED_DRAG_RELEASE,
+        "JS_PAGED_RELEASE_EDGE_TRANSITION" to JS_PAGED_RELEASE_EDGE_TRANSITION,
+        "JS_PAGED_SET_SUSPENDED" to JS_PAGED_SET_SUSPENDED,
+        "JS_PAGED_REPAGINATE" to JS_PAGED_REPAGINATE,
+        "JS_PAGED_GO_TO_ELEMENT" to JS_PAGED_GO_TO_ELEMENT,
+        "JS_PAGED_RESTORE_RATIO" to JS_PAGED_RESTORE_RATIO,
+        "JS_FRAGMENT_LINKS_INSTALLED" to JS_FRAGMENT_LINKS_INSTALLED,
+    )
 
     fun String.jsEscape(): String =
         this.replace("\\", "\\\\")
@@ -248,7 +340,7 @@ internal object NovelWebViewChapterMeta {
                 goToElement: function(el) {
                     if (!el) return;
                     var paged = window.$TSUNDOKU_OBJECT_NAME.runtime.$TSUNDOKU_PAGING_ENABLED_KEY;
-                    if (paged && window.__tdPagedGoToElement) window.__tdPagedGoToElement(el);
+                    if (paged && window.${JS_PAGED_GO_TO_ELEMENT}) window.${JS_PAGED_GO_TO_ELEMENT}(el);
                     else el.scrollIntoView({ block: 'start' });
                 },
             };
