@@ -1319,7 +1319,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 // Narration moves back only on a deliberate seek or step, so its position is kept even then.
                 activity.saveNovelProgress(
                     page,
-                    percent.coerceIn(0, 100),
+                    // Below 100 until the chapter end, which saves the finished position.
+                    percent.coerceIn(0, 99),
                     backwardJumpAllowancePercent = 100,
                     markRead = false,
                 )
@@ -2446,12 +2447,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val maxChapters = 3
         while (loadedChapters.size > maxChapters && currentChapterIndex > 0) {
             val toRemove = loadedChapters.first()
-            if (narration.sessionActive && toRemove.chapter.chapter.id == narration.requestedChapterId) {
-                // Playing or handing off keeps the chapter; a paused session left behind ends so the queue stays bounded.
-                val handoffPending = pendingNarrationChapterId != null || narrationHandoffJob?.isActive == true
-                if (!narration.paused || handoffPending) break
-                narration.stop()
-            }
+            if (narration.sessionActive && toRemove.chapter.chapter.id == narration.requestedChapterId) break
             var removedHeight = toRemove.headerView.height + toRemove.block.container.height
 
             toRemove.separatorView?.let { sep ->

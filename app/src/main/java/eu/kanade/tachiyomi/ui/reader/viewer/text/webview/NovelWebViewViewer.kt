@@ -1810,7 +1810,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             // Narration moves back only on a deliberate seek or step, so its position is kept even then.
             activity.saveNovelProgress(
                 page,
-                NovelProgress.progressToPercent(ratio),
+                // Below 100 until the chapter end, which saves the finished position.
+                NovelProgress.progressToPercent(ratio).coerceAtMost(99),
                 backwardJumpAllowancePercent = 100,
                 markRead = false,
             )
