@@ -31,20 +31,26 @@
 
     if (window.__tdNarration) return;
 
-    var state = { el: null, added: [], styles: {} };
+    var state = { el: null, added: [], style: null };
     // Also set on the narrated element: the reader theme clears paragraph backgrounds except under this class.
     var MARK = 'td-narration-active';
+    // Added only when the book's own class leaves the element without a background.
+    var FALLBACK = 'td-narration-fallback';
 
-    function ensureStyle(cls) {
-        var key = 'c:' + cls;
-        var existing = state.styles[key];
-        if (existing && existing.isConnected) return;
+    function ensureStyle() {
+        if (state.style && state.style.isConnected) return;
         var style = document.createElement('style');
-        state.styles[key] = style;
-        // :where() keeps specificity at zero so a book's own rule for the class wins.
-        style.textContent = ':where(.' + MARK + '.' + CSS.escape(cls) +
-            '){background-color:var(--td-tts-highlight-bg,rgba(255,213,79,0.35));border-radius:2px;}';
+        state.style = style;
+        style.textContent = '.' + MARK + '.' + FALLBACK +
+            '{background-color:var(--td-tts-highlight-bg,rgba(255,213,79,0.35))!important;border-radius:2px;}';
         (document.head || document.documentElement).appendChild(style);
+    }
+
+    function hasBackground(el) {
+        var cs = getComputedStyle(el);
+        var bg = cs.backgroundColor;
+        var clearBg = !bg || bg === 'transparent' || /^rgba\(.*,\s*0\)$/.test(bg);
+        return !clearBg || (cs.backgroundImage && cs.backgroundImage !== 'none');
     }
 
     function clear() {
@@ -76,9 +82,14 @@
             if (!cls) return;
             var el = id ? find(id, chapterId) : chapterRoot(chapterId);
             if (!el) return;
-            ensureStyle(cls);
+            ensureStyle();
             var added = [cls, MARK].filter(function (c) { return !el.classList.contains(c); });
             for (var i = 0; i < added.length; i++) el.classList.add(added[i]);
+            // A book's rule for its narration class wins; ordinary paragraph rules must not hide the mark.
+            if (!hasBackground(el) && !el.classList.contains(FALLBACK)) {
+                el.classList.add(FALLBACK);
+                added.push(FALLBACK);
+            }
             state.el = el;
             state.added = added;
             // A hidden element has no layout box, so following it would land on the first page.

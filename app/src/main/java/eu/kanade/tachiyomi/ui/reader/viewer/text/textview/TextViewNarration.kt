@@ -29,7 +29,7 @@ internal class TextViewNarration(
         fun locate(chapterId: Long, texts: List<String?>): List<IntRange?>?
         fun highlight(chapterId: Long, range: IntRange)
         fun clearHighlight()
-        fun onParReached(chapterId: Long, range: IntRange)
+        fun onParReached(chapterId: Long, parIndex: Int, range: IntRange)
         fun textLength(chapterId: Long): Int?
         fun onChapterEnded(chapterId: Long)
         fun onSessionChanged()
@@ -45,8 +45,9 @@ internal class TextViewNarration(
 
     private var requestedOffset: Int? = null
 
+    // A Play without an explicit offset starts the requested chapter from its beginning.
     val pendingLocation: Pair<Long, Int>?
-        get() = requestedChapterId?.let { id -> requestedOffset?.let { id to it } }
+        get() = requestedChapterId?.let { id -> id to (requestedOffset ?: 0) }
     private var parTexts: List<String?> = emptyList()
     private var parFragmentIds: List<String> = emptyList()
     private var parRanges: List<IntRange?>? = null
@@ -108,6 +109,7 @@ internal class TextViewNarration(
     /** Starts narrating [chapterId], from the par at or after [startOffset] in the rendered text when given. */
     fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null, keepPause: Boolean = false) {
         val token = ++playToken
+        if (chapterId != boundChapterId) seekTarget = null
         requestedChapterId = chapterId
         requestedOffset = startOffset
         val bound = controller
@@ -191,6 +193,7 @@ internal class TextViewNarration(
         playToken++
         pausedBeforeLoad = false
         switching = false
+        seekTarget = null
         controller?.cancelLoad()
         controller?.pause()
         endSession()
@@ -204,20 +207,39 @@ internal class TextViewNarration(
 
     fun step(delta: Int) {
         if (switching) return
-        userSeek = true
-        controller?.step(delta)
+        val bound = controller ?: return
+        seekWith(bound) { bound.step(delta) }
     }
 
     fun seekToIndex(index: Int) {
         if (switching) return
-        userSeek = true
-        controller?.seekToPar(index)
+        val bound = controller ?: return
+        seekWith(bound) { bound.seekToPar(index) }
     }
 
-    private var userSeek = false
+    // The checkpoint of this chapter and par, produced by an explicit seek, may move far back.
+    private var seekTarget: Pair<Long, Int>? = null
+    private var seeking = false
+    private var publishedDuringSeek = false
 
-    /** True once after a seek or step, whose position is saved even when it moves far back. */
-    fun takeUserSeek(): Boolean = userSeek.also { userSeek = false }
+    private inline fun seekWith(bound: NarrationController, seek: () -> Unit) {
+        val before = bound.effectivePar
+        seekTarget = null
+        publishedDuringSeek = false
+        seeking = true
+        try {
+            seek()
+        } finally {
+            seeking = false
+        }
+        // A player still loading publishes the target later; a step with nowhere to go grants nothing.
+        val after = bound.effectivePar
+        if (!publishedDuringSeek && after >= 0 && after != before) seekTarget = boundChapterId?.let { it to after }
+    }
+
+    /** True once for the checkpoint an explicit seek produced, which is saved even when it moves far back. */
+    fun takeUserSeek(chapterId: Long, par: Int): Boolean =
+        (seekTarget == (chapterId to par)).also { if (it) seekTarget = null }
 
     fun release() {
         releaseController()
@@ -229,6 +251,7 @@ internal class TextViewNarration(
         controller?.release()
         controller = null
         boundChapterId = null
+        seekTarget = null
         parRanges = null
         playing = false
     }
@@ -289,10 +312,14 @@ internal class TextViewNarration(
         override fun onParChanged(parIndex: Int, par: Par) {
             if (!sessionActive || switching) return
             val chapterId = boundChapterId ?: return
+            if (seeking) {
+                publishedDuringSeek = true
+                seekTarget = chapterId to parIndex
+            }
             val range = ranges()?.getOrNull(parIndex)
             if (range != null) {
                 host.highlight(chapterId, range)
-                host.onParReached(chapterId, range)
+                host.onParReached(chapterId, parIndex, range)
             } else {
                 host.clearHighlight()
             }

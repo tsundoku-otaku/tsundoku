@@ -353,8 +353,17 @@ class ReaderActivity : BaseActivity() {
                 if (isLoading || pendingAdjacentNavDirection == 0) return@onEach
                 val direction = pendingAdjacentNavDirection
                 val fromHandoff = pendingAdjacentNavFromHandoff
+                val handoffFrom = pendingHandoffFromChapterId
                 pendingAdjacentNavDirection = 0
                 pendingAdjacentNavFromHandoff = false
+                pendingHandoffFromChapterId = null
+                // The load that finished already moved past the chapter that ended, so the
+                // handoff lands on the new chapter instead of loading the one after it.
+                if (direction > 0 && fromHandoff && handoffFrom != null &&
+                    viewModel.state.value.viewerChapters?.prevChapter?.chapter?.id == handoffFrom
+                ) {
+                    return@onEach
+                }
                 if (direction > 0) {
                     val job = loadNextChapterInternal(fromHandoff)
                     if (fromHandoff) handoffNavigationJob = job
@@ -1925,6 +1934,7 @@ class ReaderActivity : BaseActivity() {
         if (!pendingAdjacentNavFromHandoff) return
         pendingAdjacentNavDirection = 0
         pendingAdjacentNavFromHandoff = false
+        pendingHandoffFromChapterId = null
     }
 
     private fun loadNextChapterInternal(fromHandoff: Boolean = false): Job {
@@ -1936,6 +1946,8 @@ class ReaderActivity : BaseActivity() {
                 // edge-crossing latch pending on the unrelated load's completion.
                 pendingAdjacentNavDirection = 1
                 pendingAdjacentNavFromHandoff = fromHandoff
+                pendingHandoffFromChapterId =
+                    if (fromHandoff) viewModel.state.value.viewerChapters?.currChapter?.chapter?.id else null
                 return@launch
             }
             resetNovelPageInfoIfPaged()
@@ -1965,6 +1977,9 @@ class ReaderActivity : BaseActivity() {
     // isLoadingAdjacentChapter collector in onCreate).
     private var pendingAdjacentNavDirection = 0
     private var pendingAdjacentNavFromHandoff = false
+
+    // The chapter whose narration ended when a handoff was queued behind another load.
+    private var pendingHandoffFromChapterId: Long? = null
     private var handoffNavigationJob: Job? = null
 
     private fun loadPreviousChapterInternal() {
@@ -1972,6 +1987,7 @@ class ReaderActivity : BaseActivity() {
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 pendingAdjacentNavDirection = -1
                 pendingAdjacentNavFromHandoff = false
+                pendingHandoffFromChapterId = null
                 return@launch
             }
             resetNovelPageInfoIfPaged()

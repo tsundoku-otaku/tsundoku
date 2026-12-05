@@ -37,7 +37,7 @@ import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
-import mihon.core.archive.narrationAudioExtension
+import mihon.core.archive.narrationAudioFileExtension
 import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.nameWithoutExtension
@@ -224,8 +224,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                     val isLocalSource = source.isLocal() || manga.isLocalNovel()
                     val localEpubContexts = mutableMapOf<String, LocalEpubContext>()
                     val localVolumePositions = mutableMapOf<String, Int>()
-                    val extractedNarrationAudio = mutableMapOf<String, File>()
-                    val failedNarrationAudio = mutableSetOf<String>()
+                    val extractedNarrationAudio = mutableMapOf<NarrationAudioKey, File>()
+                    val failedNarrationAudio = mutableSetOf<NarrationAudioKey>()
 
                     try {
                         for ((chapterIndex, chapter) in chapters.withIndex()) {
@@ -706,6 +706,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val chapterHref: String?,
     )
 
+    /** One audio entry of one source EPUB; [durationOnly] marks a failed duration probe, not a failed extraction. */
+    private data class NarrationAudioKey(val source: String, val href: String, val durationOnly: Boolean = false)
+
     private data class LocalEpubContext(
         val key: String,
         val volumeLabel: String,
@@ -854,8 +857,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         chapterHref: String?,
         chapterHtml: String,
         audioDir: File,
-        extracted: MutableMap<String, File>,
-        failed: MutableSet<String>,
+        extracted: MutableMap<NarrationAudioKey, File>,
+        failed: MutableSet<NarrationAudioKey>,
         onAudioFailed: () -> Unit,
     ): EpubWriter.Narration? {
         if (!localContext.hasMediaOverlays) return null
@@ -876,21 +879,10 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         val mediaTypes by lazy { localContext.reader.getManifestMediaTypes() }
         val audio = linkedMapOf<String, File>()
         for (href in pars.map { it.audioHref }.distinct()) {
-            val cacheKey = "${localContext.key}|$href"
+            val cacheKey = NarrationAudioKey(localContext.key, href)
             if (cacheKey in failed) continue
             val file = extracted[cacheKey] ?: runCatching {
-                val ownExtension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
-                    .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
-                // A plain audio/ogg also covers opus, which its own .opus extension tells apart.
-                val declared = mediaTypes[href]?.let(::narrationAudioExtension)
-                    ?.let {
-                        val codecs = mediaTypes[href].orEmpty().substringAfter(';', "")
-                        if (it == "ogg" && "codecs" !in codecs && ownExtension.equals("opus", true)) "opus" else it
-                    }
-                val extension = declared
-                    ?: ownExtension?.takeIf { it.lowercase() in EpubWriter.AUDIO_EXTENSIONS }
-                    ?: "mp3".takeIf { ownExtension == null && mediaTypes[href] == null }
-                    ?: return@runCatching null
+                val extension = narrationAudioFileExtension(href, mediaTypes[href]) ?: return@runCatching null
                 if (extension.lowercase() !in EpubWriter.EXPORT_AUDIO_EXTENSIONS) return@runCatching null
                 val target = File(audioDir, "${extracted.size}.$extension")
                 val (entry, input) = localContext.reader.openEntry(href) ?: return@runCatching null
@@ -920,7 +912,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             .partition { it.clipEndMs >= 0 || it.audioHref in durations }
         val keptHrefs = keptPars.mapTo(HashSet()) { it.audioHref }
         unresolvedPars.map { it.audioHref }.distinct().forEach { href ->
-            if (failed.add("${localContext.key}|$href#duration")) onAudioFailed()
+            if (failed.add(NarrationAudioKey(localContext.key, href, durationOnly = true))) onAudioFailed()
         }
         audio.keys.retainAll(keptHrefs)
         if (audio.isEmpty()) return null

@@ -106,6 +106,7 @@ internal class WebViewNarration(
             resumePar = null
         }
         release(keepSession = autoPlayOnReady)
+        seekTarget = null
         boundChapterUrl = null
         boundChapterId = null
         lookupPending = false
@@ -114,10 +115,19 @@ internal class WebViewNarration(
 
     /** Looks up the overlay of the freshly rendered chapter. Disabled when the content pipeline rewrites text. */
     fun onChapterReady(chapterUrl: String?, chapterId: Long?, narrationBlocked: Boolean) {
+        // The chapter that just ended reloading must not consume the handoff and play again from its start.
+        if (autoPlayOnReady && chapterId != null && chapterId == armedAfterChapterId) {
+            val successorUrl = boundChapterUrl
+            val successorId = boundChapterId
+            // A successor already bound keeps the handoff, looked up again for the reloaded document.
+            if (successorUrl != null && successorId != null && successorId != chapterId) {
+                onChapterReady(successorUrl, successorId, narrationBlocked)
+                return
+            }
+            autoPlayOnReady = false
+        }
         val token = ++lookupToken
         lookupFailed = false
-        // The chapter that just ended reloading must not consume the handoff and play again from its start.
-        if (autoPlayOnReady && chapterId != null && chapterId == armedAfterChapterId) autoPlayOnReady = false
         val sameChapter = chapterUrl != null && chapterUrl == boundChapterUrl
         resumePar = if (sameChapter) controller?.effectivePar?.takeIf { it >= 0 } ?: resumePar else null
         // A same-chapter re-render or an armed handoff carries the session; any other chapter change ends it.
@@ -128,6 +138,7 @@ internal class WebViewNarration(
             afterLookup = null
             // A seek queued for the previous chapter's lookup must not land in this one.
             pendingSeek = null
+            seekTarget = null
         }
         release(keepSession = keepSession)
         boundChapterUrl = chapterUrl
@@ -167,7 +178,12 @@ internal class WebViewNarration(
             narrationController.prepare(info.overlay, resumePar ?: 0)
             pendingSeek?.let { (index, fragmentId) ->
                 pendingSeek = null
-                if (fragmentId != null) narrationController.seekToFragment(fragmentId) else index?.let(narrationController::seekToPar)
+                if (fragmentId != null) {
+                    narrationController.seekToFragment(fragmentId)
+                } else {
+                    index?.let(narrationController::seekToPar)
+                }
+                markSeek()
             }
             pushState(available = true, parCount = info.overlay.pars.size, rate = narrationController.rate)
             resumePar?.let { index -> pars.getOrNull(index)?.let { callbacks.onParChanged(index, it) } }
@@ -201,6 +217,7 @@ internal class WebViewNarration(
         autoPlayOnReady = false
         wantsToPlay = false
         resumePar = null
+        seekTarget = null
         endSession()
         clearPage()
         evaluateJs(
@@ -243,13 +260,14 @@ internal class WebViewNarration(
     }
 
     fun playFrom(fragmentId: String) {
-        userSeek = true
         val narrationController = controller
         if (narrationController == null) {
             // The replacement controller of a pending or retried lookup starts at this fragment.
             if (lookupPending || lookupFailed) pendingSeek = null to fragmentId
         } else if (!narrationController.seekToFragment(fragmentId)) {
             return
+        } else {
+            markSeek()
         }
         play()
     }
@@ -271,6 +289,7 @@ internal class WebViewNarration(
         wantsToPlay = false
         resumePar = null
         pendingSeek = null
+        seekTarget = null
         controller?.cancelLoad()
         controller?.pause()
         endSession()
@@ -283,33 +302,45 @@ internal class WebViewNarration(
     }
 
     fun step(delta: Int) {
-        userSeek = true
-        controller?.step(delta)
+        val narrationController = controller ?: return
+        val before = narrationController.effectivePar
+        narrationController.step(delta)
+        // A step with nowhere to go grants nothing.
+        if (narrationController.effectivePar != before) markSeek()
     }
 
-    private var userSeek = false
+    // The checkpoint of this chapter and par, produced by an explicit seek, may move far back.
+    private var seekTarget: Pair<Long?, Int>? = null
 
-    /** True once after a seek or step, whose position is saved even when it moves far back. */
-    fun takeUserSeek(): Boolean = userSeek.also { userSeek = false }
+    private fun markSeek() {
+        seekTarget = controller?.effectivePar?.takeIf { it >= 0 }?.let { boundChapterId to it }
+        // A seek to the par already shown publishes no par change, so its checkpoint is requested here.
+        onSessionChanged()
+    }
+
+    /** Whether [chapterId] at [par] is the result of an explicit seek whose checkpoint is not saved yet. */
+    fun isSeekTarget(chapterId: Long, par: Int): Boolean = seekTarget == (chapterId to par)
+
+    /** True once for the checkpoint an explicit seek produced, which is saved even when it moves far back. */
+    fun takeUserSeek(chapterId: Long, par: Int): Boolean =
+        isSeekTarget(chapterId, par).also { if (it) seekTarget = null }
 
     fun seekToIndex(index: Int) {
-        userSeek = true
         val narrationController = controller
         if (narrationController == null) {
             if (sessionActive) pendingSeek = index to null
             return
         }
-        narrationController.seekToPar(index)
+        if (narrationController.seekToPar(index)) markSeek()
     }
 
     fun seekToFragment(fragmentId: String) {
-        userSeek = true
         val narrationController = controller
         if (narrationController == null) {
             if (sessionActive) pendingSeek = null to fragmentId
             return
         }
-        narrationController.seekToFragment(fragmentId)
+        if (narrationController.seekToFragment(fragmentId)) markSeek()
     }
 
     fun setRate(rate: Float) {

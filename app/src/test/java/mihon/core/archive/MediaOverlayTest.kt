@@ -363,4 +363,16 @@ class MediaOverlayTest {
         assertEquals("ogg", narrationAudioExtension("audio/ogg"))
         assertEquals("opus", narrationAudioExtension("audio/opus"))
     }
+
+    @Test
+    fun `packaged audio extension honors declared codecs in any case`() {
+        assertEquals("ogg", narrationAudioFileExtension("audio/speech.opus", "audio/ogg; codecs=vorbis"))
+        assertEquals("ogg", narrationAudioFileExtension("audio/speech.opus", "audio/ogg; CODECS=vorbis"))
+        assertEquals("opus", narrationAudioFileExtension("audio/speech.opus", "audio/ogg; CODECS=opus"))
+        assertEquals("opus", narrationAudioFileExtension("audio/speech.opus", "audio/ogg"))
+        assertEquals("ogg", narrationAudioFileExtension("audio/speech.ogg", "audio/ogg"))
+        assertEquals("mp3", narrationAudioFileExtension("audio/track", null))
+        assertEquals("m4a", narrationAudioFileExtension("audio/a.m4a", null))
+        assertNull(narrationAudioFileExtension("audio/a.bin", "application/octet-stream"))
+    }
 }

@@ -1789,6 +1789,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * service would lose progress until the user returns.
      */
     private var lastSavedTtsChunkIndex: Int = -1
+    private var pageNarrationPlayToken = 0
     private var lastSavedNarrationPar: Pair<Long, Int>? = null
     private var narrationSaveInFlight: Pair<Long, Int>? = null
     private var narrationSaveSeq = 0
@@ -1809,7 +1810,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val fragment = narration.currentFragmentId.orEmpty()
         val key = chapterId to par
         if (narrationSaveInFlight == key) return
-        if (lastSavedNarrationPar == key) {
+        // A deliberate seek retries its checkpoint even when an earlier save of that par was rejected.
+        if (lastSavedNarrationPar == key && !narration.isSeekTarget(chapterId, par)) {
             narrationSaveInFlight = null
             narrationSaveSeq++
             return
@@ -1825,7 +1827,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
-            val allowance = if (narration.takeUserSeek()) 100 else 10
+            val allowance = if (narration.takeUserSeek(chapterId, par)) 100 else 10
             activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio), allowance)
         }
     }
@@ -2595,8 +2597,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             activity.viewModel.getSource() is tachiyomi.source.local.LocalNovelSource
 
     /** Defers [retry] while the overlay lookup that decides between narration and TTS runs. */
-    private fun awaitNarrationLookup(chapterId: Long? = null, retry: () -> Unit): Boolean {
-        if (!preferences.novelNarrationPreferred.get()) return false
+    // An explicit narration Play binds the reading chapter whatever the TTS/narration preference says.
+    private fun awaitNarrationLookup(chapterId: Long? = null, explicit: Boolean = false, retry: () -> Unit): Boolean {
+        if (!explicit && !preferences.novelNarrationPreferred.get()) return false
         bindNarrationToReadingChapter(chapterId)
         val generation = ttsPointStartGeneration
         return narration.runAfterLookup { if (generation == ttsPointStartGeneration) retry() }
@@ -3288,15 +3291,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         fun requestNarration(command: String, arg: String) {
             activity.runOnUiThread {
                 if (SystemClock.uptimeMillis() - lastTouchUpUptime > USER_GESTURE_WINDOW_MS) return@runOnUiThread
+                // A later page Play or Pause supersedes a Play still waiting for its overlay.
+                if (command == "play" || command == "pause") pageNarrationPlayToken++
+                val token = pageNarrationPlayToken
                 if (command == "play") {
                     // A new Play follows the chapter being read, not one an earlier session left bound.
                     val replay = {
-                        if (narration.available) {
+                        if (token == pageNarrationPlayToken && narration.available) {
                             stopTtsForNarration()
                             narration.handleCommand(command, arg)
                         }
                     }
-                    if (!narration.sessionActive && awaitNarrationLookup(retry = replay)) return@runOnUiThread
+                    if (!narration.sessionActive && awaitNarrationLookup(explicit = true, retry = replay)) {
+                        return@runOnUiThread
+                    }
                     replay()
                     return@runOnUiThread
                 }

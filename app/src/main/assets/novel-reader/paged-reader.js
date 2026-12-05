@@ -532,9 +532,10 @@
         if (!enabled || !p.restored) return;
         var idx = pageOfElement(el);
         if (idx === null) return;
-        var pc = p.pageCount || computePageCount();
+        // Measured in the same layout as the element, since a late reflow may not have updated p.pageCount yet.
+        var pc = computePageCount();
         idx = Math.max(0, Math.min(idx, pc - 1));
-        if (idx === p.pageIndex) return;
+        if (idx === p.pageIndex && pc === p.pageCount) return;
         p.lastRatio = pc > 0 ? (idx + 1) / pc : 0;
         landOnPage(idx, pc, true);
     };

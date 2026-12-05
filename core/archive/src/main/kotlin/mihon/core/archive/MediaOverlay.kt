@@ -150,6 +150,27 @@ fun narrationAudioExtension(mediaType: String): String? {
     }
 }
 
+/**
+ * Extension to package the audio entry [href] under, from its declared [mediaType] and its own file
+ * extension, or null when neither identifies a supported format.
+ */
+fun narrationAudioFileExtension(href: String, mediaType: String?): String? {
+    val ownExtension = href.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
+        .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
+    // A plain audio/ogg also covers opus, which its own .opus extension tells apart.
+    val declared = mediaType?.let(::narrationAudioExtension)?.let {
+        val parameters = mediaType.substringAfter(';', "")
+        if (it == "ogg" && !parameters.contains("codecs", ignoreCase = true) && ownExtension.equals("opus", true)) {
+            "opus"
+        } else {
+            it
+        }
+    }
+    return declared
+        ?: ownExtension?.takeIf { it.lowercase() in EpubWriter.AUDIO_EXTENSIONS }
+        ?: "mp3".takeIf { ownExtension == null && mediaType == null }
+}
+
 /** Reads a global (non-refining) `<meta property="[property]">` value from an OPF document. */
 internal fun Document.opfMetaProperty(property: String): String? =
     getElementsByTag("meta")
