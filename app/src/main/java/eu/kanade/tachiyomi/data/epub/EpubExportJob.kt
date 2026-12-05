@@ -969,8 +969,8 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         chapterHref: String?,
         fallbackOrder: Int?,
     ): mihon.core.archive.EpubReader.EpubChapter? {
-        return findTocEntryForHref(toc, chapterHref)
-            ?: fallbackOrder?.let { order -> toc.getOrNull(order) }
+        if (!chapterHref.isNullOrBlank()) return findTocEntryForHref(toc, chapterHref)
+        return fallbackOrder?.let { order -> toc.getOrNull(order) }
     }
 
     private fun stripVolumePrefix(chapterName: String, volumeLabel: String): String {

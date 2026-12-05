@@ -202,6 +202,8 @@ class NarrationController(
         val clipping = MediaItem.ClippingConfiguration.Builder()
             .setStartPositionMs(timeline.clipStartMs(segmentIndex))
             .apply { timeline.clipEndMs(segmentIndex)?.let { setEndPositionMs(it) } }
+            // Fragmented MP4 without an index is unseekable; it is then played up to the clip start instead.
+            .setAllowUnseekableMedia(true)
             .build()
         return MediaItem.Builder()
             .setUri(Uri.fromFile(audioSource.fileFor(timeline.segments[segmentIndex].audioHref, isActive)))

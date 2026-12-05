@@ -130,10 +130,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         // An overlay fragment of chapterId: appended chapters share the document, so ids can repeat across them.
         const val NARRATION_FRAGMENT_JS = """
             function(id, chapterId) {
-                if (chapterId == null) return id ? document.getElementById(id) : null;
+                if (chapterId == null) {
+                    return id ? document.getElementById(id) || document.getElementById(id.toLowerCase()) : null;
+                }
                 var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]');
                 if (!id) return root;
-                return root ? root.querySelector('#' + CSS.escape(id)) : null;
+                if (!root) return null;
+                // Forced lowercase also lowercases the rendered ids.
+                return root.querySelector('#' + CSS.escape(id)) || root.querySelector('#' + CSS.escape(id.toLowerCase()));
             }
         """
 
@@ -261,10 +265,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 if (caret && !(anchor && anchor.contains(caret.startContainer))) caret = null;
                 if (anchor && anchor.isConnected) {
                     var before = null;
+                    var outer = null;
+                    var outerId = null;
                     for (var i = 0; i < ids.length; i++) {
                         var f = ($NARRATION_FRAGMENT_JS)(ids[i], chapterId);
                         if (!f) continue;
-                        if (f === anchor || f.contains(anchor)) return ids[i];
+                        if (f === anchor) return ids[i];
+                        if (f.contains(anchor)) {
+                            if (!outer || outer.contains(f)) { outer = f; outerId = ids[i]; }
+                            continue;
+                        }
                         if (anchor.contains(f)) {
                             // Several fragments can share the dropped element: take the one at or before the dropped text.
                             if (!caret || f.contains(caret.startContainer)) return ids[i];
@@ -277,9 +287,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         if (anchor.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_PRECEDING) {
                             before = ids[i];
                         } else {
-                            return before || ids[i];
+                            return outerId || before || ids[i];
                         }
                     }
+                    if (outerId) return outerId;
                     if (before) return before;
                 }
                 return ($PARAGRAPH_TO_FRAGMENT_JS)(index, ids, chapterId);
@@ -1781,12 +1792,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
-            // Narration moves back only on a deliberate seek or step, so its position is kept even then.
-            activity.saveNovelProgress(
-                page,
-                NovelProgress.progressToPercent(ratio),
-                backwardJumpAllowancePercent = 100,
-            )
+            activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio))
         }
     }
 

@@ -1300,8 +1300,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 val page = loaded.chapter.pages?.firstOrNull() ?: return
                 val percent = scrollProgressOfOffset(loaded, range.first)?.let(NovelProgress::progressToPercent)
                     ?: (range.first * 100 / length)
-                // Narration moves back only on a deliberate seek or step, so its position is kept even then.
-                activity.saveNovelProgress(page, percent.coerceIn(0, 100), backwardJumpAllowancePercent = 100)
+                activity.saveNovelProgress(page, percent.coerceIn(0, 100))
             }
 
             override fun onChapterEnded(chapterId: Long) = handoffNarrationToNextChapter(chapterId)
@@ -1466,7 +1465,7 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             narration.sessionActive -> narration.currentLocation ?: narration.pendingLocation
             isTtsActive() -> ttsController.ttsPlaybackChapterId?.let { id ->
                 ttsController.currentCharOffset()?.let { id to it }
-            }
+            } ?: pendingTtsTextTarget
             else -> null
         }
         val wasActive = isTtsActive()

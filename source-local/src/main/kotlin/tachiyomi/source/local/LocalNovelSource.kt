@@ -599,7 +599,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             overlay.copy(pars = pars)
                 .takeIf { it.pars.isNotEmpty() }
                 ?.let { NarrationInfo(it, file.uri, fingerprint) }
-        } ?: return null
+        }
         // A replacement while the overlay was read could pair it with the other version's audio.
         if (epubFingerprint(file.uri) != fingerprint) {
             throw IOException("${file.uri} changed while its overlay was read")
