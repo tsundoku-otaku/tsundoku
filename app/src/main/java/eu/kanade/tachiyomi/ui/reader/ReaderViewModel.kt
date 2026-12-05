@@ -979,7 +979,10 @@ class ReaderViewModel @JvmOverloads constructor(
                 }
                 if (held) return@withLock
 
-                if (!backwardJump) selectedChapter.chapter.last_page_read = clampedProgress
+                // A completion never moves the position back, even within the allowance.
+                if (!backwardJump && !(completed && clampedProgress < currentProgress)) {
+                    selectedChapter.chapter.last_page_read = clampedProgress
+                }
 
                 // Mark as read if at the configured threshold or more
                 val markAsReadThreshold = readerPreferences.novelMarkAsReadThreshold.get()

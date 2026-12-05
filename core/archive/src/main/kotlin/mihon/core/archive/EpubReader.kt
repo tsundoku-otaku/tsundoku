@@ -185,12 +185,8 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         val mediaTypes = getManifestMediaTypes()
         val names = entryNames()
         // Without any playable audio in the archive, no overlay needs to be parsed.
-        // An untyped entry without an extension (such as mimetype) is not taken for audio.
-        val hasAudio = names.any { name ->
-            val type = mediaTypes[name]
-            isSupportedNarrationAudio(name, type) &&
-                (type?.startsWith("audio/") == true || '.' in name.substringAfterLast('/'))
-        }
+        // The same rule the narration lookup applies to each par's audio.
+        val hasAudio = names.any { name -> isSupportedNarrationAudio(name, mediaTypes[name]) }
         if (!hasAudio) return false
         // Bounds the preview's work on a book whose overlays never reach its audio.
         val smilBudget = longArrayOf(MAX_PREVIEW_SMIL_BYTES)

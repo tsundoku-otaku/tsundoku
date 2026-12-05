@@ -2447,7 +2447,8 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             val toRemove = loadedChapters.first()
             if (narration.sessionActive && toRemove.chapter.chapter.id == narration.requestedChapterId) {
                 // Playing or handing off keeps the chapter; a paused session left behind ends so the queue stays bounded.
-                if (!narration.paused || pendingNarrationChapterId != null || narrationHandoffJob != null) break
+                val handoffPending = pendingNarrationChapterId != null || narrationHandoffJob?.isActive == true
+                if (!narration.paused || handoffPending) break
                 narration.stop()
             }
             var removedHeight = toRemove.headerView.height + toRemove.block.container.height
