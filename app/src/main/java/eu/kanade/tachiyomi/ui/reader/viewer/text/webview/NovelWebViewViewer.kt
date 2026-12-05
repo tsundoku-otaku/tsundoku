@@ -137,7 +137,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 if (!id) return root;
                 if (!root) return null;
                 // Forced lowercase also lowercases the rendered ids.
-                return root.querySelector('#' + CSS.escape(id)) || root.querySelector('#' + CSS.escape(id.toLowerCase()));
+                return root.querySelector('#' + CSS.escape(id)) ||
+                    root.querySelector('#' + CSS.escape(id.toLowerCase()));
             }
         """
 
