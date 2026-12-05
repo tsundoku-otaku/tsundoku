@@ -4325,7 +4325,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             return
         }
-        if (x != null && y != null && pointChapterId == null && preferences.novelNarrationPreferred.get()) {
+        if (x != null && y != null && pointChapterId == null && canNarrate()) {
             // Appended chapters share the viewport, so the overlay is the one of the chapter under the point.
             val script = "window.__tdDropAnchor = document.elementFromPoint($x, $y); " +
                 "window.__tdDropCaret = document.caretRangeFromPoint ? document.caretRangeFromPoint($x, $y) : null; " +
