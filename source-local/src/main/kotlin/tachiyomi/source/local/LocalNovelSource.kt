@@ -542,7 +542,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         return Archive.isSupported(file)
     }
 
-    /** [fingerprint] identifies the EPUB version [overlay] was read from, empty when it could not be read. */
+    /** [fingerprint] identifies the EPUB version [overlay] was read from. */
     data class NarrationInfo(val overlay: MediaOverlay, val epubUri: android.net.Uri, val fingerprint: String)
 
     private val narrationLookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -570,7 +570,8 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         val urlParts = chapterUrl.split("#", limit = 2)
         val file = resolveChapterFile(urlParts[0]) ?: return null
         if (!file.extension.equals("epub", true)) return null
-        val fingerprint = epubFingerprint(file.uri)
+        // Without a version the audio could not be matched to this overlay, so the lookup fails.
+        val fingerprint = epubFingerprint(file.uri).ifEmpty { throw IOException("Cannot identify ${file.uri}") }
         val info = file.epubReader(context).use { epub ->
             val chapterHref = urlParts.getOrNull(1)?.takeIf { it.isNotBlank() }
                 ?: epub.getSpinePageHrefs().singleOrNull()

@@ -2016,8 +2016,9 @@ class ReaderActivity : BaseActivity() {
         progressPercentage: Int,
         backwardJumpAllowancePercent: Int = 10,
         markRead: Boolean = true,
+        completed: Boolean = false,
     ) {
-        viewModel.saveNovelProgress(page, progressPercentage, backwardJumpAllowancePercent, markRead)
+        viewModel.saveNovelProgress(page, progressPercentage, backwardJumpAllowancePercent, markRead, completed)
     }
 
     /**

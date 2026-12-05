@@ -129,8 +129,12 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         packageDir: String,
         smilBudget: LongArray? = null,
     ): MediaOverlay? {
-        val entryPath = documentPath.takeIf { findMediaOverlayItem(opf, it, packageDir, ::resolveZipPath) != null }
-            ?: resolveZipPath(packageDir, documentPath)
+        // An existing raw entry is that document even without an overlay, so another one's is never taken for it.
+        val entryPath = when {
+            findMediaOverlayItem(opf, documentPath, packageDir, ::resolveZipPath) != null -> documentPath
+            getInputStream(documentPath)?.use { true } == true -> documentPath
+            else -> resolveZipPath(packageDir, documentPath)
+        }
         return buildMediaOverlay(
             opf = opf,
             documentPath = entryPath,

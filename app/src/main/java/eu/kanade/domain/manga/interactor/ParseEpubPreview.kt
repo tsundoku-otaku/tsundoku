@@ -5,9 +5,11 @@ import android.net.Uri
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
+import logcat.LogPriority
 import mihon.core.archive.EpubReader
 import mihon.core.archive.epubReader
 import org.jsoup.nodes.Element
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.source.local.metadata.fillMetadata
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -83,7 +85,9 @@ class ParseEpubPreview {
                         .map { it.title.trim() }
                         .filter { it.isNotEmpty() }
                 }.getOrDefault(emptyList())
-                val hasReadAloud = runCatching { epubReader.hasAnyMediaOverlay() }.getOrDefault(false)
+                val hasReadAloud = runCatching { epubReader.hasAnyMediaOverlay() }
+                    .onFailure { logcat(LogPriority.WARN, it) { "Read-aloud detection failed for $fileName" } }
+                    .getOrDefault(false)
 
                 epubReader.close()
                 tempFile.delete()

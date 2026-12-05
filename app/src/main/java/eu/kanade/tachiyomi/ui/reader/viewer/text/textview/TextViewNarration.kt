@@ -179,7 +179,12 @@ internal class TextViewNarration(
 
     /** Text offsets of [chapterId] are recomputed after it is rendered again. */
     fun onChapterRendered(chapterId: Long) {
-        if (chapterId == boundChapterId) parRanges = null
+        if (chapterId != boundChapterId) return
+        parRanges = null
+        // A playing session highlights on its next par; a paused one would show nothing until then.
+        if (!paused || switching) return
+        val par = controller?.currentPar?.takeIf { it >= 0 } ?: return
+        ranges()?.getOrNull(par)?.let { host.highlight(chapterId, it) }
     }
 
     fun stop() {

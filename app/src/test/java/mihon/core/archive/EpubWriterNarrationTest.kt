@@ -141,7 +141,11 @@ class EpubWriterNarrationTest {
         val opf = entries.getValue("OEBPS/content.opf").decodeToString()
         assertTrue("""<meta property="media:duration">0:00:02.500</meta>""" in opf)
         assertTrue("""refines="#smil-chapter0000">0:00:02.500</meta>""" in opf)
-        assertFalse("clipEnd" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
+        val pars = xml(entries.getValue("OEBPS/smil/chapter0000.smil")).select("par")
+        assertEquals(listOf("../chapter0000.xhtml#p"), pars.map { it.selectFirst("text")!!.attr("src") })
+        assertEquals(listOf("../audio/a0.mp3"), pars.map { it.selectFirst("audio")!!.attr("src") })
+        assertEquals(listOf("0:00:00.500"), pars.map { it.selectFirst("audio")!!.attr("clipBegin") })
+        assertTrue(pars.none { it.selectFirst("audio")!!.hasAttr("clipEnd") })
     }
 
     @Test
@@ -158,7 +162,35 @@ class EpubWriterNarrationTest {
         val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p1">a</p><p id="p2">b</p>""", narration = narration)))
 
         assertTrue("""<meta property="media:duration">0:00:05.000</meta>""" in entries.getValue("OEBPS/content.opf").decodeToString())
-        assertFalse("clipEnd" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
+        val pars = xml(entries.getValue("OEBPS/smil/chapter0000.smil")).select("par")
+        assertEquals(
+            listOf("../chapter0000.xhtml#p1", "../chapter0000.xhtml#p2"),
+            pars.map { it.selectFirst("text")!!.attr("src") },
+        )
+        assertEquals(listOf("0:00:00.000", "0:00:01.000"), pars.map { it.selectFirst("audio")!!.attr("clipBegin") })
+        assertTrue(pars.none { it.selectFirst("audio")!!.hasAttr("clipEnd") })
+    }
+
+    @Test
+    fun `chapter css and package metadata use the class of the narration that survived`() {
+        val a = audioFile("one.mp3", byteArrayOf(1))
+        val b = audioFile("two.mp3", byteArrayOf(2))
+        val lost = EpubWriter.Narration("first", null, listOf(par("nope", "x", 0, 1000)), mapOf("x" to a))
+        val kept = EpubWriter.Narration("second", null, listOf(par("p", "y", 0, 1000)), mapOf("y" to b))
+
+        val entries = write(
+            listOf(
+                EpubWriter.Chapter("A", "<p>text</p>", narration = lost),
+                EpubWriter.Chapter("B", """<p id="p">t</p>""", narration = kept),
+            ),
+        )
+
+        val opf = entries.getValue("OEBPS/content.opf").decodeToString()
+        assertTrue("""<meta property="media:active-class">second</meta>""" in opf)
+        val chapterB = entries.getValue("OEBPS/chapter0001.xhtml").decodeToString()
+        assertTrue(".second" in chapterB)
+        assertFalse(".first" in chapterB)
+        assertFalse(".first" in entries.getValue("OEBPS/chapter0000.xhtml").decodeToString())
     }
 
     @Test

@@ -923,12 +923,17 @@ class ReaderViewModel @JvmOverloads constructor(
      * Saves reading progress for novel chapters using percentage (0-100).
      * Used by NovelViewer to save scroll position.
      */
-    /** [markRead] false saves only the position, for a checkpoint that must not complete the chapter. */
+    /**
+     * [markRead] false saves only the position, for a checkpoint that must not complete the chapter.
+     * [completed] marks the chapter read whatever the position, for a narration that finished enough of its text;
+     * a position behind the saved one is then not stored.
+     */
     fun saveNovelProgress(
         page: ReaderPage,
         progressPercentage: Int,
         backwardJumpAllowancePercent: Int = 10,
         markRead: Boolean = true,
+        completed: Boolean = false,
     ) {
         val selectedChapter = page.chapter
 
@@ -945,10 +950,10 @@ class ReaderViewModel @JvmOverloads constructor(
                 val clampedProgress = progressPercentage.coerceIn(0, 100)
                 val currentProgress = selectedChapter.chapter.last_page_read
 
-                // Skip save if progress hasn't changed and there is no read state to complete
-                if (clampedProgress == currentProgress && (!markRead || selectedChapter.chapter.read)) {
-                    return@withLock
-                }
+                val completes = completed && !selectedChapter.chapter.read
+
+                // Skip save if progress hasn't changed at all
+                if (clampedProgress == currentProgress && !completes) return@withLock
 
                 // Reject large backward jumps, including spurious 0% reports that fire during
                 // relayout/recreation (e.g. orientation lock). A 0 used to be exempted here,
@@ -956,7 +961,8 @@ class ReaderViewModel @JvmOverloads constructor(
                 // 10%; paged mode passes ceil(100/pageCount)% instead (see
                 // NovelWebViewViewer.saveProgress), since one page of a short chapter can
                 // legitimately be a >10% jump - but only that much, not an unconditional bypass.
-                if (clampedProgress < currentProgress - backwardJumpAllowancePercent) {
+                val backwardJump = clampedProgress < currentProgress - backwardJumpAllowancePercent
+                if (backwardJump && !completes) {
                     logcat(LogPriority.DEBUG) {
                         "NovelProgress: Skipping save - new progress $clampedProgress% is much less than current $currentProgress%"
                     }
@@ -973,14 +979,14 @@ class ReaderViewModel @JvmOverloads constructor(
                 }
                 if (held) return@withLock
 
-                selectedChapter.chapter.last_page_read = clampedProgress
+                if (!backwardJump) selectedChapter.chapter.last_page_read = clampedProgress
 
                 // Mark as read if at the configured threshold or more
                 val markAsReadThreshold = readerPreferences.novelMarkAsReadThreshold.get()
                 val wasRead = selectedChapter.chapter.read
                 // A report made during the jump keeps its 100% rule even if the jump ended before it ran.
                 val threshold = if (jumpedWhenReported) 100 else markAsReadThreshold
-                if (markRead && clampedProgress >= threshold && !wasRead) {
+                if ((completes || (markRead && clampedProgress >= threshold)) && !wasRead) {
                     selectedChapter.chapter.read = true
                     updateTrackChapterRead(selectedChapter)
                     deleteChapterIfNeeded(selectedChapter)

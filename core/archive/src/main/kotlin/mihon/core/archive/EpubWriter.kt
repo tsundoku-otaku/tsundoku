@@ -424,7 +424,7 @@ $spineItems
     private fun cssIdentifier(value: String): String = buildString {
         value.forEachIndexed { index, char ->
             val plain = char in 'a'..'z' || char in 'A'..'Z' || char == '_' || char == '-' ||
-                (char in '0'..'9' && index > 0)
+                (char in '0'..'9' && index > 0 && !(index == 1 && value[0] == '-'))
             if (plain) append(char) else append('\\').append(char.code.toString(16)).append(' ')
         }
     }

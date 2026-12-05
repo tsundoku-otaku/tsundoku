@@ -1315,7 +1315,13 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 val page = loaded.chapter.pages?.firstOrNull() ?: return
                 val percent = scrollProgressOfOffset(loaded, range.first)?.let(NovelProgress::progressToPercent)
                     ?: (range.first * 100 / length)
-                activity.saveNovelProgress(page, percent.coerceIn(0, 100), markRead = false)
+                // Narration moves back only on a deliberate seek or step, so its position is kept even then.
+                activity.saveNovelProgress(
+                    page,
+                    percent.coerceIn(0, 100),
+                    backwardJumpAllowancePercent = 100,
+                    markRead = false,
+                )
             }
 
             override fun onChapterEnded(chapterId: Long) = handoffNarrationToNextChapter(chapterId)
@@ -1329,7 +1335,11 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val words = text.split(NARRATION_SEPARATOR).filter { it.isNotEmpty() }
         if (words.isEmpty() || from >= fullText.length) return null
         // Whole words only, so a fragment "he" does not match inside "the".
-        val pattern = Regex(words.joinToString(NARRATION_SEPARATOR.pattern) { Regex.escape(it) })
+        // Case-insensitive, since the reader may render the text with its case changed (forced lowercase).
+        val pattern = Regex(
+            words.joinToString(NARRATION_SEPARATOR.pattern) { Regex.escape(it) },
+            RegexOption.IGNORE_CASE,
+        )
         var found = pattern.find(fullText, from.coerceAtLeast(0))
         while (found != null && !found.range.isWholeWordIn(fullText)) {
             found = pattern.find(fullText, found.range.first + 1)
@@ -1416,25 +1426,25 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
         val endedPage = ended?.chapter?.pages?.firstOrNull()
         val textLength = ended?.block?.fullText?.length ?: 0
         val endOffset = narration.lastParEnd
-        if (endedPage != null && (endOffset != null || textLength <= 0)) {
-            val percent = when {
-                endOffset == null || textLength <= 0 -> 100
-                else -> ended?.let { scrollProgressOfOffset(it, (endOffset + 1).coerceAtMost(textLength - 1)) }
-                    ?.let(NovelProgress::progressToPercent)
-                    ?: ((endOffset + 1) * 100 / textLength)
-            }.coerceIn(0, 100)
+        // Without the rendered text the coverage is unknown, so the saved progress stays as it is.
+        if (ended != null && endedPage != null && endOffset != null && textLength > 0) {
+            val percent = scrollProgressOfOffset(ended, (endOffset + 1).coerceAtMost(textLength - 1))
+                ?.let(NovelProgress::progressToPercent)
+                ?: ((endOffset + 1) * 100 / textLength)
             // The resume position reaches 100% a viewport before the text ends, so the read decision uses text coverage.
-            val coveredPercent = if (endOffset == null || textLength <= 0) 100 else (endOffset + 1) * 100 / textLength
+            val coveredPercent = (endOffset + 1) * 100 / textLength
             if (currentPage?.chapter === endedPage.chapter) {
                 progressSaveJob?.cancel()
                 pendingSave = null
-                lastSavedProgress = percent / 100f
-                lastSavePositionOnly = false
+                lastSavedProgress = percent.coerceIn(0, 100) / 100f
+                // A later flush of this position must not complete a chapter the coverage left unread.
+                lastSavePositionOnly = true
             }
             activity.saveNovelProgress(
                 endedPage,
-                percent,
-                markRead = coveredPercent >= preferences.novelMarkAsReadThreshold.get(),
+                percent.coerceIn(0, 100),
+                markRead = false,
+                completed = coveredPercent >= preferences.novelMarkAsReadThreshold.get(),
             )
         }
         if (!preferences.novelTtsAutoNextChapter.get()) {

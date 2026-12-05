@@ -119,6 +119,8 @@ internal class WebViewNarration(
         if (!sameChapter) {
             clearPage()
             afterLookup = null
+            // A seek queued for the previous chapter's lookup must not land in this one.
+            pendingSeek = null
         }
         release(keepSession = keepSession)
         boundChapterUrl = chapterUrl
