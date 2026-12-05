@@ -1800,7 +1800,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
-            activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio))
+            val allowance = if (narration.takeUserSeek()) 100 else 10
+            activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio), allowance)
         }
     }
 
@@ -2519,7 +2520,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val startGeneration = narrationStartGeneration
         narrationAppendJob?.cancel()
         narrationAppendJob = scope.launch {
-            withTimeoutOrNull(30_000L) {
+            val nextLoaded = loadedChapters.indexOfFirst { it.chapter.id == endedId }
+                .let { it >= 0 && it + 1 < loadedChapters.size }
+            if (!nextLoaded) withTimeoutOrNull(30_000L) {
                 appendJob?.join()
                 if (stopGeneration == ttsStopGeneration && loadedChapters.lastOrNull()?.chapter?.id == endedId &&
                     !isLoadingNext
@@ -2562,11 +2565,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         narration.onChapterReady(chapter.url, chapter.id, activity.isTranslationEnabled())
     }
 
-    /** Defers [retry] while the overlay lookup that decides between narration and TTS runs. */
     private fun canNarrate(): Boolean =
         preferences.novelNarrationPreferred.get() &&
             activity.viewModel.getSource() is tachiyomi.source.local.LocalNovelSource
 
+    /** Defers [retry] while the overlay lookup that decides between narration and TTS runs. */
     private fun awaitNarrationLookup(chapterId: Long? = null, retry: () -> Unit): Boolean {
         if (!preferences.novelNarrationPreferred.get()) return false
         bindNarrationToReadingChapter(chapterId)
@@ -3261,8 +3264,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             activity.runOnUiThread {
                 if (SystemClock.uptimeMillis() - lastTouchUpUptime > USER_GESTURE_WINDOW_MS) return@runOnUiThread
                 if (command == "play") {
-                    if (!narration.available) return@runOnUiThread
-                    stopTtsForNarration()
+                    // A new Play follows the chapter being read, not one an earlier session left bound.
+                    val replay = {
+                        if (narration.available) {
+                            stopTtsForNarration()
+                            narration.handleCommand(command, arg)
+                        }
+                    }
+                    if (!narration.sessionActive && awaitNarrationLookup(retry = replay)) return@runOnUiThread
+                    replay()
+                    return@runOnUiThread
                 }
                 narration.handleCommand(command, arg)
             }
@@ -4003,7 +4014,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
         if (!webChapterContentReady && canNarrate()) {
             // The loading chapter's overlay decides between narration and TTS once it is rendered.
+            // The latest deferred start wins over an earlier read-from-here.
             pendingTtsAutoStartOnLoad = true
+            pendingTtsPoint = null
+            pendingTtsParagraph = null
+            if (ttsController.pendingStartRequest == TtsController.StartRequest.VIEWPORT) {
+                ttsController.pendingStartRequest = null
+            }
             return
         }
         ensureTtsInitialized()
@@ -4322,6 +4339,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             // The loading chapter's overlay decides between narration and TTS once it is rendered.
             pendingTtsPoint = if (x != null && y != null) x to y else null
             pendingTtsParagraph = paragraph
+            pendingTtsAutoStartOnLoad = false
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             return
         }

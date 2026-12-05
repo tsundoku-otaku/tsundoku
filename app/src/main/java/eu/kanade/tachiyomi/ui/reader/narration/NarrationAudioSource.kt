@@ -91,6 +91,7 @@ class EpubNarrationAudioSource(
                         check(expected < 0 || partial.length() == expected) {
                             "Truncated audio entry $audioHref: ${partial.length()} of $expected bytes"
                         }
+                        if (partial.length() == 0L) throw IOException("Audio entry $audioHref is empty")
                     }
                 }
                 if (!isActive()) throw CancellationException("Narration load was cancelled")

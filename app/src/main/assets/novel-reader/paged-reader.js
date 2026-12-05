@@ -162,6 +162,8 @@
     }
 
     function pageOfElement(el) {
+        // SVG elements have no offsetLeft, so their nearest HTML ancestor is measured.
+        while (el && !(el instanceof HTMLElement)) el = el.parentNode;
         if (!el) return null;
         var left = offsetLeftWithin(el, container());
         var w = pageWidth();

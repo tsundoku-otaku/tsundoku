@@ -86,7 +86,10 @@ internal class WebViewNarration(
     /** Marks that the next chapter that becomes ready should start narrating, used for chapter handoff. */
     fun armAutoPlay() {
         autoPlayOnReady = true
+        armedAfterChapterId = boundChapterId
     }
+
+    private var armedAfterChapterId: Long? = null
 
     val handoffArmed: Boolean get() = autoPlayOnReady
 
@@ -113,6 +116,8 @@ internal class WebViewNarration(
     fun onChapterReady(chapterUrl: String?, chapterId: Long?, narrationBlocked: Boolean) {
         val token = ++lookupToken
         lookupFailed = false
+        // The chapter that just ended reloading must not consume the handoff and play again from its start.
+        if (autoPlayOnReady && chapterId != null && chapterId == armedAfterChapterId) autoPlayOnReady = false
         val sameChapter = chapterUrl != null && chapterUrl == boundChapterUrl
         resumePar = if (sameChapter) controller?.effectivePar?.takeIf { it >= 0 } ?: resumePar else null
         // A same-chapter re-render or an armed handoff carries the session; any other chapter change ends it.
@@ -238,6 +243,7 @@ internal class WebViewNarration(
     }
 
     fun playFrom(fragmentId: String) {
+        userSeek = true
         val narrationController = controller
         if (narrationController == null) {
             // The replacement controller of a pending or retried lookup starts at this fragment.
@@ -277,10 +283,17 @@ internal class WebViewNarration(
     }
 
     fun step(delta: Int) {
+        userSeek = true
         controller?.step(delta)
     }
 
+    private var userSeek = false
+
+    /** True once after a seek or step, whose position is saved even when it moves far back. */
+    fun takeUserSeek(): Boolean = userSeek.also { userSeek = false }
+
     fun seekToIndex(index: Int) {
+        userSeek = true
         val narrationController = controller
         if (narrationController == null) {
             if (sessionActive) pendingSeek = index to null
@@ -290,6 +303,7 @@ internal class WebViewNarration(
     }
 
     fun seekToFragment(fragmentId: String) {
+        userSeek = true
         val narrationController = controller
         if (narrationController == null) {
             if (sessionActive) pendingSeek = null to fragmentId

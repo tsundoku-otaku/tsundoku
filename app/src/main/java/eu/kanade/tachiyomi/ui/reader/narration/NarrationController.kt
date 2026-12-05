@@ -223,6 +223,12 @@ class NarrationController(
             playWhenLoaded = loadJob?.isActive == true
             return
         }
+        // A Resume that runs before the queued report of a truncated end reports it instead of staying silent.
+        val failure = failureAtEnd
+        if (loaded.playbackState == Player.STATE_ENDED && failure != null) {
+            failAt(failure, timeline?.pars?.size ?: 0)
+            return
+        }
         // A player stays idle after an error until it is prepared again.
         if (loaded.playbackState == Player.STATE_IDLE) loaded.prepare()
         loaded.play()

@@ -883,7 +883,10 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                     .takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
                 // A plain audio/ogg also covers opus, which its own .opus extension tells apart.
                 val declared = mediaTypes[href]?.let(::narrationAudioExtension)
-                    ?.let { if (it == "ogg" && ownExtension.equals("opus", true)) "opus" else it }
+                    ?.let {
+                        val codecs = mediaTypes[href].orEmpty().substringAfter(';', "")
+                        if (it == "ogg" && "codecs" !in codecs && ownExtension.equals("opus", true)) "opus" else it
+                    }
                 val extension = declared
                     ?: ownExtension?.takeIf { it.lowercase() in EpubWriter.AUDIO_EXTENSIONS }
                     ?: "mp3".takeIf { ownExtension == null && mediaTypes[href] == null }
@@ -892,7 +895,9 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
                 val target = File(audioDir, "${extracted.size}.$extension")
                 val (entry, input) = localContext.reader.openEntry(href) ?: return@runCatching null
                 val expected = entry.size
-                input.use { target.outputStream().use { out -> it.copyLimited(out) } }
+                runCatching { input.use { target.outputStream().use { out -> it.copyLimited(out) } } }
+                    .onFailure { target.delete() }
+                    .getOrThrow()
                 if (expected >= 0 && target.length() != expected) {
                     target.delete()
                     error("Truncated narration audio $href: ${target.length()} of $expected bytes")

@@ -98,7 +98,7 @@ internal class TextViewNarration(
         get() {
             if (switching) return pendingLocation
             val chapterId = boundChapterId ?: return null
-            val par = controller?.currentPar?.takeIf { it >= 0 } ?: return null
+            val par = controller?.effectivePar?.takeIf { it >= 0 } ?: return null
             val start = ranges()?.getOrNull(par)?.first ?: return null
             return chapterId to start
         }
@@ -204,13 +204,20 @@ internal class TextViewNarration(
 
     fun step(delta: Int) {
         if (switching) return
+        userSeek = true
         controller?.step(delta)
     }
 
     fun seekToIndex(index: Int) {
         if (switching) return
+        userSeek = true
         controller?.seekToPar(index)
     }
+
+    private var userSeek = false
+
+    /** True once after a seek or step, whose position is saved even when it moves far back. */
+    fun takeUserSeek(): Boolean = userSeek.also { userSeek = false }
 
     fun release() {
         releaseController()

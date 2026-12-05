@@ -568,7 +568,8 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     private fun findNarrationInfo(chapterUrl: String): NarrationInfo? {
         val urlParts = chapterUrl.split("#", limit = 2)
-        val file = resolveChapterFile(urlParts[0]) ?: return null
+        // A missing file may come back, so the lookup fails instead of caching no narration.
+        val file = resolveChapterFile(urlParts[0]) ?: throw IOException("Cannot find ${urlParts[0]}")
         if (!file.extension.equals("epub", true)) return null
         // Without a version the audio could not be matched to this overlay, so the lookup fails.
         val fingerprint = epubFingerprint(file.uri).ifEmpty { throw IOException("Cannot identify ${file.uri}") }
