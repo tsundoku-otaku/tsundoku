@@ -64,7 +64,8 @@ class LibraryPageSqlTest {
                     latest_upload INTEGER NOT NULL DEFAULT 0,
                     chapter_fetched_at INTEGER NOT NULL DEFAULT 0,
                     last_read INTEGER NOT NULL DEFAULT 0,
-                    bookmark_count INTEGER NOT NULL DEFAULT 0
+                    bookmark_count INTEGER NOT NULL DEFAULT 0,
+                    is_pinned INTEGER NOT NULL DEFAULT 0
                 )
                 """.trimIndent(),
             )

@@ -19,7 +19,8 @@ internal object LibraryPageSql {
         M.last_update, M.next_update, M.cover_last_modified, M.date_added, M.calculate_interval,
         M.is_novel, M.total_count, M.read_count, M.latest_upload, M.chapter_fetched_at, M.last_read,
         M.bookmark_count,
-        coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0')
+        coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0'),
+        M.is_pinned
     """
 
     private const val UNREAD = "(M.total_count - M.read_count)"
