@@ -110,6 +110,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
+import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelReaderViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.textview.NovelViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
@@ -329,8 +330,7 @@ class ReaderActivity : BaseActivity() {
             .map { it.isLoadingAdjacentChapter }
             .distinctUntilChanged()
             .onEach { isLoading ->
-                val isNovelViewer = viewModel.state.value.viewer is NovelViewer ||
-                    viewModel.state.value.viewer is NovelWebViewViewer
+                val isNovelViewer = viewModel.state.value.viewer is NovelReaderViewer
                 if (!isNovelViewer) {
                     return@onEach
                 }
@@ -466,7 +466,7 @@ class ReaderActivity : BaseActivity() {
             if (showFindBar) dismissFindBar()
         }
 
-        val isNovelViewer = state.viewer is NovelViewer || state.viewer is NovelWebViewViewer
+        val isNovelViewer = state.viewer is NovelReaderViewer
         val statusBarAtBottomEdge = novelStatusBarPosition != "top"
 
         // Pad viewer_container by the status bar's height on its docked edge so content never renders
@@ -500,7 +500,7 @@ class ReaderActivity : BaseActivity() {
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            val isNovelMode = state.viewer is NovelViewer || state.viewer is NovelWebViewViewer
+            val isNovelMode = state.viewer is NovelReaderViewer
             if (!state.menuVisible && showPageNumber && !isNovelMode) {
                 ReaderPageIndicator(
                     currentPage = state.currentPage,
@@ -645,7 +645,7 @@ class ReaderActivity : BaseActivity() {
                     onShowMenus = { setMenuVisibility(true) },
                     onHideMenus = { setMenuVisibility(false) },
                     viewModel = settingsviewModel,
-                    isNovelMode = state.viewer is NovelViewer || state.viewer is NovelWebViewViewer,
+                    isNovelMode = state.viewer is NovelReaderViewer,
                 )
             }
             is ReaderViewModel.Dialog.ReadingModeSelect -> {
@@ -767,11 +767,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     override fun onPause() {
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.flushProgress()
-            is NovelWebViewViewer -> viewer.flushProgress()
-            else -> {}
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.flushProgress()
 
         lifecycleScope.launchNonCancellable {
             viewModel.updateHistory()
@@ -813,7 +809,7 @@ class ReaderActivity : BaseActivity() {
         // viewer is null until updateViewer() runs, which happens asynchronously after manga
         // loads. Rotating in that window shouldn't fall through to recreate() for a novel entry,
         // so fall back to the manga's type while the viewer hasn't been created yet.
-        val isNovel = viewer is NovelViewer || viewer is NovelWebViewViewer ||
+        val isNovel = viewer is NovelReaderViewer ||
             (viewer == null && state.manga?.isNovel == true)
         if (isNovel) {
             setMenuVisibility(state.menuVisible)
@@ -935,7 +931,7 @@ class ReaderActivity : BaseActivity() {
 
         val source = viewModel.getSource()
         val hasWebViewSupport = source is HttpSource || source is JsSource
-        val isNovelViewer = state.viewer is NovelViewer || state.viewer is NovelWebViewViewer
+        val isNovelViewer = state.viewer is NovelReaderViewer
 
         if (isNovelViewer) {
             var isAutoScrolling by remember { mutableStateOf(false) }
@@ -943,21 +939,12 @@ class ReaderActivity : BaseActivity() {
 
             // Get common callbacks that work for both viewer types
             val onScrollToTop: () -> Unit = {
-                when (val viewer = state.viewer) {
-                    is NovelViewer -> viewer.scrollToTop()
-                    is NovelWebViewViewer -> viewer.scrollToTop()
-                }
+                (state.viewer as? NovelReaderViewer)?.scrollToTop()
             }
             val onToggleAutoScroll: () -> Unit = {
-                when (val viewer = state.viewer) {
-                    is NovelViewer -> {
-                        viewer.toggleAutoScroll()
-                        isAutoScrolling = viewer.isAutoScrollActive()
-                    }
-                    is NovelWebViewViewer -> {
-                        viewer.toggleAutoScroll()
-                        isAutoScrolling = viewer.isAutoScrollActive()
-                    }
+                (state.viewer as? NovelReaderViewer)?.let { viewer ->
+                    viewer.toggleAutoScroll()
+                    isAutoScrolling = viewer.isAutoScrollActive()
                 }
             }
 
@@ -981,26 +968,32 @@ class ReaderActivity : BaseActivity() {
             var ttsControlsVisible by remember { mutableStateOf(readerPreferences.novelTtsControlsVisible.get()) }
             var narrationAvailable by remember { mutableStateOf(false) }
             var narrationPreferred by remember { mutableStateOf(readerPreferences.novelNarrationPreferred.get()) }
+            val startReadAloud: (NovelReaderViewer.() -> Unit) -> Unit = { start ->
+                (state.viewer as? NovelReaderViewer)?.let { viewer ->
+                    startBackgroundTtsIfEnabled()
+                    viewer.start()
+                    isTtsActive = true
+                    isTtsPaused = false
+                    syncBackgroundTtsState()
+                }
+            }
+            val stopReadAloud: () -> Unit = {
+                (state.viewer as? NovelReaderViewer)?.let { viewer ->
+                    stopBackgroundTtsIfRunning()
+                    viewer.stopTts()
+                    isTtsActive = false
+                    isTtsPaused = false
+                    stopTtsNotificationSync()
+                }
+            }
             // Re-sync the pause/play button on menu open and chapter change. Chapter nav
             // stops TTS without a button tap, so key on chapter id to reset it.
             LaunchedEffect(state.menuVisible, state.novelVisibleChapter?.id) {
                 if (!state.menuVisible) return@LaunchedEffect
                 val viewer = state.viewer
-                isTtsActive = when (viewer) {
-                    is NovelViewer -> viewer.isTtsActive()
-                    is NovelWebViewViewer -> viewer.isTtsActive()
-                    else -> false
-                }
-                isTtsPaused = when (viewer) {
-                    is NovelViewer -> viewer.isTtsPaused()
-                    is NovelWebViewViewer -> viewer.isTtsPaused()
-                    else -> false
-                }
-                narrationAvailable = when (viewer) {
-                    is NovelWebViewViewer -> viewer.isNarrationAvailable()
-                    is NovelViewer -> viewer.isNarrationAvailable()
-                    else -> false
-                }
+                isTtsActive = (viewer as? NovelReaderViewer)?.isTtsActive() == true
+                isTtsPaused = (viewer as? NovelReaderViewer)?.isTtsPaused() == true
+                narrationAvailable = (viewer as? NovelReaderViewer)?.isNarrationAvailable() == true
                 narrationPreferred = readerPreferences.novelNarrationPreferred.get()
             }
 
@@ -1008,34 +1001,22 @@ class ReaderActivity : BaseActivity() {
             LaunchedEffect(narrationStateTick) {
                 if (narrationStateTick == 0) return@LaunchedEffect
                 val viewer = state.viewer
-                isTtsActive = when (viewer) {
-                    is NovelViewer -> viewer.isTtsActive()
-                    is NovelWebViewViewer -> viewer.isTtsActive()
-                    else -> false
-                }
-                if (isTtsActive && ttsNotificationSyncJob == null && readerPreferences.novelTtsBackgroundPlayback.get()) {
+                isTtsActive = (viewer as? NovelReaderViewer)?.isTtsActive() == true
+                if (isTtsActive && ttsNotificationSyncJob == null &&
+                    readerPreferences.novelTtsBackgroundPlayback.get()
+                ) {
                     startBackgroundTtsIfEnabled()
                     syncBackgroundTtsState()
                 }
-                isTtsPaused = when (viewer) {
-                    is NovelViewer -> viewer.isTtsPaused()
-                    is NovelWebViewViewer -> viewer.isTtsPaused()
-                    else -> false
-                }
-                narrationAvailable = when (viewer) {
-                    is NovelWebViewViewer -> viewer.isNarrationAvailable()
-                    is NovelViewer -> viewer.isNarrationAvailable()
-                    else -> false
-                }
+                isTtsPaused = (viewer as? NovelReaderViewer)?.isTtsPaused() == true
+                narrationAvailable = (viewer as? NovelReaderViewer)?.isNarrationAvailable() == true
             }
 
             // Also sync from viewer when menu becomes visible (for initial sync)
             LaunchedEffect(state.menuVisible) {
                 if (state.menuVisible) {
                     val viewer = state.viewer
-                    if (viewer is NovelViewer) {
-                        viewModel.updateNovelProgressPercent(viewer.getProgressPercent())
-                    } else if (viewer is NovelWebViewViewer) {
+                    if (viewer is NovelReaderViewer) {
                         viewModel.updateNovelProgressPercent(viewer.getProgressPercent())
                     }
                 }
@@ -1121,21 +1102,12 @@ class ReaderActivity : BaseActivity() {
                     viewModel.updateNovelProgressPercent(newProgress)
                     // A seek is an explicit position choice; a running autoscroll would immediately
                     // scroll away from it, so stop it first and reflect that in the toggle state.
-                    when (val viewer = state.viewer) {
-                        is NovelViewer -> {
-                            if (viewer.isAutoScrollActive()) {
-                                viewer.stopAutoScroll()
-                                isAutoScrolling = false
-                            }
-                            viewer.setProgressPercent(newProgress)
+                    (state.viewer as? NovelReaderViewer)?.let { viewer ->
+                        if (viewer.isAutoScrollActive()) {
+                            viewer.stopAutoScroll()
+                            isAutoScrolling = false
                         }
-                        is NovelWebViewViewer -> {
-                            if (viewer.isAutoScrollActive()) {
-                                viewer.stopAutoScroll()
-                                isAutoScrolling = false
-                            }
-                            viewer.setProgressPercent(newProgress)
-                        }
+                        viewer.setProgressPercent(newProgress)
                     }
                 },
 
@@ -1228,19 +1200,10 @@ class ReaderActivity : BaseActivity() {
                 narrationAvailable = narrationAvailable,
                 narrationPreferred = narrationPreferred,
                 onToggleNarrationMode = {
-                    val viewer = state.viewer
-                    val preferred = when (viewer) {
-                        is NovelWebViewViewer -> viewer.toggleNarrationMode()
-                        is NovelViewer -> viewer.toggleNarrationMode()
-                        else -> null
-                    }
-                    if (preferred != null) {
-                        narrationPreferred = preferred
-                        isTtsActive = when (viewer) {
-                            is NovelWebViewViewer -> viewer.isTtsActive()
-                            is NovelViewer -> viewer.isTtsActive()
-                            else -> false
-                        }
+                    val viewer = state.viewer as? NovelReaderViewer
+                    if (viewer != null) {
+                        narrationPreferred = viewer.toggleNarrationMode()
+                        isTtsActive = viewer.isTtsActive()
                         isTtsPaused = false
                         if (isTtsActive) syncBackgroundTtsState() else stopBackgroundTtsIfRunning()
                     }
@@ -1250,129 +1213,34 @@ class ReaderActivity : BaseActivity() {
                     val nowVisible = !ttsControlsVisible
                     ttsControlsVisible = nowVisible
                     readerPreferences.novelTtsControlsVisible.set(nowVisible)
-                    val viewer = state.viewer
-                    if (nowVisible) {
-                        if (!isTtsActive && readerPreferences.novelTtsAutoStartOnPanelOpen.get()) {
-                            when (viewer) {
-                                is NovelViewer -> {
-                                    startBackgroundTtsIfEnabled()
-                                    viewer.startTts()
-                                    isTtsActive = true
-                                    isTtsPaused = false
-                                    syncBackgroundTtsState()
-                                }
-                                is NovelWebViewViewer -> {
-                                    startBackgroundTtsIfEnabled()
-                                    viewer.startTts()
-                                    isTtsActive = true
-                                    isTtsPaused = false
-                                    syncBackgroundTtsState()
-                                }
-                                else -> {}
-                            }
-                        }
-                    } else {
-                        when (viewer) {
-                            is NovelViewer -> {
-                                stopBackgroundTtsIfRunning()
-                                viewer.stopTts()
-                                isTtsActive = false
-                                isTtsPaused = false
-                                stopTtsNotificationSync()
-                            }
-                            is NovelWebViewViewer -> {
-                                stopBackgroundTtsIfRunning()
-                                viewer.stopTts()
-                                isTtsActive = false
-                                isTtsPaused = false
-                                stopTtsNotificationSync()
-                            }
-                            else -> {}
-                        }
+                    if (!nowVisible) {
+                        stopReadAloud()
+                    } else if (!isTtsActive && readerPreferences.novelTtsAutoStartOnPanelOpen.get()) {
+                        startReadAloud { startTts() }
                     }
                 },
                 onToggleTts = {
-                    val viewer = state.viewer
-                    when (viewer) {
-                        is NovelViewer -> {
-                            if (viewer.isTtsSpeaking()) {
-                                viewer.pauseTts()
-                                isTtsPaused = true
-                                syncBackgroundTtsState()
-                            } else if (viewer.isTtsPaused()) {
-                                viewer.resumeTts()
-                                isTtsPaused = false
-                                startBackgroundTtsIfEnabled()
-                                syncBackgroundTtsState()
-                            } else {
-                                startBackgroundTtsIfEnabled()
-                                viewer.startTts()
-                                isTtsActive = true
-                                isTtsPaused = false
-                                syncBackgroundTtsState()
-                            }
+                    val viewer = state.viewer as? NovelReaderViewer
+                    when {
+                        viewer == null -> Unit
+                        viewer.isTtsSpeaking() -> {
+                            viewer.pauseTts()
+                            isTtsPaused = true
+                            syncBackgroundTtsState()
                         }
-                        is NovelWebViewViewer -> {
-                            if (viewer.isTtsSpeaking()) {
-                                viewer.pauseTts()
-                                isTtsPaused = true
-                                syncBackgroundTtsState()
-                            } else if (viewer.isTtsPaused()) {
-                                viewer.resumeTts()
-                                isTtsPaused = false
-                                startBackgroundTtsIfEnabled()
-                                syncBackgroundTtsState()
-                            } else {
-                                startBackgroundTtsIfEnabled()
-                                viewer.startTts()
-                                isTtsActive = true
-                                isTtsPaused = false
-                                syncBackgroundTtsState()
-                            }
+                        viewer.isTtsPaused() -> {
+                            viewer.resumeTts()
+                            isTtsPaused = false
+                            startBackgroundTtsIfEnabled()
+                            syncBackgroundTtsState()
                         }
-                        else -> {}
+                        else -> startReadAloud { startTts() }
                     }
                 },
-                onLongPressTts = {
-                    // Force stop without hiding panel
-                    val viewer = state.viewer
-                    when (viewer) {
-                        is NovelViewer -> {
-                            stopBackgroundTtsIfRunning()
-                            viewer.stopTts()
-                            isTtsActive = false
-                            isTtsPaused = false
-                            stopTtsNotificationSync()
-                        }
-                        is NovelWebViewViewer -> {
-                            stopBackgroundTtsIfRunning()
-                            viewer.stopTts()
-                            isTtsActive = false
-                            isTtsPaused = false
-                            stopTtsNotificationSync()
-                        }
-                        else -> {}
-                    }
-                },
+                // Force stop without hiding panel
+                onLongPressTts = stopReadAloud,
                 onTtsStartFromViewport = { point ->
-                    val viewer = state.viewer
-                    when (viewer) {
-                        is NovelViewer -> {
-                            startBackgroundTtsIfEnabled()
-                            if (point != null) viewer.startTtsAt(point.x, point.y) else viewer.startTtsFromViewport()
-                            isTtsActive = true
-                            isTtsPaused = false
-                            syncBackgroundTtsState()
-                        }
-                        is NovelWebViewViewer -> {
-                            startBackgroundTtsIfEnabled()
-                            if (point != null) viewer.startTtsAt(point.x, point.y) else viewer.startTtsFromViewport()
-                            isTtsActive = true
-                            isTtsPaused = false
-                            syncBackgroundTtsState()
-                        }
-                        else -> {}
-                    }
+                    startReadAloud { if (point != null) startTtsAt(point.x, point.y) else startTtsFromViewport() }
                 },
                 onTtsPreviousParagraph = { stepTtsParagraph(isNext = false) },
                 onTtsNextParagraph = { stepTtsParagraph(isNext = true) },
@@ -1546,7 +1414,7 @@ class ReaderActivity : BaseActivity() {
 
     private fun updateSystemBarIcons(menuVisible: Boolean) {
         val viewer = viewModel.state.value.viewer
-        val isNovel = viewer is NovelViewer || viewer is NovelWebViewViewer
+        val isNovel = viewer is NovelReaderViewer
         val backdrop = when {
             !isNovel || menuVisible -> null
             readerPreferences.fullscreen.get() ->
@@ -1652,87 +1520,48 @@ class ReaderActivity : BaseActivity() {
         val mangaId = readerState.manga?.id ?: -1L
         val chapterId = readerState.currentChapter?.chapter?.id ?: -1L
 
-        return when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> {
-                val (paragraphIndex, paragraphCount) = viewer.getTtsParagraphProgress()
-                NovelTtsState(
-                    // Use isTtsActive() (covers the autoPlay flag) so the brief
-                    // gap inside stepParagraph (stop → speakChunksFrom) doesn't
-                    // make the periodic sync drop the foreground service.
-                    active = viewer.isTtsActive(),
-                    paused = viewer.isTtsPaused(),
-                    paragraphIndex = paragraphIndex,
-                    paragraphCount = paragraphCount,
-                    novelTitle = novelTitle,
-                    chapterTitle = chapterTitle,
-                    mangaId = mangaId,
-                    chapterId = chapterId,
-                )
-            }
-            is NovelWebViewViewer -> {
-                val (paragraphIndex, paragraphCount) = viewer.getTtsParagraphProgress()
-                NovelTtsState(
-                    active = viewer.isTtsActive(),
-                    paused = viewer.isTtsPaused(),
-                    paragraphIndex = paragraphIndex,
-                    paragraphCount = paragraphCount,
-                    novelTitle = novelTitle,
-                    chapterTitle = chapterTitle,
-                    mangaId = mangaId,
-                    chapterId = chapterId,
-                )
-            }
-            else -> null
-        }
+        val viewer = viewModel.state.value.viewer as? NovelReaderViewer ?: return null
+        val (paragraphIndex, paragraphCount) = viewer.getTtsParagraphProgress()
+        return NovelTtsState(
+            // Use isTtsActive() (covers the autoPlay flag) so the brief
+            // gap inside stepParagraph (stop → speakChunksFrom) doesn't
+            // make the periodic sync drop the foreground service.
+            active = viewer.isTtsActive(),
+            paused = viewer.isTtsPaused(),
+            paragraphIndex = paragraphIndex,
+            paragraphCount = paragraphCount,
+            novelTitle = novelTitle,
+            chapterTitle = chapterTitle,
+            mangaId = mangaId,
+            chapterId = chapterId,
+        )
     }
 
     private fun stopAnyActiveNovelTts() {
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.stopTts()
-            is NovelWebViewViewer -> viewer.stopTts()
-            else -> Unit
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.stopTts()
     }
 
     private fun pauseTtsFromNotification() {
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> if (viewer.isTtsSpeaking()) viewer.pauseTts()
-            is NovelWebViewViewer -> if (viewer.isTtsSpeaking()) viewer.pauseTts()
-            else -> Unit
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.takeIf { it.isTtsSpeaking() }?.pauseTts()
         syncBackgroundTtsState()
     }
 
     private fun resumeTtsFromNotification() {
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> if (viewer.isTtsPaused()) viewer.resumeTts()
-            is NovelWebViewViewer -> if (viewer.isTtsPaused()) viewer.resumeTts()
-            else -> Unit
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.takeIf { it.isTtsPaused() }?.resumeTts()
         syncBackgroundTtsState()
     }
 
     private fun stepTtsParagraph(isNext: Boolean) {
-        val step: (() -> Unit)? = when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> if (isNext) viewer::ttsNextParagraph else viewer::ttsPreviousParagraph
-            is NovelWebViewViewer -> if (isNext) viewer::ttsNextParagraph else viewer::ttsPreviousParagraph
-            else -> null
-        }
-        step ?: return
+        val viewer = viewModel.state.value.viewer as? NovelReaderViewer ?: return
         startBackgroundTtsIfEnabled()
-        step()
+        if (isNext) viewer.ttsNextParagraph() else viewer.ttsPreviousParagraph()
         syncBackgroundTtsState()
     }
 
     private fun seekTtsToParagraph(index: Int) {
-        val seek: ((Int) -> Unit)? = when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer::seekTtsToParagraph
-            is NovelWebViewViewer -> viewer::seekTtsToParagraph
-            else -> null
-        }
-        seek ?: return
+        val viewer = viewModel.state.value.viewer as? NovelReaderViewer ?: return
         startBackgroundTtsIfEnabled()
-        seek(index)
+        viewer.seekTtsToParagraph(index)
         syncBackgroundTtsState()
     }
 
@@ -1950,8 +1779,7 @@ class ReaderActivity : BaseActivity() {
             if (!viewModel.loadNextChapter()) return@launch
             (viewModel.state.value.viewer as? NovelWebViewViewer)?.onChapterNavigate("next")
             // Only reset to page 0 if NOT using infinite scroll for novel viewers
-            val isNovelViewer = viewModel.state.value.viewer is NovelViewer ||
-                viewModel.state.value.viewer is NovelWebViewViewer
+            val isNovelViewer = viewModel.state.value.viewer is NovelReaderViewer
             val infiniteScrollEnabled = readerPreferences.novelInfiniteScroll.get()
             if (!(isNovelViewer && infiniteScrollEnabled)) {
                 moveToPageIndex(0)
@@ -1990,8 +1818,7 @@ class ReaderActivity : BaseActivity() {
             if (!viewModel.loadPreviousChapter()) return@launch
             (viewModel.state.value.viewer as? NovelWebViewViewer)?.onChapterNavigate("prev")
             // Only reset to page 0 if NOT using infinite scroll for novel viewers
-            val isNovelViewer = viewModel.state.value.viewer is NovelViewer ||
-                viewModel.state.value.viewer is NovelWebViewViewer
+            val isNovelViewer = viewModel.state.value.viewer is NovelReaderViewer
             val infiniteScrollEnabled = readerPreferences.novelInfiniteScroll.get()
             if (!(isNovelViewer && infiniteScrollEnabled)) {
                 moveToPageIndex(0)
@@ -2006,11 +1833,7 @@ class ReaderActivity : BaseActivity() {
      * unconditionally cut TTS here without disturbing automatic advancement.
      */
     private fun stopNovelTtsForManualNav() {
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.stopTts()
-            is NovelWebViewViewer -> viewer.stopTts()
-            else -> {}
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.stopTts()
     }
 
     /**
@@ -2131,8 +1954,7 @@ class ReaderActivity : BaseActivity() {
         val viewer = state.viewer
 
         when (viewer) {
-            is NovelViewer -> viewer.reloadWithTranslation()
-            is NovelWebViewViewer -> viewer.reloadWithTranslation()
+            is NovelReaderViewer -> viewer.reloadWithTranslation()
             else -> {
                 // For other viewers, just reload chapters
                 state.viewerChapters?.let(::setChapters)
@@ -2237,34 +2059,22 @@ class ReaderActivity : BaseActivity() {
 
     fun dismissFindBar() {
         showFindBar = false
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.clearFind()
-            is NovelWebViewViewer -> viewer.clearFind()
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.clearFind()
         findQuery = ""
         findTotal = 0
         findCurrent = -1
     }
 
     private fun searchInChapter(query: String) {
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.searchInChapter(query)
-            is NovelWebViewViewer -> viewer.searchInChapter(query)
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.searchInChapter(query)
     }
 
     private fun findInChapterNext() {
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.findNext()
-            is NovelWebViewViewer -> viewer.findNext()
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.findNext()
     }
 
     private fun findInChapterPrevious() {
-        when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.findPrevious()
-            is NovelWebViewViewer -> viewer.findPrevious()
-        }
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.findPrevious()
     }
 
     /**
@@ -2272,33 +2082,15 @@ class ReaderActivity : BaseActivity() {
      * Gets selected text from the current viewer and adds it as a quote.
      */
     fun onRememberSelectedText() {
-        val selectedText = when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.getSelectedText()
-            is NovelWebViewViewer -> viewer.pendingSelectedText ?: viewer.getSelectedText()
-            else -> null
-        }
-        val paragraphIndex = when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.getSelectedParagraphIndex()
-            is NovelWebViewViewer -> viewer.pendingParagraphIndex
-            else -> null
-        }
-        val chapterName = when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> viewer.getCurrentChapterName()
-            is NovelWebViewViewer -> viewer.getCurrentChapterName()
-            else -> null
-        }
+        val viewer = viewModel.state.value.viewer as? NovelReaderViewer
+        val selectedText = viewer?.quoteSelectionText()
+        val paragraphIndex = viewer?.quoteSelectionParagraphIndex()
+        val chapterName = viewer?.getCurrentChapterName()
 
         if (selectedText != null && chapterName != null) {
             viewModel.saveQuote(selectedText, chapterName, paragraphIndex)
             // Clear selection after adding quote
-            when (val viewer = viewModel.state.value.viewer) {
-                is NovelViewer -> viewer.clearTextSelection()
-                is NovelWebViewViewer -> {
-                    viewer.clearTextSelection()
-                    viewer.pendingSelectedText = null
-                    viewer.pendingParagraphIndex = null
-                }
-            }
+            viewer.clearQuoteSelection()
             toast("Quote saved!")
         } else {
             toast("No text selected")
@@ -2415,7 +2207,7 @@ class ReaderActivity : BaseActivity() {
             readerPreferences.novelKeepScreenOn.changes()
                 .onEach { enabled ->
                     val viewer = viewModel.state.value.viewer
-                    if (viewer is NovelViewer || viewer is NovelWebViewViewer) {
+                    if (viewer is NovelReaderViewer) {
                         setKeepScreenOn(enabled)
                     }
                 }
@@ -2427,7 +2219,7 @@ class ReaderActivity : BaseActivity() {
                 .distinctUntilChanged()
                 .filterNotNull()
                 .onEach { viewer ->
-                    if (viewer is NovelViewer || viewer is NovelWebViewViewer) {
+                    if (viewer is NovelReaderViewer) {
                         setNovelCustomBrightness(readerPreferences.novelCustomBrightness.get())
                         setKeepScreenOn(readerPreferences.novelKeepScreenOn.get())
                     } else {
@@ -2468,7 +2260,7 @@ class ReaderActivity : BaseActivity() {
                 .onEach {
                     val currentViewer = viewModel.state.value.viewer
                     // Only re-create if currently using a novel viewer
-                    if (currentViewer is NovelViewer || currentViewer is NovelWebViewViewer) {
+                    if (currentViewer is NovelReaderViewer) {
                         updateViewer()
                         viewModel.state.value.viewerChapters?.let { chapters ->
                             setChapters(chapters)
@@ -2527,7 +2319,7 @@ class ReaderActivity : BaseActivity() {
         private fun setCustomBrightness(enabled: Boolean) {
             // Skip if using novel viewer with its own brightness setting
             val viewer = viewModel.state.value.viewer
-            if (viewer is NovelViewer || viewer is NovelWebViewViewer) {
+            if (viewer is NovelReaderViewer) {
                 return
             }
             brightnessJob?.cancel()
@@ -2548,7 +2340,7 @@ class ReaderActivity : BaseActivity() {
         private fun setNovelCustomBrightness(enabled: Boolean) {
             // Only apply if using novel viewer
             val viewer = viewModel.state.value.viewer
-            if (viewer !is NovelViewer && viewer !is NovelWebViewViewer) {
+            if (viewer !is NovelReaderViewer) {
                 return
             }
             brightnessJob?.cancel()
