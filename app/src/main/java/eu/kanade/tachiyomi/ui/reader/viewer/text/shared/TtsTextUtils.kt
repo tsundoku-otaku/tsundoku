@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
+import java.text.BreakIterator
+
 object TtsTextUtils {
 
     fun newlineParagraphBounds(text: String): List<Pair<Int, Int>> {
@@ -51,6 +53,14 @@ object TtsTextUtils {
         return chunks
     }
 
+    fun sentenceStart(text: String, offset: Int): Int {
+        if (offset <= 0 || text.isEmpty()) return 0
+        val iterator = BreakIterator.getSentenceInstance()
+        iterator.setText(text)
+        val target = offset.coerceAtMost(text.length - 1)
+        return if (iterator.isBoundary(target)) target else iterator.preceding(target).coerceAtLeast(0)
+    }
+
     fun getChunkIndexFromOffset(charOffset: Int, ttsChunks: List<String>): Int {
         var currentOffset = 0
         for ((index, chunk) in ttsChunks.withIndex()) {
@@ -76,5 +86,14 @@ object TtsTextUtils {
         return ttsChunkParagraphIndexes.indexOfFirst { it >= targetParagraph }
             .takeIf { it >= 0 }
             ?: currentChunk
+    }
+
+    /** Midpoint chunk of the chunks whose paragraph falls in [paragraphRange], or of all chunks when it is null. */
+    fun midpointChunkIndex(chunkParagraphIndexes: List<Int>, paragraphRange: IntRange?): Int? {
+        if (paragraphRange == null) return chunkParagraphIndexes.size.takeIf { it > 0 }?.let { it / 2 }
+        val first = chunkParagraphIndexes.indexOfFirst { it in paragraphRange }
+        if (first < 0) return null
+        val last = chunkParagraphIndexes.indexOfLast { it in paragraphRange }
+        return first + (last - first + 1) / 2
     }
 }

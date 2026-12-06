@@ -62,6 +62,7 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.interactor.TrustExtension
+import eu.kanade.domain.manga.interactor.MassImport
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.advanced.ClearDatabaseScreen
 import eu.kanade.presentation.more.settings.screen.debug.DebugInfoScreen
@@ -301,12 +302,6 @@ object SettingsAdvancedScreen : SearchableSettings {
         )
     }
 
-    private fun allowedNormalizeSourceIds(): Set<Long> =
-        Injekt.get<tachiyomi.domain.source.service.SourceManager>().getAll()
-            .filter { it is eu.kanade.tachiyomi.jsplugin.source.JsSource || it is eu.kanade.tachiyomi.source.custom.CustomNovelSource }
-            .map { it.id }
-            .toSet()
-
     @Composable
     private fun getDataGroup(): Preference.PreferenceGroup {
         val context = LocalContext.current
@@ -315,19 +310,13 @@ object SettingsAdvancedScreen : SearchableSettings {
         val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
         var showDeleteTranslationsDialog by remember { mutableStateOf(false) }
         var portableMigrationRunning by remember { mutableStateOf(false) }
-        var showNormalizeUrlsDialog by remember { mutableStateOf(false) }
-        var showRemoveDuplicatesDialog by remember { mutableStateOf(false) }
-        var removeDoubleSlashes by remember { mutableStateOf(true) }
-        var duplicateUrls by remember { mutableStateOf<List<MangaRepository.DuplicateUrlInfo>>(emptyList()) }
-        var showDuplicatesDialog by remember { mutableStateOf(false) }
-        var showMoveToCategoryDialog by remember { mutableStateOf(false) }
         var categories by remember { mutableStateOf<List<Category>>(emptyList()) }
         var isDeleting by remember { mutableStateOf(false) }
         var showBulkRemovalDialog by remember { mutableStateOf(false) }
         var showResetSettingsDialog by remember { mutableStateOf(false) }
 
         // Load categories when category-based dialogs are shown
-        if ((showMoveToCategoryDialog || showBulkRemovalDialog) && categories.isEmpty()) {
+        if (showBulkRemovalDialog && categories.isEmpty()) {
             scope.launch {
                 categories = Injekt.get<GetCategories>().await()
             }
@@ -403,289 +392,6 @@ object SettingsAdvancedScreen : SearchableSettings {
             )
         }
 
-        // Move to category dialog
-        if (showMoveToCategoryDialog && categories.isNotEmpty()) {
-            AlertDialog(
-                onDismissRequest = { showMoveToCategoryDialog = false },
-                title = { Text(text = "Move Duplicates to Category") },
-                text = {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        Text(text = "Select a category to move ${duplicateUrls.size} duplicates to:")
-                        Spacer(modifier = Modifier.height(8.dp))
-                        categories.forEach { category ->
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        val setCategories = Injekt.get<SetMangaCategories>()
-
-                                        // Use manga IDs directly from duplicate info
-                                        val mangaIds = duplicateUrls.map { it.mangaId }
-
-                                        // Batch set categories (if supported) or do sequentially
-                                        mangaIds.forEach { mangaId ->
-                                            setCategories.await(mangaId, listOf(category.id))
-                                        }
-
-                                        context.toast("Moved ${mangaIds.size} novels to ${category.name}")
-                                        showMoveToCategoryDialog = false
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(text = category.name)
-                            }
-                        }
-                    }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showMoveToCategoryDialog = false }) {
-                        Text(text = stringResource(MR.strings.action_cancel))
-                    }
-                },
-            )
-        }
-        if (showDuplicatesDialog && duplicateUrls.isNotEmpty()) {
-            AlertDialog(
-                onDismissRequest = { showDuplicatesDialog = false },
-                title = { Text(text = "Duplicate URLs Found (${duplicateUrls.size})") },
-                text = {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        Text(text = "The following novels would have duplicate URLs after normalization:")
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row {
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        isDeleting = true
-                                        val mangaRepo = Injekt.get<MangaRepository>()
-
-                                        // Use manga IDs directly for deletion (unfavorite)
-                                        val updates = duplicateUrls.map { info ->
-                                            MangaUpdate(id = info.mangaId, favorite = false)
-                                        }
-
-                                        // Batch update all at once
-                                        if (updates.isNotEmpty()) {
-                                            mangaRepo.updateAll(updates)
-                                        }
-
-                                        context.toast("Deleted ${updates.size} duplicate novels")
-                                        isDeleting = false
-                                        duplicateUrls = emptyList()
-                                        showDuplicatesDialog = false
-                                    }
-                                },
-                                enabled = !isDeleting,
-                            ) {
-                                Icon(Icons.Filled.Delete, contentDescription = null)
-                                Text(text = "Delete All")
-                            }
-                            TextButton(
-                                onClick = { showMoveToCategoryDialog = true },
-                                enabled = !isDeleting,
-                            ) {
-                                Icon(Icons.Filled.DriveFileMove, contentDescription = null)
-                                Text(text = "Move to Category")
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        duplicateUrls.take(20).forEach { info ->
-                            Text(
-                                text = "• ${info.title}\n  ${info.oldUrl} → ${info.normalizedUrl}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        if (duplicateUrls.size > 20) {
-                            Text(text = "... and ${duplicateUrls.size - 20} more")
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showDuplicatesDialog = false }) {
-                        Text(text = "OK")
-                    }
-                },
-            )
-        }
-
-        if (showNormalizeUrlsDialog) {
-            AlertDialog(
-                onDismissRequest = { showNormalizeUrlsDialog = false },
-                title = { Text(text = "Normalize manga URLs") },
-                text = {
-                    Column {
-                        Text(text = "This will clean up manga URLs from JS-plugin and custom sources:")
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(text = "• Remove trailing slashes")
-                        Text(text = "• Remove URL fragments (#...)")
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = removeDoubleSlashes,
-                                onCheckedChange = { removeDoubleSlashes = it },
-                            )
-                            Text(text = "Remove double slashes (//)")
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            scope.launch {
-                                val result = Injekt.get<tachiyomi.domain.manga.repository.MangaRepository>()
-                                    .normalizeAllUrlsAdvanced(removeDoubleSlashes, allowedNormalizeSourceIds())
-                                duplicateUrls = result.second
-                                if (duplicateUrls.isNotEmpty()) {
-                                    showDuplicatesDialog = true
-                                }
-                                context.toast("Normalized ${result.first} manga URLs")
-                                showNormalizeUrlsDialog = false
-                            }
-                        },
-                    ) {
-                        Text(text = "Normalize")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showNormalizeUrlsDialog = false }) {
-                        Text(text = stringResource(MR.strings.action_cancel))
-                    }
-                },
-            )
-        }
-
-        if (showRemoveDuplicatesDialog) {
-            var removeDupDoubleSlashes by remember { mutableStateOf(true) }
-            var isRemoving by remember { mutableStateOf(false) }
-            var removedDuplicates by remember { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
-            var showRemovedList by remember { mutableStateOf(false) }
-
-            if (showRemovedList && removedDuplicates.isNotEmpty()) {
-                AlertDialog(
-                    onDismissRequest = {
-                        showRemovedList = false
-                        removedDuplicates = emptyList()
-                    },
-                    title = { Text(text = "Removed ${removedDuplicates.size} duplicates") },
-                    text = {
-                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                            Text(text = "The following novels were unfavorited:")
-                            Spacer(modifier = Modifier.height(8.dp))
-                            removedDuplicates.take(50).forEach { (title, oldUrl, normalizedUrl) ->
-                                Text(
-                                    text = "• $title\n  $oldUrl",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            if (removedDuplicates.size > 50) {
-                                Text(text = "... and ${removedDuplicates.size - 50} more")
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            showRemovedList = false
-                            removedDuplicates = emptyList()
-                            showRemoveDuplicatesDialog = false
-                        }) {
-                            Text(text = "OK")
-                        }
-                    },
-                )
-            } else {
-                AlertDialog(
-                    onDismissRequest = { if (!isRemoving) showRemoveDuplicatesDialog = false },
-                    title = { Text(text = "Remove duplicate URL entries") },
-                    text = {
-                        Column {
-                            Text(
-                                text = "This will unfavorite manga entries that would have duplicate URLs after normalization.",
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(text = "For each group of duplicates, only the first entry will be kept.")
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = removeDupDoubleSlashes,
-                                    onCheckedChange = { removeDupDoubleSlashes = it },
-                                    enabled = !isRemoving,
-                                )
-                                Text(text = "Also check for double slashes (//)")
-                            }
-                            if (isRemoving) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp))
-                                    Text(text = "Removing duplicates...")
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        isRemoving = true
-                                        val result = Injekt.get<MangaRepository>()
-                                            .normalizeAllUrlsAdvanced(removeDupDoubleSlashes, allowedNormalizeSourceIds())
-                                        isRemoving = false
-
-                                        duplicateUrls = result.second
-                                        if (duplicateUrls.isNotEmpty()) {
-                                            showMoveToCategoryDialog = true
-                                            showRemoveDuplicatesDialog = false
-                                        } else {
-                                            context.toast("No duplicates found")
-                                        }
-                                    }
-                                },
-                                enabled = !isRemoving,
-                            ) {
-                                Text(text = "Move to Category")
-                            }
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        isRemoving = true
-                                        val result = Injekt.get<MangaRepository>()
-                                            .removePotentialDuplicates(removeDupDoubleSlashes, allowedNormalizeSourceIds())
-                                        isRemoving = false
-                                        if (result.first > 0) {
-                                            removedDuplicates = result.second
-                                            showRemovedList = true
-                                            context.toast("Removed ${result.first} duplicate entries")
-                                        } else {
-                                            context.toast("No duplicates found")
-                                            showRemoveDuplicatesDialog = false
-                                        }
-                                    }
-                                },
-                                enabled = !isRemoving,
-                            ) {
-                                Text(text = "Remove Duplicates")
-                            }
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = { showRemoveDuplicatesDialog = false },
-                            enabled = !isRemoving,
-                        ) {
-                            Text(text = stringResource(MR.strings.action_cancel))
-                        }
-                    },
-                )
-            }
-        }
-
         // Bulk URL processing dialog
         if (showBulkRemovalDialog) {
             // Queue-based approach to handle large files without memory issues
@@ -699,7 +405,7 @@ object SettingsAdvancedScreen : SearchableSettings {
             var categoryDropdownExpanded by remember { mutableStateOf(false) }
 
             val pendingUrlCount = remember(pendingUrls) {
-                if (pendingUrls.isBlank()) 0 else pendingUrls.lines().filter { it.isNotBlank() }.size
+                if (pendingUrls.isBlank()) 0 else pendingUrls.lineSequence().sumOf { MassImport.urlTokens(it).size }
             }
 
             // File picker for URL list
@@ -993,7 +699,10 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     val setMangaCategories = Injekt.get<SetMangaCategories>()
 
                                     val chunkSize = 50
-                                    val favorites = mangaRepo.getFavoriteIdAndUrl()
+                                    val massImport = Injekt.get<MassImport>()
+                                    val favorites = mangaRepo.getFavoriteIdUrlAndSource()
+                                        .groupBy({ it.third }, { it.first to it.second })
+                                    val matchFavorites = massImport.favoriteMatcher(favorites)
                                     val allMatchedIds = mutableSetOf<Long>()
 
                                     fun processChunk(urlChunk: List<String>) {
@@ -1002,29 +711,7 @@ object SettingsAdvancedScreen : SearchableSettings {
 
                                             for (url in urlChunk) {
                                                 try {
-                                                    // Extract path from URL
-                                                    val uri = java.net.URI(url)
-                                                    val path =
-                                                        uri.path?.removePrefix("/")?.removeSuffix("/") ?: continue
-
-                                                    // Find all favorite manga matching this URL pattern
-                                                    val matchingIds = favorites.filter { (_, mangaUrl) ->
-                                                        val mangaPath = try {
-                                                            val mangaUri = java.net.URI(mangaUrl)
-                                                            mangaUri.path?.removePrefix("/")?.removeSuffix("/")
-                                                        } catch (e: Exception) {
-                                                            mangaUrl.removePrefix("/").removeSuffix("/")
-                                                        }
-
-                                                        // Match if paths are similar (contains or equals)
-                                                        mangaPath != null &&
-                                                            (
-                                                                mangaPath == path || mangaPath.contains(path) ||
-                                                                    path.contains(mangaPath)
-                                                                )
-                                                    }.map { it.first }
-
-                                                    toUnfavorite.addAll(matchingIds)
+                                                    toUnfavorite.addAll(matchFavorites(url))
                                                 } catch (e: Exception) {
                                                     logcat(LogPriority.ERROR, e) { "Error processing URL: $url" }
                                                     errorCount++
@@ -1044,10 +731,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     pendingUrls
                                         .lineSequence()
                                         .forEach { rawLine ->
-                                            rawLine.split(',', ';')
-                                                .asSequence()
-                                                .map { it.trim() }
-                                                .filter { it.startsWith("http://") || it.startsWith("https://") }
+                                            MassImport.urlTokens(rawLine)
                                                 .forEach { url ->
                                                     validUrlCount++
                                                     buffer.add(url)
@@ -1258,16 +942,6 @@ object SettingsAdvancedScreen : SearchableSettings {
                             context.toast(context.contextStringResource(TDMR.strings.db_maintenance_started))
                         }
                     },
-                ),
-                Preference.PreferenceItem.TextPreference(
-                    title = stringResource(MR.strings.pref_normalize_urls),
-                    subtitle = stringResource(MR.strings.pref_normalize_urls_subtitle),
-                    onClick = { showNormalizeUrlsDialog = true },
-                ),
-                Preference.PreferenceItem.TextPreference(
-                    title = stringResource(MR.strings.pref_remove_duplicate_urls),
-                    subtitle = stringResource(MR.strings.pref_remove_duplicate_urls_subtitle),
-                    onClick = { showRemoveDuplicatesDialog = true },
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_delete_all_translations),
@@ -1507,6 +1181,15 @@ object SettingsAdvancedScreen : SearchableSettings {
                     onClick = {
                         userAgentPref.delete()
                         context.toast(MR.strings.requires_app_restart)
+                    },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = networkPreferences.pingInterval,
+                    title = stringResource(TDMR.strings.pref_http_ping_interval),
+                    subtitle = stringResource(TDMR.strings.pref_http_ping_interval_summary),
+                    onValueChanged = {
+                        context.toast(MR.strings.requires_app_restart)
+                        true
                     },
                 ),
                 Preference.PreferenceItem.TextPreference(

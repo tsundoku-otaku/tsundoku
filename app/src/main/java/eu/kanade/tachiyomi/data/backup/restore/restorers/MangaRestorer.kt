@@ -339,18 +339,20 @@ class MangaRestorer(
         val dbCategoriesByName = dbCategories.groupBy { it.name }
 
         val backupCategoriesByOrder = backupCategories.associateBy { it.order }
+        val backupNames = backupCategories.mapTo(mutableSetOf()) { it.name }
 
         val mangaCategoriesToUpdate = categories.mapNotNull { backupCategoryOrder ->
             backupCategoriesByOrder[backupCategoryOrder]?.let { backupCategory ->
-                val dbCategory = if (backupCategory.contentType !=
-                    tachiyomi.domain.category.model.Category.CONTENT_TYPE_ALL
-                ) {
-                    dbCategoriesByName[backupCategory.name]?.firstOrNull {
-                        it.contentType == backupCategory.contentType
-                    }
-                } else {
-                    dbCategoriesByName[backupCategory.name]?.firstOrNull()
-                }
+                val restoredName = dbCategoriesByName.restoreName(
+                    backupCategory.name,
+                    backupCategory.contentType,
+                    backupNames,
+                )
+                val dbCategory = dbCategoriesByName[backupCategory.name].orEmpty().restoreTarget(
+                    dbCategoriesByName[restoredName].orEmpty(),
+                    backupCategory.contentType,
+                    manga.isNovel,
+                )
                 dbCategory?.let { Pair(manga.id, it.id) }
             }
         }

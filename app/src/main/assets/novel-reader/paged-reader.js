@@ -36,9 +36,9 @@
     var PAGE_EVENT = '__PAGE_EVENT__';
     var PROGRESS_EVENT = '__PROGRESS_EVENT__';
     var CONTAINER_ID = '__CHAPTERS_CONTAINER_ID__';
-    var NO_TRANSITION_CLASS = 'tsundoku-paged-no-transition';
-    var TRANSITION_ID = 'tsundoku-paged-chapter-transition';
-    var TRANSITION_VISIBLE_CLASS = 'tsundoku-visible';
+    var NO_TRANSITION_CLASS = '__PAGED_NO_TRANSITION_CLASS__';
+    var TRANSITION_ID = '__PAGED_TRANSITION_CLASS__';
+    var TRANSITION_VISIBLE_CLASS = '__VISIBLE_CLASS__';
     var enabled = __PAGED_ENABLED__;
 
     // User/snippet-tunable behavior constants - read live from T.config.paged everywhere below
@@ -72,12 +72,12 @@
     })(T.config.paged || {});
     var cfg = T.config.paged;
 
-    var p = window.__tdPaged || (window.__tdPaged = {});
+    var p = window.__JS_PAGED__ || (window.__JS_PAGED__ = {});
     p.pageIndex = p.pageIndex || 0;
     p.pageCount = p.pageCount || 1;
     p.lastRatio = (typeof p.lastRatio === 'number') ? p.lastRatio : 0;
     // Guards the ResizeObserver/window-resize auto-repaginate below from firing before
-    // restoreScrollPosition's first __tdPagedRestoreRatio call has set the real lastRatio.
+    // restoreScrollPosition's first __JS_PAGED_RESTORE_RATIO__ call has set the real lastRatio.
     p.restored = p.restored || false;
 
     function container() {
@@ -100,6 +100,16 @@
 
     function applyColumnLayout() {
         var el = container();
+        // A fractional body box wider than the whole-px column lets the next column's first pixel
+        // show at the clip edge, so pin the box to the column width. Derived from the viewport
+        // rather than by clearing and re-measuring the box, which forced two layouts per call.
+        var cs = window.getComputedStyle(document.body);
+        var hMargin = (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0);
+        document.body.style.boxSizing = 'border-box';
+        // Before the WebView has a width this would pin body to 0 and keep pageWidth() at 0, which
+        // also hides the resize the initial restore waits for.
+        var viewportW = document.documentElement.clientWidth;
+        document.body.style.width = viewportW - hMargin > 0 ? Math.floor(viewportW - hMargin) + 'px' : '';
         var w = pageWidth();
         el.style.columnWidth = w + 'px';
         el.style.MozColumnWidth = w + 'px';
@@ -108,13 +118,25 @@
         // clip the container - reduce by body's own margin only. Deliberately NOT by
         // __SAFE_TOP_VAR__/__SAFE_BOTTOM_VAR__ (transient menu-bar overlays) - sizing the page to
         // those turned every menu toggle into a repagination + ResizeObserver feedback loop.
-        var cs = window.getComputedStyle(document.body);
         var vMargin = (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
-        document.body.style.boxSizing = 'border-box';
         // Explicit floored px height, not `calc(100vh - Npx)`: fractional rounding there let the
         // last line's descenders clip past the overflow:hidden edge. 1px safety buffer for the rest.
         var innerH = window.innerHeight || document.documentElement.clientHeight;
-        document.body.style.height = Math.floor(innerH - vMargin - 1) + 'px';
+        var available = innerH - vMargin - 1;
+        // Snap to whole lines so the column break never lands mid-line. Read line-height from the
+        // content, not body (source CSS may override it).
+        var lineHeight = parseFloat(contentLineHeight());
+        if (lineHeight > 0) {
+            var lines = Math.floor(available / lineHeight);
+            if (lines > 0) available = Math.ceil(lines * lineHeight);
+        }
+        document.body.style.height = Math.floor(available) + 'px';
+    }
+
+    function contentLineHeight() {
+        var el = container();
+        var sample = el.querySelector('p') || el.querySelector('li, blockquote, div') || el;
+        return window.getComputedStyle(sample).lineHeight;
     }
 
     function computePageCount() {
@@ -127,23 +149,22 @@
         return Math.max(1, Math.ceil(el.scrollWidth / w));
     }
 
-    // Layout-based (offsetLeft/offsetParent chain), not paint-based (getBoundingClientRect):
-    // unaffected by the container's own `transform`.
-    function offsetLeftWithin(el, root) {
-        var x = 0;
-        var node = el;
-        while (node && node !== root) {
-            x += node.offsetLeft || 0;
-            node = node.offsetParent;
-        }
-        return x;
+    // offsetLeft ignores column fragmentation (every block in the multi-column flow reports its
+    // unfragmented position), so the column is read from the element's first box instead. Measured
+    // against the container's own box, the container's `transform` cancels out.
+    function leftWithin(el, root) {
+        var rects = el.getClientRects();
+        var box = rects.length ? rects[0] : el.getBoundingClientRect();
+        return box.left - root.getBoundingClientRect().left;
     }
 
     function pageOfElement(el) {
+        // SVG elements are measured by their nearest HTML ancestor.
+        while (el && !(el instanceof HTMLElement)) el = el.parentNode;
         if (!el) return null;
-        var left = offsetLeftWithin(el, container());
+        var left = leftWithin(el, container());
         var w = pageWidth();
-        return w ? Math.floor(left / w) : 0;
+        return w ? Math.max(0, Math.floor((left + 1) / w)) : 0;
     }
 
     // animate=false (default) suppresses the CSS transition for restore/reflow landings;
@@ -212,6 +233,7 @@
 
     function landOnPage(idx, pc, animate) {
         idx = Math.max(0, Math.min(idx, pc - 1));
+        var samePage = idx === p.pageIndex && pc === p.pageCount;
         p.pageCount = pc;
         p.pageIndex = idx;
         hideChapterTransition();
@@ -222,7 +244,43 @@
         reportPageInfo(idx, pc);
         reportProgress(p.lastRatio);
         publishProgress(p.lastRatio, idx, pc);
+        captureAnchorAfterTurn(animate, samePage);
     }
+
+    // An animated turn captures once its transition ends (see the transitionend listener). A turn
+    // that doesn't move, or runs with transitions off, never gets a transitionend, so a timer past
+    // the transition's duration captures it instead.
+    var anchorTimer = null;
+    // True while a turn animates: the screen still shows the old page, so nothing may be read from it.
+    var turning = false;
+    // A swipe let go on the same page keeps the text taken before the drag; a content change during the
+    // drag may already have moved it, and re-taking it at the old offset would lose that. Only swipes
+    // animate back: a resize that lands on the same page moved the text and takes it again.
+    var keepAnchorOnSettle = false;
+    function captureAnchorAfterTurn(animate, samePage) {
+        clearTimeout(anchorTimer);
+        keepAnchorOnSettle = !!animate && !!samePage && !!pageAnchor && container().contains(pageAnchor.startContainer);
+        if (!animate) {
+            turning = false;
+            if (!keepAnchorOnSettle) pageAnchor = textAtPageStart();
+            return;
+        }
+        turning = true;
+        if (!keepAnchorOnSettle) pageAnchor = null;
+        var duration = (parseFloat(window.getComputedStyle(container()).transitionDuration) || 0) * 1000;
+        anchorTimer = setTimeout(settleAnchor, duration + 50);
+    }
+
+    function settleAnchor() {
+        turning = false;
+        if (!keepAnchorOnSettle) pageAnchor = textAtPageStart();
+        keepAnchorOnSettle = false;
+    }
+
+    // The text at the top of the current page, taken once the page settles and before any later
+    // content change moves it. A Range follows DOM edits around it, so after a change it still
+    // points at the same text wherever that text ended up.
+    var pageAnchor = null;
 
     // Recomputes page count/width against the current layout and lands on the page nearest
     // p.lastRatio (the authoritative position - see file header). `ratio`, when passed, ALSO
@@ -235,7 +293,13 @@
     var hasPendingRepaginate = false;
 
     function repaginate(ratio) {
+        // Edit mode runs in normal flow; pinning the column layout there would clip the editor.
         if (!enabled) return;
+        if (isSuspended()) {
+            // Kept for the resume, which lands from lastRatio.
+            if (typeof ratio === 'number') p.lastRatio = ratio;
+            return;
+        }
         if (drag) {
             hasPendingRepaginate = true;
             pendingRepaginateRatio = ratio;
@@ -260,9 +324,9 @@
         if (!el) {
             el = document.createElement('div');
             el.id = TRANSITION_ID;
-            el.className = 'tsundoku-paged-chapter-transition';
+            el.className = TRANSITION_ID;
             var badge = document.createElement('div');
-            badge.className = 'tsundoku-paged-transition-badge';
+            badge.className = '__PAGED_TRANSITION_BADGE_CLASS__';
             badge.innerHTML = CHEVRON_SVG;
             el.appendChild(badge);
             document.body.appendChild(el);
@@ -287,7 +351,7 @@
     }
 
     // Live drag-follow (finger tracking, not fling-triggered): Kotlin forwards raw touch deltas
-    // as a fraction of the WebView's own width via __tdPagedDragTo/__tdPagedDragRelease, called
+    // as a fraction of the WebView's own width via __JS_PAGED_DRAG_TO__/__JS_PAGED_DRAG_RELEASE__, called
     // on every ACTION_MOVE / on ACTION_UP.
     var drag = null;
 
@@ -296,7 +360,7 @@
         return cfg.edgeMaxDampedFraction * (1 - 1 / (1 + 3 * x));
     }
 
-    window.__tdPagedDragTo = function (rawFraction) {
+    window.__JS_PAGED_DRAG_TO__ = function (rawFraction) {
         if (!enabled || !p.restored) return;
         if (!drag) {
             // pageWidth()/container() force a layout read - cache both for the gesture's
@@ -337,7 +401,7 @@
         }
     };
 
-    window.__tdPagedDragRelease = function (rawFraction) {
+    window.__JS_PAGED_DRAG_RELEASE__ = function (rawFraction) {
         if (!drag) return;
         var baseIndex = drag.baseIndex;
         var pc = drag.pageCount;
@@ -364,7 +428,16 @@
         if (!atEnd && rawFraction < -cfg.dragCommitFraction) { goToPage(baseIndex + 1); runPendingRepaginate(); return; }
         if (!atStart && rawFraction > cfg.dragCommitFraction) { goToPage(baseIndex - 1); runPendingRepaginate(); return; }
         landOnPage(baseIndex, pc, true);
-        runPendingRepaginate();
+        // Back on the same page the anchor from before the drag is kept, so a layout change that came
+        // in during the drag follows that text instead of re-taking the page top; a seek still lands
+        // on its ratio.
+        if (hasPendingRepaginate && typeof pendingRepaginateRatio !== 'number') {
+            hasPendingRepaginate = false;
+            pendingRepaginateRatio = undefined;
+            reflowKeepingText();
+        } else {
+            runPendingRepaginate();
+        }
     };
 
     // target < 0 or >= pageCount always does a full chapter switch, after a brief
@@ -412,6 +485,10 @@
         }
     };
 
+    function isSuspended() {
+        return !document.documentElement.classList.contains(PAGED_CLASS);
+    }
+
     // Edit mode has its own keyboard-clearance bottom padding on body that assumes normal
     // document flow (see NovelWebViewViewer's toggleEditMode script) - that has no room to work
     // within paged mode's fixed 100vh clip, so pagination is suspended (plain scrollable flow,
@@ -421,6 +498,8 @@
         if (suspended) {
             document.documentElement.classList.remove(PAGED_CLASS);
             container().style.transform = '';
+            document.body.style.width = '';
+            document.body.style.height = '';
         } else {
             document.documentElement.classList.add(PAGED_CLASS);
             repaginate();
@@ -430,36 +509,45 @@
     // Called from Kotlin when an edge crossing found no adjacent chapter to switch to (already at
     // the first/last chapter) - releases the latch and hides the chevron since no document reload
     // is coming to clear them on its own.
-    window.__tdPagedReleaseEdgeTransition = function () {
+    window.__JS_PAGED_RELEASE_EDGE_TRANSITION__ = function () {
         edgeTransitionPending = false;
         hideChapterTransition();
         landOnPage(p.pageIndex, p.pageCount, true);
     };
 
     runtime.pagingEnabled = enabled;
-    window.__tdPagedSetSuspended = setSuspended;
+    window.__JS_PAGED_SET_SUSPENDED__ = setSuspended;
     // Guarded like goToPage/dragTo/goToElement - a seek before restore lands would get clobbered.
-    window.__tdPagedRepaginate = function (ratio) {
+    window.__JS_PAGED_REPAGINATE__ = function (ratio) {
         if (!p.restored) return;
         repaginate(ratio);
     };
     // Called from Kotlin's TTS highlight-follow with the highlighted element: turns to the page
     // containing it (animated), clamped within the current pageCount so it can't itself trigger a
     // chapter switch (TTS's own chapter handoff in Kotlin already owns that).
-    window.__tdPagedGoToElement = function (el) {
+    window.__JS_PAGED_GO_TO_ELEMENT__ = function (el) {
         if (!enabled || !p.restored) return;
         var idx = pageOfElement(el);
         if (idx === null) return;
-        var pc = p.pageCount || computePageCount();
+        // Measured in the same layout as the element, since a late reflow may not have updated p.pageCount yet.
+        var pc = computePageCount();
         idx = Math.max(0, Math.min(idx, pc - 1));
-        if (idx === p.pageIndex) return;
+        if (idx === p.pageIndex && pc === p.pageCount) return;
         p.lastRatio = pc > 0 ? (idx + 1) / pc : 0;
         landOnPage(idx, pc, true);
+    };
+    window.__tdPagedRatioOfElement = function (el) {
+        if (!enabled || !p.restored) return null;
+        if (!el || !el.getClientRects().length) return null;
+        var idx = pageOfElement(el);
+        if (idx === null) return null;
+        var pc = computePageCount();
+        return pc > 0 ? (Math.max(0, Math.min(idx, pc - 1)) + 1) / pc : null;
     };
     // Called from Kotlin's restoreScrollPosition when paged mode is active, with the saved
     // percent (0-1) - waits for the container to have real width before landing on the target
     // page, then signals completion the same way the scroll-mode restore does.
-    window.__tdPagedRestoreRatio = function (ratio, token) {
+    window.__JS_PAGED_RESTORE_RATIO__ = function (ratio, token) {
         var settled = false;
         var ro = null;
         function done() {
@@ -519,14 +607,14 @@
 
     document.documentElement.classList.add(PAGED_CLASS);
     // Structure only - no repagination here. The initial page position is always driven by
-    // Kotlin's restoreScrollPosition() calling __tdPagedRestoreRatio() right after this script
+    // Kotlin's restoreScrollPosition() calling __JS_PAGED_RESTORE_RATIO__() right after this script
     // evaluates; self-repaginating here too would race that call and stomp the restored position.
     container();
     applyColumnLayout();
 
     if (typeof ResizeObserver === 'function') {
         var containerResizeObserver = new ResizeObserver(function () {
-            if (!p.restored) return;
+            if (!p.restored || isSuspended()) return;
             repaginate();
         });
         containerResizeObserver.observe(container());
@@ -535,8 +623,96 @@
 
     var resizeDebounce = null;
     window.addEventListener('resize', function () {
-        if (!p.restored) return;
+        if (!p.restored || isSuspended()) return;
         clearTimeout(resizeDebounce);
         resizeDebounce = setTimeout(function () { repaginate(); }, 100);
     });
+
+    // Added content (snippets, late images, fonts) overflows into more columns without resizing the
+    // container, so the ResizeObserver above never sees it. Event-driven, debounced like resize;
+    // attribute changes (TTS highlight, this script's transforms) are deliberately not observed.
+    // Content can grow before or after the reader (late images, snippets), so re-derive the page
+    // from the text that was at the top of the screen; the ratio alone would jump to other text.
+    // A font swap reflows everything, where the ratio is the better guess.
+    function textAtPageStart() {
+        if (!document.caretRangeFromPoint) return null;
+        var el = container();
+        var x = Math.floor(window.innerWidth / 2);
+        var h = window.innerHeight || document.documentElement.clientHeight;
+        for (var y = 8; y < h; y += 24) {
+            var range = document.caretRangeFromPoint(x, y);
+            if (range && el.contains(range.startContainer)) return range;
+        }
+        return null;
+    }
+
+    function offsetInContainer(range) {
+        var rect = range.getClientRects()[0];
+        var node = range.startContainer;
+        if (!rect && node.nodeType === 3 && range.startOffset < node.length) {
+            var oneChar = document.createRange();
+            oneChar.setStart(node, range.startOffset);
+            oneChar.setEnd(node, range.startOffset + 1);
+            rect = oneChar.getClientRects()[0];
+        }
+        // No element-box fallback: a paragraph spanning several columns starts pages back
+        if (!rect) return null;
+        return rect.left - container().getBoundingClientRect().left;
+    }
+
+    function reflowKeepingText() {
+        var anchor = pageAnchor && container().contains(pageAnchor.startContainer)
+            ? pageAnchor
+            : textAtPageStart();
+        applyColumnLayout();
+        var pc = computePageCount();
+        var offset = anchor ? offsetInContainer(anchor) : null;
+        var idx = offset !== null ? Math.floor((offset + 1) / pageWidth()) : (p.pageIndex || 0);
+        idx = Math.max(0, Math.min(idx, pc - 1));
+        // Same page and count: the text is still on screen. The anchor is kept, not re-taken,
+        // so repeated small edits can't walk the position. The column width may have changed, so the
+        // page offset is written again; without ResizeObserver nothing else would.
+        if (idx === p.pageIndex && pc === p.pageCount) {
+            setTransform(idx, false);
+            return;
+        }
+        p.lastRatio = pc > 0 ? (idx + 1) / pc : 0;
+        landOnPage(idx, pc, false);
+    }
+
+    var reflowDebounce = null;
+    var reflowKeepsText = true;
+    function scheduleReflowCheck(keepText) {
+        if (!p.restored) return;
+        reflowKeepsText = reflowKeepsText && keepText;
+        clearTimeout(reflowDebounce);
+        reflowDebounce = setTimeout(function run() {
+            if (!enabled || isSuspended()) { reflowKeepsText = true; return; }
+            // Mid-swipe the deferred repaginate would land by ratio, and mid-turn the text on screen is
+            // still the previous page's, so wait for the release or the turn to settle
+            if (drag || turning) { reflowDebounce = setTimeout(run, 150); return; }
+            var keep = reflowKeepsText;
+            reflowKeepsText = true;
+            // Text can move without the page count changing, so a keep-text reflow always checks
+            if (keep) reflowKeepingText();
+            else if (computePageCount() !== p.pageCount) repaginate();
+            // Same count, but the new font moved the text, so the old anchor would point elsewhere.
+            else pageAnchor = textAtPageStart();
+        }, 100);
+    }
+    function onContentReflow() { scheduleReflowCheck(true); }
+    if (typeof MutationObserver === 'function') {
+        new MutationObserver(onContentReflow)
+            .observe(container(), { childList: true, characterData: true, subtree: true });
+    }
+    container().addEventListener('transitionend', function (e) {
+        if (e.target !== container() || e.propertyName !== 'transform') return;
+        clearTimeout(anchorTimer);
+        settleAnchor();
+    });
+    container().addEventListener('load', onContentReflow, true);
+    container().addEventListener('error', onContentReflow, true);
+    if (document.fonts && document.fonts.addEventListener) {
+        document.fonts.addEventListener('loadingdone', function () { scheduleReflowCheck(false); });
+    }
 })();

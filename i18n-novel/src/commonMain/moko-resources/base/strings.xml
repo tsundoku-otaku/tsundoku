@@ -34,6 +34,8 @@
     <string name="category_content_type_all">All (Manga &amp; Novels)</string>
     <string name="category_content_type_manga">Manga only</string>
     <string name="category_content_type_novel">Novels only</string>
+    <string name="action_edit_category">Edit category</string>
+    <string name="category_content_type_change_title">Change content type?</string>
     <string name="action_order_by_progress">By progress</string>
     <string name="action_order_by_total_chapters">By total chapters</string>
     <string name="action_order_by_extension">By extension</string>
@@ -192,6 +194,11 @@
     <string name="action_edit_appbar">Edit Bottom Bar</string>
     <string name="action_scroll_to_top">Scroll to top</string>
     <string name="action_scroll_to_bottom">Scroll to bottom</string>
+    <string name="action_find_in_chapter">Search in chapter</string>
+    <string name="find_in_chapter_hint">Find in chapter</string>
+    <string name="find_no_matches">No matches</string>
+    <string name="find_next_match">Next match</string>
+    <string name="find_previous_match">Previous match</string>
     <string name="action_scroll_to_next_unread">Scroll to next unread</string>
     <string name="manga_no_unread_chapter">No unread chapter in the list</string>
     <string name="pref_manga_scroll_actions_in_overflow">Scroll actions in overflow menu</string>
@@ -229,6 +236,10 @@
     <string name="chapter_search_progress">Searched %1$d of %2$d chapters</string>
     <string name="chapter_search_no_chapters">No downloaded chapters to search</string>
     <string name="chapter_search_empty">Search text across all downloaded chapters of this entry</string>
+    <string name="chapter_search_range_from">From chapter</string>
+    <string name="chapter_search_range_to">To chapter</string>
+    <string name="chapter_search_show_more">Show %1$d more</string>
+    <string name="chapter_search_show_less">Show less</string>
     <string name="action_export_epub_bulk">Export selected as EPUB</string>
     <string name="export_epub_progress">Exporting %1$d of %2$d chapters…</string>
     <string name="export_epub_success">EPUB exported successfully</string>
@@ -245,8 +256,7 @@
     <string name="word_count_not_downloaded">%1$s of %2$s chapters are not downloaded and were not counted.</string>
     <string name="word_count_unreadable_some">%1$s of %2$s chapters could not be read and were skipped.</string>
     <string name="word_density_indicator">Word density %1$d</string>
-    <string name="word_density_indicator_range">Word density indicator %1$d of %2$d: averages of %3$s–%4$s words per chapter.</string>
-    <string name="word_density_indicator_range_top">Word density indicator %1$d of %2$d: averages above %3$s words per chapter.</string>
+    <string name="word_density_indicator_range">Word density indicator %1$d: averages of %2$s–%3$s words per chapter.</string>
     <string name="action_remove_chapters">Remove chapters</string>
     <string name="action_clear_covers">Clear covers</string>
     <string name="action_clear_descriptions">Clear descriptions</string>
@@ -275,6 +285,8 @@
     <string name="pref_novel_request_delay_summary">Base delay between requests to the same source (ms). Applies once per request, so a novel needing many chapters naturally takes longer than one needing few.</string>
     <string name="pref_novel_request_jitter">Random jitter</string>
     <string name="pref_novel_request_jitter_summary">Random amount added on top of the base delay (ms), so requests look like a natural user rather than a bot waiting an exact interval</string>
+    <string name="pref_http_ping_interval">Detect dead connections faster</string>
+    <string name="pref_http_ping_interval_summary">Sends periodic HTTP/2 keepalive pings so a silently dropped connection is evicted before it hangs a chapter load until timeout</string>
     <string name="pref_clear_rate_limit_history">Clear rate limit history</string>
     <string name="pref_clear_rate_limit_history_summary">Resets tracked per-host request pacing state. Safe to use any time; the next request to each host just won\'t have to wait out a window built from now-stale history.</string>
     <string name="rate_limit_history_cleared">Rate limit history cleared</string>
@@ -339,6 +351,7 @@
     <string name="selector_features_title">Source features</string>
     <string name="selector_features_desc">Pick what this source has.</string>
     <string name="selector_features_need_listing">Enable at least one of Popular or Latest.</string>
+    <string name="selector_setup_language_hint">Leave blank to use the language the site declares</string>
     <string name="selector_setup_dynamic_notice">Note: this builds a source by reading the page HTML. Sites that load content with JavaScript or AJAX may not work fully.</string>
     <string name="selector_feature_popular">Popular / trending list</string>
     <string name="selector_feature_latest">Latest updates list</string>
@@ -362,6 +375,7 @@
     <string name="epub_selected_files">Selected files:</string>
     <string name="epub_novel_title">Novel title</string>
     <string name="epub_combine_files">Combine all files into one novel</string>
+    <string name="epub_has_read_aloud">Has read aloud audio</string>
     <string name="epub_auto_add_to_category">Automatically add imported EPUBs to this category</string>
     <string name="epub_select_category">Select category</string>
     <string name="epub_local_novels_note">This novel will be under "Local novels" after import in Browse.</string>
@@ -375,6 +389,9 @@
     <string name="duplicate_category_include_or">OR</string>
     <string name="duplicate_category_include_and">AND</string>
     <string name="duplicate_dismiss_group">Dismiss group</string>
+    <string name="duplicate_no_shared_category">No category fits the content type of the selected entries</string>
+    <string name="duplicate_categories_failed">Could not save the categories</string>
+    <string name="duplicate_categories_load_failed">Could not load the categories</string>
     <string name="duplicate_deselect_group">Deselect group</string>
     <string name="duplicate_apply_library_filters">Library filters</string>
     <string name="duplicate_full_urls_short">Full URLs</string>
@@ -411,6 +428,7 @@
     <string name="epub_export_job_complete_title">EPUB Export Complete</string>
     <string name="epub_export_job_complete">Exported %1$d novel(s)</string>
     <string name="epub_export_job_complete_with_skipped">Exported %1$d novel(s), %2$d skipped</string>
+    <string name="epub_export_narration_audio_missing">%d read aloud audio file(s) could not be exported</string>
     <string name="epub_export_job_failed_title">EPUB Export Failed</string>
     <string name="epub_export_job_error_no_novels">No novels found to export</string>
     <string name="epub_export_job_error_no_files">No novels could be exported. Check chapter availability (downloaded, local, or translated).</string>
@@ -481,6 +499,8 @@
     <string name="novel_sample_input">Sample Input</string>
     <string name="novel_pattern_empty">Pattern is empty</string>
     <string name="novel_invalid_regex">Invalid regex</string>
+    <string name="novel_regex_timed_out">Pattern took too long and was stopped</string>
+    <string name="novel_regex_disabled">This pattern timed out earlier and stays off until you change it or its options</string>
     <string name="novel_run_test">Run Test</string>
     <string name="novel_output_format">Output: %s</string>
     <string name="novel_error_format">Error: %s</string>
@@ -575,7 +595,12 @@
     <string name="pref_novel_tts">Text to speech</string>
     <string name="tts_prev_paragraph">Previous paragraph</string>
     <string name="tts_next_paragraph">Next paragraph</string>
+    <string name="narration_mode_narration">Narration (switch to text to speech)</string>
+    <string name="narration_playback_failed">Read aloud stopped: %1$s</string>
+    <string name="narration_mode_tts">Text to speech (switch to narration)</string>
     <string name="pref_novel_infinite_scroll">Infinite scroll (auto-load next chapter)</string>
+    <string name="pref_novel_hide_chapter_separator">Hide chapter separator</string>
+    <string name="pref_novel_hide_chapter_separator_summary">Remove the line between chapters in infinite scroll</string>
     <string name="pref_novel_paged_drag_commit">Page-turn swipe distance</string>
     <string name="pref_novel_paged_drag_commit_summary">How far a swipe must cross the screen to turn a page</string>
     <string name="pref_novel_progress_slider">Show progress slider</string>
@@ -640,7 +665,8 @@
     <string name="not_set">Not set</string>
     <string name="no_limit">No limit</string>
     <string name="no_downloaded_chapters">No downloaded chapters found</string>
-    <string name="translation_queued">Queued %d chapters for translation</string>
+    <string name="translation_nothing_queued">Selected chapters are already queued</string>
+    <string name="translation_disabled">Translation is disabled. Enable it in translation settings</string>
 
     <!-- Custom Source - Create dialog hint -->
     <string name="custom_source_use_repos_hint">For pre-built novel source themes (Madara, LightNovelWP, etc.), install extensions from a repository instead.</string>
@@ -942,7 +968,10 @@
     <string name="pref_show_manga_source_name">Show source name in manga details</string>
     <string name="pref_show_manga_source_name_summary">Display source name under status on manga details screen</string>
     <string name="pref_experimental_library_pagination">Experimental: paginate library (reduce memory)</string>
-    <string name="pref_experimental_library_pagination_summary">Load each category a page at a time (default 300, newest first) and load more as you scroll, instead of holding the whole library in memory. Sorting, filtering and search apply to the entries loaded so far. Restart after changing.</string>
+    <string name="pref_experimental_library_pagination_summary">Load each category a page at a time straight from the database and load more as you scroll, instead of holding the whole library in memory. Sorting by source, tracker score, downloads or random, regex or multi-term searches, and download, tracker, novel or tag filters still load that category whole. Restart after changing.</string>
+    <string name="library_paging_bypassed">This sort or search loads the whole category</string>
+    <string name="library_paging_bypassed_filter">These filters load the whole category</string>
+    <string name="library_paging_building_indexes">Preparing the library for paging. This happens once and can take a few minutes on a large library.</string>
     <string name="pref_experimental_library_page_size">Experimental: library page size</string>
     <string name="pref_experimental_library_page_size_summary">Entries loaded per category per page when pagination is on. Lower means less memory but more loads while scrolling. Currently %1$d. Restart after changing.</string>
     <string name="pref_category_mass_import">Mass import</string>
@@ -1023,4 +1052,23 @@
     <string name="novel_status_bar_element_chapter">Chapter</string>
     <string name="novel_status_bar_element_progress">Progress</string>
     <string name="novel_status_bar_element_battery">Battery</string>
+    <string name="action_define">Define</string>
+    <string name="pref_novel_force_dictionary_action">Prioritize "Define" action</string>
+    <string name="pref_novel_force_dictionary_action_summary">Add the Define (dictionary) action to the text selection menu when applicable</string>
+    <string name="error_cant_edit_error_page">Can\'t edit an error page</string>
+    <string name="error_cant_edit_while_loading">Can\'t edit while the chapter is loading</string>
+    <string name="error_cant_edit_no_chapter">Nothing to edit in this chapter</string>
+    <string name="filter_preset_save_title">Save filter preset</string>
+    <string name="filter_preset_name">Preset name</string>
+    <string name="filter_preset_set_default">Set as default preset</string>
+    <string name="filter_preset_include_search_text">Also include current search text</string>
+    <string name="filter_presets_title">Filter presets</string>
+    <string name="filter_preset_auto_apply">Auto-apply default preset when opening source</string>
+    <string name="filter_preset_save_current">Save current filters as preset</string>
+    <string name="filter_preset_none">No saved presets</string>
+    <string name="filter_preset_default">Default preset</string>
+    <string name="filter_preset_remove_default">Remove default</string>
+    <string name="filter_preset_delete">Delete preset</string>
+    <string name="filter_preset_search_text">Search: %1$s</string>
+    <string name="filter_preset_search_not_default">Includes search text, so it can\'t be the default</string>
 </resources>

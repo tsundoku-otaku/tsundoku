@@ -378,6 +378,28 @@ internal object ExtensionLoader {
         return LoadResult.Success(extension)
     }
 
+    fun createSourceInstance(context: Context, pkgName: String, sourceId: Long, classLoader: ClassLoader): Source? {
+        val pkgInfo = getExtensionPackageInfoFromPkgName(context, pkgName) ?: return null
+        val isNovelExtension = pkgInfo.reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE_NOVEL }
+        val metaNs = if (isNovelExtension) EXTENSION_FEATURE_NOVEL else EXTENSION_FEATURE
+        val classNames = pkgInfo.applicationInfo?.metaData?.getString("$metaNs.class") ?: return null
+        return classNames.split(";")
+            .map { it.trim() }
+            .map { if (it.startsWith(".")) pkgInfo.packageName + it else it }
+            .flatMap { listOf(it, it.replace("app.tsundoku.extension.", "eu.kanade.tachiyomi.extension.")).distinct() }
+            .firstNotNullOfOrNull { className ->
+                try {
+                    when (val obj = Class.forName(className, false, classLoader).getDeclaredConstructor().newInstance()) {
+                        is SourceFactory -> obj.createSources().find { it.id == sourceId }
+                        is Source -> obj.takeIf { it.id == sourceId }
+                        else -> null
+                    }
+                } catch (_: ClassNotFoundException) {
+                    null
+                }
+            }
+    }
+
     /**
      * Choose which extension package to use based on version code
      *

@@ -9,13 +9,19 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ATTR_DATA_CONTRAST
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_DIVIDER_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_ID_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TAG_NAME
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_CONTRAST_COLOR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.EVENT_PAGE_CHANGE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ID_NEXT_CHAPTER_BTN_CONTAINER
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.PAGED_BODY_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.STYLE_ID_CONTRAST_GUARD
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.STYLE_ID_CUSTOM
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
@@ -52,20 +58,17 @@ internal class NovelWebViewStyler(
         val marginRight = preferences.novelMarginRight.get()
         val marginTop = preferences.novelMarginTop.get()
         val marginBottom = preferences.novelMarginBottom.get()
-        val fontColor = preferences.novelFontColor.get()
-        val backgroundColor = preferences.novelBackgroundColor.get()
         val paragraphIndent = preferences.novelParagraphIndent.get()
         val paragraphSpacing = preferences.novelParagraphSpacing.get()
         val textAlign = preferences.novelTextAlign.get()
         val theme = preferences.novelTheme.get()
         val hideChapterTitle = preferences.novelHideChapterTitle.get()
 
-        val (themeBgColor, themeTextColor) = ThemeUtils.getThemeColors(activity, preferences, theme)
-        val finalBgColor = if (theme == "custom" && backgroundColor != 0) backgroundColor else themeBgColor
-        val finalTextColor = if (fontColor != 0) fontColor else themeTextColor
+        val (finalBgColor, finalTextColor) = ThemeUtils.getThemeColors(activity, preferences, theme)
 
         val bgColorHex = ThemeUtils.colorToHex(finalBgColor)
         val textColorHex = ThemeUtils.colorToHex(finalTextColor)
+        val linkColorHex = ThemeUtils.colorToHex(ThemeUtils.getLinkColor(activity, finalBgColor, finalTextColor))
 
         val customCss = preferences.novelCustomCss.get()
         val useOriginalFonts = preferences.novelUseOriginalFonts.get()
@@ -89,6 +92,18 @@ internal class NovelWebViewStyler(
 
         val (fontInheritOverride, headingSizeRules) = fontOverrideCss(sourceCssPriority, useOriginalFonts)
 
+        // The TTS highlight rule is less specific.
+        val descendantBackgroundReset = if (sourceCssPriority) {
+            ""
+        } else {
+            listOf(
+                "p", "div", "section", "article", "blockquote",
+                "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "table", "thead", "tbody", "tr", "td", "th",
+                "center",
+            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not(.$TTS_HIGHLIGHT_BG_CLASS):not(.td-narration-active)" } +
+                " { background-color: transparent !important; }"
+        }
+
         val hideChapterTitleCss = if (hideChapterTitle) {
             "$CHAPTER_TAG_NAME h1:first-of-type, $CHAPTER_TAG_NAME h2:first-of-type, " +
                 "$CHAPTER_TAG_NAME h3:first-of-type, $CHAPTER_TAG_NAME h4:first-of-type, " +
@@ -97,6 +112,8 @@ internal class NovelWebViewStyler(
         } else {
             ""
         }
+
+        val hideSeparatorCss = hideChapterSeparatorCss(preferences.novelHideChapterSeparator.get())
 
         val css = """
             $fontFaceDeclaration
@@ -120,8 +137,12 @@ internal class NovelWebViewStyler(
                 color: inherit$styleImportance;
                 $fontInheritOverride
             }
+            a:link, a:visited { color: $linkColorHex$styleImportance; }
+            .$TTS_HIGHLIGHT_BG_CLASS a:link, .$TTS_HIGHLIGHT_BG_CLASS a:visited { color: inherit$styleImportance; }
+            $descendantBackgroundReset
             $headingSizeRules
             $hideChapterTitleCss
+            $hideSeparatorCss
             $customCss
             $enabledSnippetsCss
         """.trimIndent().replace("\n", " ")
@@ -197,7 +218,7 @@ internal class NovelWebViewStyler(
         }
     }
 
-    fun injectStyles() {
+    fun injectStyles(keepPosition: Boolean = false) {
         val payload = buildPayload()
         webView.setBackgroundColor(payload.backgroundColor)
         container.setBackgroundColor(payload.backgroundColor)
@@ -207,17 +228,53 @@ internal class NovelWebViewStyler(
             mapOf(
                 "STYLE_ID" to STYLE_ID_CUSTOM,
                 "CSS" to quoteForJson(payload.css),
+                "KEEP_POSITION" to keepPosition.toString(),
+                "CONTAINER_ID" to TSUNDOKU_CHAPTERS_CONTAINER_ID,
+                "CHAPTER_TAG" to CHAPTER_TAG_NAME.lowercase(),
+                "DIVIDER_CLASS" to CHAPTER_DIVIDER_CLASS,
             ),
         )
         evaluateJs(js)
+        evaluateJs(ThemeUtils.getThemeTokens(activity, preferences, preferences.novelTheme.get()).updateJs)
+        injectContrastGuard()
+    }
+
+    fun injectContrastGuard() {
+        if (!preferences.novelSourceCssPriority.get()) {
+            evaluateJs(
+                "(function(){var g=document.getElementById('$STYLE_ID_CONTRAST_GUARD');if(g)g.remove();" +
+                    "document.querySelectorAll('[$ATTR_DATA_CONTRAST]').forEach(function(e){" +
+                    "var v=e.getAttribute('$ATTR_DATA_CONTRAST');" +
+                    "if(v)e.style.setProperty('color',v,'important');" +
+                    "e.style.removeProperty('$CSS_VAR_CONTRAST_COLOR');" +
+                    "e.removeAttribute('$ATTR_DATA_CONTRAST');});})();",
+            )
+            return
+        }
+        val (bg, text) = ThemeUtils.getThemeColors(activity, preferences, preferences.novelTheme.get())
+        evaluateJs(
+            NovelWebViewJsAssets.loadWith(
+                activity,
+                "contrast-guard.js",
+                mapOf(
+                    "GUARD_ID" to STYLE_ID_CONTRAST_GUARD,
+                    "BG" to ThemeUtils.colorToHex(bg),
+                    "TEXT" to ThemeUtils.colorToHex(text),
+                    "MIN_CONTRAST" to ThemeUtils.MIN_READABLE_CONTRAST.toString(),
+                ),
+            ),
+        )
     }
 
     fun injectScript(
         isAppend: Boolean = false,
         reapplyChangedOnly: Boolean = false,
+        beforeSnippets: () -> Unit = {},
         buildTsundokuScript: () -> String,
     ) {
         evaluateJs(buildTsundokuScript())
+        injectContrastGuard()
+        beforeSnippets()
 
         // Appends re-run only runOnAppend snippets; one-shot code stays on the initial load so it
         // doesn't fire again on every appended chapter.
@@ -255,7 +312,7 @@ internal class NovelWebViewStyler(
                 for (var __i = 0; __i < __snippets.length; __i++) {
                     var __el = document.createElement('script');
                     __el.textContent = __snippets[__i].code +
-                        '\n//# sourceURL=tsundoku-snippet-' + __snippets[__i].name + '.js';
+                        '\n//# sourceURL=td-snippet-' + __snippets[__i].name + '.js';
                     __host.appendChild(__el);
                     __host.removeChild(__el);
                 }
@@ -271,6 +328,18 @@ internal class NovelWebViewStyler(
             mapOf(
                 "BTN_CONTAINER_ID" to ID_NEXT_CHAPTER_BTN_CONTAINER,
                 "SAFE_BOTTOM_VAR" to NovelWebViewChapterMeta.CSS_VAR_SAFE_BOTTOM,
+            ),
+        )
+        evaluateJs(js)
+    }
+
+    fun injectFragmentLinks() {
+        val js = NovelWebViewJsAssets.loadWith(
+            activity,
+            "fragment-links.js",
+            mapOf(
+                "TSUNDOKU_OBJECT_NAME" to TSUNDOKU_OBJECT_NAME,
+                "CHAPTER_TAG_NAME" to CHAPTER_TAG_NAME,
             ),
         )
         evaluateJs(js)
@@ -317,12 +386,16 @@ internal class NovelWebViewStyler(
     }
 
     companion object {
-        const val STYLE_ID_CUSTOM = "tsundoku-custom-style"
-        const val ID_NEXT_CHAPTER_BTN_CONTAINER = "next-chapter-btn-container"
-
         // Sentinel URL the injected @font-face points at; resolved by interceptFont() in the
         // WebView's shouldInterceptRequest. Never hits the network.
         const val FONT_URL_PREFIX = "https://tsundoku.font/custom"
+
+        // Collapsed rather than display:none, chapter tracking reads the divider positions
+        internal fun hideChapterSeparatorCss(hide: Boolean): String = if (hide) {
+            ".$CHAPTER_DIVIDER_CLASS { border: none !important; margin: 0 !important; height: 0 !important; }"
+        } else {
+            ""
+        }
 
         internal fun fontOverrideCss(sourceCssPriority: Boolean, useOriginalFonts: Boolean): Pair<String, String> {
             if (sourceCssPriority) return "" to ""

@@ -61,9 +61,13 @@ import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.cacheImageDir
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -161,6 +165,89 @@ class ReaderViewModel @JvmOverloads constructor(
     private val initialChapterId = savedState.get<Long>("chapter") ?: -1L
 
     val hasValidArgs = mangaId != -1L && initialChapterId != -1L
+
+    private var pendingJumpProgress = savedState.get<Int>("search_progress")?.takeIf { it in 1..100 }
+
+    // A chapter opened at a search match is only marked read once its end is reached. Kept apart from the
+    // one-shot jump position so it survives process death after the jump was taken.
+    private var jumpedChapterId: Long? = savedState.get<Long>("jumped_chapter_id")
+        set(value) {
+            field = value
+            savedState["jumped_chapter_id"] = value
+        }
+
+    fun isSearchJumpChapter(chapterId: Long?): Boolean = chapterId != null && chapterId == jumpedChapterId
+
+    // The match position and the progress saved before the jump. Looking at the match, or reading
+    // around it below the saved progress, must not overwrite the saved progress.
+    private var jumpTargetProgress: Int? = null
+    private var jumpBaselineProgress: Int? = null
+
+    // The jumped chapter and its progress from before the jump, put back if the jump ends unsaved.
+    private var jumpedChapter: ReaderChapter? = null
+    private var progressBeforeJump = 0
+
+    // Set once the landing at the match was reported; the end of the chapter after that is reading.
+    private var jumpLanded = false
+
+    // Saves run on IO while the jump starts and ends on the main thread.
+    private val jumpLock = Any()
+
+    // Bumped when a jump starts or ends, so a save reported during a jump that ended before the save
+    // ran keeps the decision made when it was reported.
+    private var jumpGeneration = 0
+
+    // Leaving the jumped chapter ends the jump; coming back later reads it normally.
+    private fun endSearchJumpUnless(chapter: ReaderChapter): Unit = synchronized(jumpLock) {
+        if (chapter.chapter.id == jumpedChapterId) return
+        // Nothing was saved since the jump, so the reused chapter gets its saved progress back.
+        if (jumpTargetProgress != null) jumpedChapter?.chapter?.last_page_read = progressBeforeJump
+        jumpedChapterId = null
+        jumpTargetProgress = null
+        jumpBaselineProgress = null
+        jumpedChapter = null
+        jumpLanded = false
+        jumpGeneration++
+    }
+
+    // True while a save would only record where the search jump landed. [commit] false only asks.
+    private fun holdsJumpProgress(chapterId: Long?, progress: Int, commit: Boolean = true): Boolean =
+        synchronized(jumpLock) {
+            if (chapterId == null || chapterId != jumpedChapterId) return false
+            val target = jumpTargetProgress ?: return false
+            if (kotlin.math.abs(progress - target) <= JUMP_HOLD_SLACK_PERCENT && !(progress >= 100 && jumpLanded)) {
+                if (commit) jumpLanded = true
+                return true
+            }
+            val baseline = jumpBaselineProgress
+            if (baseline != null && progress <= baseline) return true
+            if (commit) {
+                jumpTargetProgress = null
+                jumpBaselineProgress = null
+            }
+            return false
+        }
+
+    /** Returned once so later restores, including after process death, use the saved progress. */
+    fun takeJumpProgress(chapter: ReaderChapter): Int? {
+        val chapterId = chapter.chapter.id
+        if (chapterId == null || chapterId != initialChapterId) return null
+        val progress = pendingJumpProgress ?: return null
+        pendingJumpProgress = null
+        savedState.remove<Int>("search_progress")
+        synchronized(jumpLock) {
+            jumpedChapterId = chapterId
+            jumpTargetProgress = progress
+            jumpBaselineProgress = chapter.chapter.last_page_read.takeIf { !chapter.chapter.read }
+            jumpedChapter = chapter
+            progressBeforeJump = chapter.chapter.last_page_read
+            jumpLanded = false
+            jumpGeneration++
+        }
+        // The backward-jump guard then measures from the match instead of the old position.
+        chapter.chapter.last_page_read = progress
+        return progress
+    }
 
     private val eventChannel = Channel<Event>()
     val eventFlow = eventChannel.receiveAsFlow()
@@ -456,8 +543,12 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private fun loadNewChapter(chapter: ReaderChapter) {
         val loader = loader ?: return
+        endSearchJumpUnless(chapter)
+        val staleReload = reloadJob.takeIf { chapter !== state.value.viewerChapters?.currChapter }
 
         viewModelScope.launchIO {
+            // Its cleanup must not land on top of this load.
+            staleReload?.cancelAndJoin()
             logcat { "Loading ${chapter.chapter.url}" }
 
             flushReadTimerAndRestart()
@@ -479,15 +570,18 @@ class ReaderViewModel @JvmOverloads constructor(
     private suspend fun loadAdjacent(chapter: ReaderChapter): Boolean {
         val loader = loader ?: return false
         if (state.value.isLoadingAdjacentChapter) return false
+        endSearchJumpUnless(chapter)
+        // Set before waiting on the reload, so a second request meanwhile is turned away.
+        mutableState.update { it.copy(isLoadingAdjacentChapter = true) }
 
         logcat { "Loading adjacent ${chapter.chapter.url}" }
 
-        mutableState.update { it.copy(isLoadingAdjacentChapter = true) }
         // loadChapter already surfaces a failure to the viewer (chapter.state = Error triggers
         // displayError() via setChapters), so this catch only needs to stop the caller from
         // treating the switch as successful - see the false return below.
         var success = true
         try {
+            reloadJob?.cancelAndJoin()
             withIOContext {
                 loadChapter(loader, chapter)
             }
@@ -585,6 +679,8 @@ class ReaderViewModel @JvmOverloads constructor(
      * Used when switching between already-appended chapters during novel infinite-scroll.
      */
     private fun setActiveChapterWithoutReload(chapter: ReaderChapter) {
+        endSearchJumpUnless(chapter)
+        if (chapter !== state.value.viewerChapters?.currChapter) reloadJob?.cancel()
         viewModelScope.launchIO {
             flushReadTimerAndRestart()
 
@@ -642,30 +738,69 @@ class ReaderViewModel @JvmOverloads constructor(
         }
     }
 
+    private var reloadJob: Job? = null
+
     /**
      * Reloads the current chapter. If fromSource is true, it will fetch from the source,
-     * otherwise it will reload the local/downloaded version.
+     * otherwise it will reload the local/downloaded version. Returns false if nothing was reloaded.
      */
-    fun reloadChapter(fromSource: Boolean = false) {
-        val currChapter = state.value.viewerChapters?.currChapter ?: return
-        val loader = loader ?: return
+    fun reloadChapter(fromSource: Boolean = false): Boolean {
+        val currChapter = state.value.viewerChapters?.currChapter ?: return false
+        val loader = loader ?: return false
+        // A reload landing after a Next/Previous switch would put back the chapter being left.
+        if (state.value.isLoadingAdjacentChapter) return false
 
-        viewModelScope.launchIO {
+        val previousJob = reloadJob
+        // Started atomically so even a reload cancelled before it runs still cancels and waits for the earlier
+        // ones.
+        reloadJob = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
+            // Serialized so each reload sees the loader the previous one left behind. The wait can't be
+            // cut short: a reload cancelled while waiting would let the next one start before the
+            // earlier ones finished unwinding.
+            previousJob?.cancel()
+            withContext(NonCancellable) { previousJob?.join() }
+            ensureActive()
+            if (currChapter !== state.value.viewerChapters?.currChapter || state.value.isLoadingAdjacentChapter) {
+                return@launch
+            }
+            val previousLoader = currChapter.pageLoader
+            currChapter.state = ReaderChapter.State.Wait
             try {
-                // Reset chapter state to force reload
-                currChapter.state = ReaderChapter.State.Wait
-
-                loadChapter(loader, currChapter, forceFromSource = fromSource)
-
-                // Notify the viewer to refresh
-                withUIContext {
-                    state.value.viewer?.setChapters(state.value.viewerChapters!!)
+                try {
+                    loadChapter(loader, currChapter, forceFromSource = fromSource)
+                } catch (e: Throwable) {
+                    if (e is CancellationException) {
+                        // The loader records a cancelled load as an error; a reload that was only
+                        // cancelled leaves the chapter to be loaded again when next shown.
+                        val state = currChapter.state
+                        if (state == ReaderChapter.State.Loading ||
+                            (state is ReaderChapter.State.Error && state.error is CancellationException)
+                        ) {
+                            currChapter.state = ReaderChapter.State.Wait
+                        }
+                        throw e
+                    }
+                    logcat(LogPriority.ERROR, e) { "Failed to reload chapter" }
                 }
-            } catch (e: Throwable) {
-                if (e is CancellationException) throw e
-                logcat(LogPriority.ERROR, e) { "Failed to reload chapter" }
+
+                // Notify the viewer to refresh, including with a new error so it can be retried again
+                withUIContext {
+                    try {
+                        state.value.viewerChapters?.let { state.value.viewer?.setChapters(it) }
+                    } catch (e: Throwable) {
+                        if (e is CancellationException) throw e
+                        logcat(LogPriority.ERROR, e) { "Failed to show reloaded chapter" }
+                    }
+                }
+            } finally {
+                if (previousLoader != null) {
+                    withContext(NonCancellable) {
+                        withUIContext { currChapter.retirePageLoader(previousLoader) }
+                    }
+                }
             }
         }
+        return true
     }
 
     /**
@@ -725,7 +860,7 @@ class ReaderViewModel @JvmOverloads constructor(
      * read, update tracking services, enqueue downloaded chapter deletion, and updating the active chapter if this
      * [page]'s chapter is different from the currently active.
      */
-    fun onPageSelected(page: ReaderPage) {
+    fun onPageSelected(page: ReaderPage, persistProgress: Boolean = true) {
         // InsertPage doesn't change page progress
         if (page is InsertPage) {
             return
@@ -735,8 +870,10 @@ class ReaderViewModel @JvmOverloads constructor(
         val pages = selectedChapter.pages ?: return
 
         // Save last page read and mark as read if needed
-        viewModelScope.launchNonCancellable {
-            updateChapterProgress(selectedChapter, page)
+        if (persistProgress) {
+            viewModelScope.launchNonCancellable {
+                updateChapterProgress(selectedChapter, page)
+            }
         }
 
         if (selectedChapter != getCurrentChapter()) {
@@ -791,6 +928,10 @@ class ReaderViewModel @JvmOverloads constructor(
 
         if (incognitoMode) return
 
+        val reportedGeneration = synchronized(jumpLock) { jumpGeneration }
+        val jumpedWhenReported = isSearchJumpChapter(selectedChapter.chapter.id)
+        val heldWhenReported =
+            holdsJumpProgress(selectedChapter.chapter.id, progressPercentage.coerceIn(0, 100), commit = false)
         viewModelScope.launchNonCancellable {
             // Serialize saves so concurrent calls don't race each other and save
             // old progress values over newer ones (e.g. multiple chapters in flight).
@@ -814,12 +955,24 @@ class ReaderViewModel @JvmOverloads constructor(
                     return@withLock
                 }
 
+                // One lock section, so a jump can't end between the check and the hold decision.
+                val held = synchronized(jumpLock) {
+                    if (jumpGeneration != reportedGeneration) {
+                        heldWhenReported
+                    } else {
+                        holdsJumpProgress(selectedChapter.chapter.id, clampedProgress)
+                    }
+                }
+                if (held) return@withLock
+
                 selectedChapter.chapter.last_page_read = clampedProgress
 
                 // Mark as read if at the configured threshold or more
                 val markAsReadThreshold = readerPreferences.novelMarkAsReadThreshold.get()
                 val wasRead = selectedChapter.chapter.read
-                if (clampedProgress >= markAsReadThreshold && !wasRead) {
+                // A report made during the jump keeps its 100% rule even if the jump ended before it ran.
+                val threshold = if (jumpedWhenReported) 100 else markAsReadThreshold
+                if (clampedProgress >= threshold && !wasRead) {
                     selectedChapter.chapter.read = true
                     updateTrackChapterRead(selectedChapter)
                     deleteChapterIfNeeded(selectedChapter)
@@ -965,14 +1118,15 @@ class ReaderViewModel @JvmOverloads constructor(
         readerChapter.requestedPage = pageIndex
         chapterPageIndex = pageIndex
 
+        // For novel chapters each chapter has exactly 1 page (the full text), and last_page_read holds
+        // the reading percentage that only saveNovelProgress writes, with its search-jump protection.
+        val isNovelChapter = manga?.isNovel == true && (readerChapter.pages?.size ?: 0) <= 1
+        if (isNovelChapter) return
+
         if (!incognitoMode && page.status !is Page.State.Error) {
             readerChapter.chapter.last_page_read = pageIndex
 
-            // For novel chapters each chapter has exactly 1 page (the full text).
-            // Marking complete via page-index would always fire on selection.
-            // Novel completion is handled by saveNovelProgress (marks at >=95%).
-            val isNovelChapter = manga?.isNovel == true && (readerChapter.pages?.size ?: 0) <= 1
-            val isComplete = !isNovelChapter && readerChapter.pages?.lastIndex == pageIndex
+            val isComplete = readerChapter.pages?.lastIndex == pageIndex
             if (isComplete) {
                 readerChapter.chapter.read = true
             }
@@ -1861,3 +2015,6 @@ class ReaderViewModel @JvmOverloads constructor(
         data class CopyImage(val uri: Uri) : Event
     }
 }
+
+// How far from a search match the reader can scroll before it counts as reading on.
+private const val JUMP_HOLD_SLACK_PERCENT = 2

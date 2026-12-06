@@ -6,6 +6,8 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
 import android.view.ActionMode
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -28,6 +30,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.annotation.Keep
 import androidx.lifecycle.Lifecycle
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
@@ -41,6 +44,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ChapterQueue
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentPipeline
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContextMenuUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ErrorFormatter
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.HtmlUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelPageLoader
@@ -50,8 +54,11 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsTextUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ATTR_DATA_EDITABLE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ATTR_DATA_PLAIN_TEXT
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_DIVIDER_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_ID_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_NUMBER_ATTR
@@ -59,13 +66,38 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TAG_NAME
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TITLE_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_URL_ATTR
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_TTS_HIGHLIGHT_BG
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_TTS_HIGHLIGHT_TEXT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_CURRENT_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_HIGHLIGHT_ALL
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_HIGHLIGHT_CURRENT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_MATCH_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.FIND_STYLE_ID
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ID_EDIT_MODE_STYLE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_AUTO_SCROLL
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_FIND
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_FIND_STATE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_DRAG_RELEASE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_DRAG_TO
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_GO_TO_ELEMENT
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_RELEASE_EDGE_TRANSITION
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_REPAGINATE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_RESTORE_RATIO
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_SET_SUSPENDED
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_TTS_STATE
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_BOUNDARIES_KEY
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_OUTLINE_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_STYLE_ID
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_UNDERLINE_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.unescapeJsResult
+import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
-import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,22 +115,29 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
+import org.json.JSONArray
+import org.json.JSONObject
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.injectLazy
+import kotlin.math.ceil
 
 class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private companion object {
         const val REMEMBER_MENU_ITEM_ID = 0xBEEF // arbitrary unique ID
-        const val ATTR_DATA_EDITABLE = "data-tsundoku-editable"
-        const val ID_EDIT_MODE_STYLE = "edit-mode-style"
         const val SEEK_ECHO_SUPPRESS_MS = 350L
         const val AUTO_SCROLL_START_VERIFY_MS = 400L
         const val AUTO_SCROLL_MAX_START_ATTEMPTS = 3
         const val PAGED_CHAPTER_SWITCH_WATCHDOG_MS = 8_000L
+        const val TTS_PREFETCH_RETRY_COOLDOWN_MS = 30_000L
 
-        const val TTS_TEXT_EXTRACTION_JS = """
+        // A resolved point or paragraph outside every chapter wrapper, which falls back to the reading chapter.
+        const val NO_CHAPTER_ID = -1L
+        const val USER_GESTURE_WINDOW_MS = 1_500L
+
+        // Paragraph list shared by TTS extraction, highlight and chapter range so their indexes agree.
+        const val TTS_COLLECT_PARAGRAPHS_JS = """
             (function() {
                 var selectors = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
                 var els = Array.from(document.querySelectorAll(selectors)).filter(function(el) {
@@ -109,6 +148,190 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         return !!el && !!el.innerText && el.innerText.trim().length > 0;
                     });
                 }
+                return els;
+            })()
+        """
+
+        // An overlay fragment of chapterId: appended chapters share the document, so ids can repeat across them.
+        const val NARRATION_FRAGMENT_JS = """
+            function(id, chapterId) {
+                if (chapterId == null) {
+                    return id ? document.getElementById(id) || document.getElementById(id.toLowerCase()) : null;
+                }
+                var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]');
+                if (!id) return root;
+                if (!root) return null;
+                // Forced lowercase also lowercases the rendered ids.
+                return root.querySelector('#' + CSS.escape(id)) ||
+                    root.querySelector('#' + CSS.escape(id.toLowerCase()));
+            }
+        """
+
+        // Id of the loaded chapter holding the TTS paragraph at index, or null outside any chapter.
+        const val PARAGRAPH_CHAPTER_JS = """
+            function(index) {
+                var el = $TTS_COLLECT_PARAGRAPHS_JS[index];
+                var root = el && el.closest('$CHAPTER_TAG_NAME');
+                return root ? root.getAttribute('$CHAPTER_ID_ATTR') : null;
+            }
+        """
+
+        // Id of the loaded chapter under the viewport point, or null outside any chapter.
+        const val POINT_CHAPTER_JS = """
+            function(x, y) {
+                var el = document.elementFromPoint(x, y);
+                var root = el && el.closest('$CHAPTER_TAG_NAME');
+                return root ? root.getAttribute('$CHAPTER_ID_ATTR') : null;
+            }
+        """
+
+        // Index of the first TTS paragraph (or id of the first overlay fragment of chapterId when ids is given)
+        // on the current page that reaches below y, or the first visible one when y is null. A fragment in the
+        // dropped column wins over one at the same height in another column.
+        const val READING_TARGET_JS = """
+            function(x, y, ids, chapterId) {
+                var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
+                // The overlay's own ids are returned, since forced lowercase can change the rendered ones.
+                var targetIds = [];
+                var targets = ids ? [] : paragraphs;
+                if (ids) {
+                    ids.forEach(function(id) {
+                        var el = ($NARRATION_FRAGMENT_JS)(id, chapterId);
+                        if (el) { targets.push(el); targetIds.push(id); }
+                    });
+                }
+                var vh = window.innerHeight || document.documentElement.clientHeight;
+                var vw = window.innerWidth || document.documentElement.clientWidth;
+                function hit(el, useX) {
+                    // getClientRects (per fragment), not getBoundingClientRect: a paragraph split
+                    // across a page break has a bounding box spanning both pages.
+                    var rects = el.getClientRects();
+                    for (var j = 0; j < rects.length; j++) {
+                        var r = rects[j];
+                        if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
+                        if (useX && (x < r.left || x > r.right)) continue;
+                        if (y == null || r.bottom > y) return true;
+                    }
+                    return false;
+                }
+                var passes = x == null ? [false] : [true, false];
+                for (var p = 0; p < passes.length; p++) {
+                    for (var i = 0; i < targets.length; i++) {
+                        if (hit(targets[i], passes[p])) return ids ? targetIds[i] : i;
+                    }
+                }
+                if (!ids) return 0;
+                var before = null;
+                for (var k = 0; k < targets.length; k++) {
+                    var box = targets[k].getBoundingClientRect();
+                    if (box.bottom <= 0 || box.right <= 0 || (y != null && box.bottom <= y)) before = targetIds[k];
+                }
+                return before;
+            }
+        """
+
+        const val NARRATION_SCROLL_RATIO_JS = """
+            function(id, chapterId, paged) {
+                var root = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="' + chapterId + '"]');
+                var el = ($NARRATION_FRAGMENT_JS)(id, chapterId);
+                if (!el || !el.getClientRects().length) return null;
+                if (paged) return window.__tdPagedRatioOfElement ? window.__tdPagedRatioOfElement(el) : null;
+                var viewport = window.innerHeight || document.documentElement.clientHeight;
+                var top = el.getBoundingClientRect().top;
+                if (root) {
+                    var box = root.getBoundingClientRect();
+                    var chapters = document.querySelectorAll('$CHAPTER_TAG_NAME');
+                    var isLast = chapters[chapters.length - 1] === root;
+                    var range = isLast && box.height > viewport ? box.height - viewport : box.height;
+                    return Math.max(0, Math.min(1, (top - box.top) / Math.max(range, 1)));
+                }
+                var docHeight = Math.max(
+                    document.documentElement.scrollHeight,
+                    document.body ? document.body.scrollHeight : 0
+                );
+                var scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+                return Math.max(0, Math.min(1, (top + scrollTop) / Math.max(docHeight - viewport, 1)));
+            }
+        """
+
+        const val FRAGMENT_TO_PARAGRAPH_JS = """
+            function(id, chapterId) {
+                var root = chapterId == null ? null : ($NARRATION_FRAGMENT_JS)('', chapterId);
+                var anchor = ($NARRATION_FRAGMENT_JS)(id, chapterId) || root;
+                if (!anchor) return null;
+                var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
+                var last = null;
+                for (var i = 0; i < paragraphs.length; i++) {
+                    var el = paragraphs[i];
+                    if (root && !root.contains(el)) continue;
+                    last = i;
+                    if (el === anchor || el.contains(anchor) || anchor.contains(el) ||
+                        (anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) return i;
+                }
+                return last;
+            }
+        """
+
+        const val PARAGRAPH_TO_FRAGMENT_JS = """
+            function(index, ids, chapterId) {
+                var el = $TTS_COLLECT_PARAGRAPHS_JS[index];
+                if (!el) return null;
+                var before = null;
+                for (var i = 0; i < ids.length; i++) {
+                    var f = ($NARRATION_FRAGMENT_JS)(ids[i], chapterId);
+                    if (!f) continue;
+                    if (f === el || el.contains(f) || f.contains(el) ||
+                        (el.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING)) return ids[i];
+                    before = ids[i];
+                }
+                return before;
+            }
+        """
+
+        const val DROP_ANCHOR_TO_FRAGMENT_JS = """
+            function(index, ids, chapterId) {
+                var anchor = window.__tdDropAnchor;
+                var caret = window.__tdDropCaret;
+                window.__tdDropAnchor = null;
+                window.__tdDropCaret = null;
+                if (caret && !(anchor && anchor.contains(caret.startContainer))) caret = null;
+                if (anchor && anchor.isConnected) {
+                    var before = null;
+                    var outer = null;
+                    var outerId = null;
+                    for (var i = 0; i < ids.length; i++) {
+                        var f = ($NARRATION_FRAGMENT_JS)(ids[i], chapterId);
+                        if (!f) continue;
+                        if (f === anchor) return ids[i];
+                        if (f.contains(anchor)) {
+                            if (!outer || outer.contains(f)) { outer = f; outerId = ids[i]; }
+                            continue;
+                        }
+                        if (anchor.contains(f)) {
+                            // Several fragments can share the dropped element: take the one at or before the dropped text.
+                            if (!caret || f.contains(caret.startContainer)) return ids[i];
+                            var span = document.createRange();
+                            span.selectNode(f);
+                            if (span.compareBoundaryPoints(Range.START_TO_START, caret) > 0) return before || ids[i];
+                            before = ids[i];
+                            continue;
+                        }
+                        if (anchor.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_PRECEDING) {
+                            before = ids[i];
+                        } else {
+                            return outerId || before || ids[i];
+                        }
+                    }
+                    if (outerId) return outerId;
+                    if (before) return before;
+                }
+                return ($PARAGRAPH_TO_FRAGMENT_JS)(index, ids, chapterId);
+            }
+        """
+
+        const val TTS_TEXT_EXTRACTION_JS = """
+            (function() {
+                var els = $TTS_COLLECT_PARAGRAPHS_JS;
                 if (!els.length) {
                     var body = document.body;
                     return body ? body.innerText || body.textContent : '';
@@ -128,9 +351,30 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private val contentPipeline = ContentPipeline(preferences)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private val narration = WebViewNarration(
+        context = activity,
+        scope = scope,
+        preferences = preferences,
+        localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
+        evaluateJs = { evaluateJavascriptSafe(it, null) },
+        onChapterEnded = ::handoffNarrationToNextChapter,
+        onSessionChanged = {
+            invalidateStoppedNarrationSaves()
+            dispatchTtsState()
+            saveNarrationProgress()
+            activity.onNarrationStateChanged()
+        },
+    )
     private var loadJob: Job? = null
     private var contentJob: Job? = null
     private var appendJob: Job? = null
+    private var narrationAppendJob: Job? = null
+
+    // Bumped by every explicit narration start, so a handoff begun before it does not replace that playback.
+    private var narrationStartGeneration = 0
+    private var narrationHandoffLoadJob: Job? = null
+    private var lastTouchUpUptime = 0L
     private var attachListener: View.OnAttachStateChangeListener? = null
     private var currentPage: ReaderPage? = null
     private var currentChapters: ViewerChapters? = null
@@ -178,6 +422,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     private var isDestroyed = false
     private var isEditingMode = false
+
     // Debounces paged mode's next/prev bridge calls, which skip the isLoadingNext guard below.
     // Cleared once the new chapter's document commits (DocState.READY/ERROR).
     private var pagedChapterSwitchPending = false
@@ -188,6 +433,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     // Mode the currently-rendered DOM was built in (not a live pref read - can diverge from it).
     private var loadedDocumentIsPaged = false
+
+    // A document built without a chapter id has no chapter wrapper, so nothing in it can be saved.
+    private var loadedDocumentHasChapter = false
 
     private var isAutoScrolling = false
     private var autoScrollStartAttempt = 0
@@ -207,7 +455,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     // Reader-chrome obstruction pushed from ReaderActivity: the transient reader menu bars (shown
     // only with the menu) plus system bars. The novel status bar is NOT here - it gets real layout
-    // space via viewer_container padding. Exposed as --tsundoku-safe-top/bottom +
+    // space via viewer_container padding. Exposed as CSS_VAR_SAFE_TOP/BOTTOM +
     // Tsundoku.runtime.menuVisible so fixed elements clear the menu. Re-applied on each fresh-DOM load.
     // Menu visibility itself isn't cached here -- pushReaderChrome() reads it live off the ViewModel
     // so a DOM reload can't race a stale value against buildTsundokuScript()'s live read of the same
@@ -215,15 +463,47 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var chromeSafeTopDp = 0f
     private var chromeSafeBottomDp = 0f
 
+    private var findRequestGeneration = 0
+
     private val config = NovelConfig(scope)
     private val navigator get() = config.navigator
 
     private var handoffState: TtsHandoffState<Pair<ReaderChapter, ReaderPage>> = TtsHandoffState.Idle
 
+    // The chapter the cached next chapter follows.
+    private var cachedAnchorChapterId: Long? = null
+
+    private fun ttsAnchorChapterId(): Long? = (loadedChapters.lastOrNull() ?: currentChapters?.currChapter)?.chapter?.id
+
+    // A chapter cached after an anchor that is no longer the last loaded one (a new document, or a cold
+    // append got there first) would never be appended, and would keep every later prefetch out.
+    private fun isTtsHandoffIdle(): Boolean {
+        if (handoffState.cachedOrNull != null && cachedAnchorChapterId != ttsAnchorChapterId()) {
+            handoffState = TtsHandoffState.Idle
+        }
+        return handoffState.isIdle
+    }
+
     private val prefetchCompletedSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    // ttsChunks spans every loaded chapter, so the prefetch midpoint is resolved for the playback chapter.
+    private var ttsMidpointChunkIndex: Int? = null
+
+    // Keeps the per-chunk midpoint trigger from refetching a fast-failing source on every paragraph.
+    private var ttsPrefetchRetryAtMs = 0L
+
+    // Bumped by stopTts so a handoff started before the stop cannot restart playback.
+    private var ttsStopGeneration = 0
 
     // Survives ttsController.stop() - set when TTS triggers a non-inf-scroll chapter load.
     private var pendingTtsAutoStartOnLoad = false
+    private var lastDispatchedTtsState: String? = null
+
+    // Set when a reload stopped TTS, to start it again from the restored position.
+    private var resumeTtsAfterRestore = false
+
+    // Set while a media reload re-renders the chapter a paused TTS session is on, so the session survives.
+    private var keepPausedTtsOnReload = false
 
     // Single source of truth for the loaded document's lifecycle, replacing three hand-synced
     // booleans (isLoadingRealChapter/webChapterContentReady/webChapterIsError) that had to be flipped
@@ -234,6 +514,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     //   READY         real content committed; TTS may read the body and appends may splice onto it
     //   ERROR         error placeholder committed; body counts as ready but has no DOM to append onto
     private enum class DocState { LOADING, LOADING_REAL, READY, ERROR }
+
+    /** Emits when edit mode ends without the user leaving it, e.g. the chapter failed to load. */
+    val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var docState = DocState.LOADING
 
     // Real content or an error placeholder is committed. Error counts as ready so a failed load
@@ -294,6 +577,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (isEditingMode) return false
                 if (e.eventTime - e.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) return true
+                // A tapped link is the tap's action: an in-chapter jump, or a web link opening in the browser.
+                // The hit test is set when the touch lands, so it doesn't depend on when the page's click
+                // handler reports back.
+                if (fragmentLinkTappedAt >= e.downTime || isLinkHit()) return true
 
                 val pos = android.graphics.PointF(
                     e.x / container.width.toFloat(),
@@ -341,7 +628,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 override fun onInitialized(pendingRequest: TtsController.StartRequest?) {
                     when (pendingRequest) {
                         TtsController.StartRequest.NORMAL -> startTts()
-                        TtsController.StartRequest.VIEWPORT -> startTtsFromViewport()
+                        TtsController.StartRequest.VIEWPORT -> replayPendingPointStart()
                         null -> {}
                     }
                 }
@@ -351,6 +638,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 override fun onHighlightChunk(chunkIndex: Int, chunk: String, startOffset: Int, paragraphIndex: Int) {
                     applyTtsHighlight(chunkIndex, paragraphIndex)
                     saveTtsProgressForChunk(chunkIndex)
+                }
+
+                override fun onChunkStart(chunkIndex: Int) {
+                    prefetchIfPastMidpoint(chunkIndex)
                 }
 
                 override fun onClearHighlights() {
@@ -396,40 +687,32 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun applyTtsHighlight(chunkIndex: Int, paragraphIndex: Int) {
         if (chunkIndex < 0 || chunkIndex >= ttsController.ttsChunks.size) return
 
-        val highlightColor = ThemeUtils.colorToHex(preferences.novelTtsHighlightColor.get())
-        val highlightTextColor = ThemeUtils.colorToHex(preferences.novelTtsHighlightTextColor.get())
+        val highlightColor = ThemeUtils.colorToCss(preferences.novelTtsHighlightColor.get())
+        val highlightTextColor = ThemeUtils.colorToCss(preferences.novelTtsHighlightTextColor.get())
         val highlightStyle = quoteForJson(preferences.novelTtsHighlightStyle.get())
         val keepInView = preferences.novelTtsKeepHighlightInView.get()
 
         val jsCode = """
             (function() {
-                var state = window.__tdTtsState || (window.__tdTtsState = {});
+                var state = window.${JS_TTS_STATE} || (window.${JS_TTS_STATE} = {});
                 if (!state.styleEl) {
                     state.styleEl = document.createElement('style');
-                    state.styleEl.id = 'td-tts-highlight-style';
+                    state.styleEl.id = '$TTS_HIGHLIGHT_STYLE_ID';
                     state.styleEl.textContent =
-                        '.td-tts-highlight-bg{background:var(--td-tts-highlight-bg)!important;color:var(--td-tts-highlight-text)!important;border-radius:6px;padding:0 .2em;}' +
-                        '.td-tts-highlight-underline{text-decoration:underline 2px var(--td-tts-highlight-bg)!important;text-underline-offset:0.2em;}' +
-                        '.td-tts-highlight-outline{outline:2px solid var(--td-tts-highlight-bg)!important;outline-offset:2px;border-radius:8px;padding:0 .2em;}' +
-                        '$CHAPTER_TAG_NAME:has(.td-tts-highlight-outline){contain:layout style;}' ;
+                        '.$TTS_HIGHLIGHT_BG_CLASS{background:var($CSS_VAR_TTS_HIGHLIGHT_BG)!important;color:var($CSS_VAR_TTS_HIGHLIGHT_TEXT)!important;border-radius:6px;padding:0 .2em;}' +
+                        '.$TTS_HIGHLIGHT_UNDERLINE_CLASS{text-decoration:underline 2px var($CSS_VAR_TTS_HIGHLIGHT_BG)!important;text-underline-offset:0.2em;}' +
+                        '.$TTS_HIGHLIGHT_OUTLINE_CLASS{outline:2px solid var($CSS_VAR_TTS_HIGHLIGHT_BG)!important;outline-offset:2px;border-radius:8px;padding:0 .2em;}' +
+                        '$CHAPTER_TAG_NAME:has(.$TTS_HIGHLIGHT_OUTLINE_CLASS){contain:layout style;}' ;
                     document.head.appendChild(state.styleEl);
                 }
 
-                document.documentElement.style.setProperty('--td-tts-highlight-bg', '$highlightColor');
-                document.documentElement.style.setProperty('--td-tts-highlight-text', '$highlightTextColor');
+                document.documentElement.style.setProperty('$CSS_VAR_TTS_HIGHLIGHT_BG', '$highlightColor');
+                document.documentElement.style.setProperty('$CSS_VAR_TTS_HIGHLIGHT_TEXT', '$highlightTextColor');
 
-                var selectors = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
-                var paragraphs = Array.from(document.querySelectorAll(selectors)).filter(function(el) {
-                    return !!el && !!el.innerText && el.innerText.trim().length > 0;
-                });
-                if (!paragraphs.length) {
-                    paragraphs = Array.from(document.body.children).filter(function(el) {
-                        return !!el && !!el.innerText && el.innerText.trim().length > 0;
-                    });
-                }
+                var paragraphs = $TTS_COLLECT_PARAGRAPHS_JS;
 
                 if (state.currentEl) {
-                    state.currentEl.classList.remove('td-tts-highlight-bg', 'td-tts-highlight-underline', 'td-tts-highlight-outline');
+                    state.currentEl.classList.remove('$TTS_HIGHLIGHT_BG_CLASS', '$TTS_HIGHLIGHT_UNDERLINE_CLASS', '$TTS_HIGHLIGHT_OUTLINE_CLASS');
                 }
 
                 var targetIndex = Math.min(Math.max($paragraphIndex, 0), Math.max(paragraphs.length - 1, 0));
@@ -441,11 +724,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
                 var style = $highlightStyle;
                 if (style === 'underline') {
-                    target.classList.add('td-tts-highlight-underline');
+                    target.classList.add('$TTS_HIGHLIGHT_UNDERLINE_CLASS');
                 } else if (style === 'outline') {
-                    target.classList.add('td-tts-highlight-outline');
+                    target.classList.add('$TTS_HIGHLIGHT_OUTLINE_CLASS');
                 } else {
-                    target.classList.add('td-tts-highlight-bg');
+                    target.classList.add('$TTS_HIGHLIGHT_BG_CLASS');
                 }
 
                 state.currentEl = target;
@@ -453,8 +736,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     var pagedActive = window.$TSUNDOKU_OBJECT_NAME &&
                         window.$TSUNDOKU_OBJECT_NAME.runtime &&
                         window.$TSUNDOKU_OBJECT_NAME.runtime.pagingEnabled;
-                    if (pagedActive && window.__tdPagedGoToElement) {
-                        window.__tdPagedGoToElement(target);
+                    if (pagedActive && window.${JS_PAGED_GO_TO_ELEMENT}) {
+                        window.${JS_PAGED_GO_TO_ELEMENT}(target);
                     } else {
                         target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
                     }
@@ -469,9 +752,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe(
             """
             (function() {
-                var state = window.__tdTtsState;
+                var state = window.${JS_TTS_STATE};
                 if (state && state.currentEl) {
-                    state.currentEl.classList.remove('td-tts-highlight-bg', 'td-tts-highlight-underline', 'td-tts-highlight-outline');
+                    state.currentEl.classList.remove('$TTS_HIGHLIGHT_BG_CLASS', '$TTS_HIGHLIGHT_UNDERLINE_CLASS', '$TTS_HIGHLIGHT_OUTLINE_CLASS');
                     state.currentEl = null;
                 }
             })();
@@ -479,11 +762,381 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
+    // region Find in chapter (WebView path)
+    //
+    // Matches are located natively in JS and addressed by (paragraph index, offset within the
+    // paragraph's concatenated text). All matches are highlighted through the CSS Custom
+    // Highlight API when the WebView supports it; older WebViews fall back to wrapping only the
+    // current match in a <span>. The search is scoped to the current chapter element so
+    // infinite-scroll chapters further down the document are not searched.
+
+    /**
+     * Searches [query] in the current chapter and jumps to the first match.
+     * Reports the result through [ReaderActivity.onNovelFindResult].
+     */
+    fun searchInChapter(query: String) {
+        val generation = ++findRequestGeneration
+        val q = query.trim()
+        if (q.isEmpty()) {
+            clearFind()
+            return
+        }
+        val chapterId = currentPage?.chapter?.chapter?.id ?: return
+        evaluateJavascriptSafe(findEngineJs(chapterId) + "window.${JS_FIND}.prepare(${quoteForJson(q)});") { result ->
+            if (generation != findRequestGeneration) return@evaluateJavascriptSafe
+            val (count, _) = parseFindResult(result)
+            if (count > 0) stepFind(1, generation) else activity.onNovelFindResult(0, -1)
+        }
+    }
+
+    fun findNext() = stepFind(1, ++findRequestGeneration)
+
+    fun findPrevious() = stepFind(-1, ++findRequestGeneration)
+
+    fun clearFind() {
+        findRequestGeneration++
+        val chapterId = currentPage?.chapter?.chapter?.id
+        evaluateJavascriptSafe(
+            buildString {
+                if (chapterId != null) append(findEngineJs(chapterId))
+                append("if (window.${JS_FIND}) { window.${JS_FIND}.clear(); }")
+            },
+        )
+        activity.onNovelFindResult(0, -1)
+    }
+
+    private fun stepFind(dir: Int, generation: Int) {
+        val chapterId = currentPage?.chapter?.chapter?.id ?: return
+        evaluateJavascriptSafe(findEngineJs(chapterId) + "window.${JS_FIND}.go($dir);") { result ->
+            if (generation != findRequestGeneration) return@evaluateJavascriptSafe
+            parseFindResult(result).let { (total, current) ->
+                if (total > 0) activity.onNovelFindResult(total, current)
+            }
+        }
+    }
+
+    /** Returns (total, current) from a JSON-encoded JS completion value; (-1, -1) if unusable. */
+    private fun parseFindResult(result: String?): Pair<Int, Int> {
+        if (result == null || result == "null") return -1 to -1
+        return try {
+            val obj = JSONObject(result)
+            obj.optInt("count", 0) to obj.optInt("current", -1)
+        } catch (_: Exception) {
+            -1 to -1
+        }
+    }
+
+    /**
+     * The find engine, idempotently installed on window. Works against the same paragraph
+     * enumeration as the TTS highlight so scrolling behaves identically (paged mode uses
+     * JS_PAGED_GO_TO_ELEMENT; scroll mode uses window.scrollTo).
+     */
+    private fun findEngineJs(chapterId: Long): String {
+        val tagName = NovelWebViewChapterMeta.CHAPTER_TAG_NAME
+        val idAttr = NovelWebViewChapterMeta.CHAPTER_ID_ATTR
+        return """
+            (function() {
+                var chapterId = '$chapterId';
+                if (window.${JS_FIND}) {
+                    window.${JS_FIND}.setChapter(chapterId);
+                    return;
+                }
+                var S = window.${JS_FIND_STATE} || (window.${JS_FIND_STATE} = {
+                    chapterId: null,
+                    matches: [],
+                    current: -1,
+                    spans: [],
+                    styleEl: null
+                });
+                S.chapterId = chapterId;
+
+                function ensureStyle() {
+                    if (S.styleEl) { return; }
+                    S.styleEl = document.createElement('style');
+                    S.styleEl.id = '$FIND_STYLE_ID';
+                    S.styleEl.textContent =
+                        '.$FIND_MATCH_CLASS{background:rgba(255,145,0,.35);border-radius:3px;}' +
+                        '.$FIND_CURRENT_CLASS{background:rgba(255,145,0,.95);color:#101010;border-radius:3px;}' +
+                        '::highlight($FIND_HIGHLIGHT_ALL){background-color:rgba(255,145,0,.35);}' +
+                        '::highlight($FIND_HIGHLIGHT_CURRENT){background-color:rgba(255,145,0,.95);color:#101010;}';
+                    document.head.appendChild(S.styleEl);
+                }
+
+                function supportsHighlights() {
+                    return typeof Highlight !== 'undefined' &&
+                        typeof CSS !== 'undefined' &&
+                        !!CSS.highlights;
+                }
+
+                function scope() {
+                    return document.querySelector('$tagName[$idAttr="' + S.chapterId + '"]') || document.body;
+                }
+
+                function paragraphs(root) {
+                    var sel = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
+                    var list = Array.prototype.slice.call(root.querySelectorAll(sel)).filter(function(el) {
+                        return !!(el.innerText && el.innerText.trim().length);
+                    });
+                    return list.filter(function(el) {
+                        for (var parent = el.parentElement; parent && parent !== root; parent = parent.parentElement) {
+                            if (parent.matches && parent.matches(sel)) { return false; }
+                        }
+                        return true;
+                    });
+                }
+
+                function searchBlocks(root) {
+                    var elements = paragraphs(root);
+                    var nodes = textNodes(root);
+                    var blocks = [];
+                    for (var ni = 0; ni < nodes.length; ni++) {
+                        var node = nodes[ni];
+                        var owner = null;
+                        for (var ei = 0; ei < elements.length; ei++) {
+                            if (elements[ei].contains(node)) {
+                                owner = elements[ei];
+                                break;
+                            }
+                        }
+                        if (!owner) {
+                            owner = node;
+                            for (var parent = node.parentElement; parent && parent !== root; parent = parent.parentElement) {
+                                owner = parent;
+                            }
+                        }
+                        var block = null;
+                        for (var bi = 0; bi < blocks.length; bi++) {
+                            if (blocks[bi].owner === owner) {
+                                block = blocks[bi];
+                                break;
+                            }
+                        }
+                        if (!block) {
+                            blocks.push({
+                                owner: owner,
+                                nodes: []
+                            });
+                            block = blocks[blocks.length - 1];
+                        }
+                        block.nodes.push(node);
+                    }
+                    return blocks;
+                }
+
+                function textNodes(root) {
+                    var out = [];
+                    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+                        acceptNode: function(n) {
+                            var p = n.parentNode;
+                            if (!p || p.nodeName === 'SCRIPT' || p.nodeName === 'STYLE') {
+                                return NodeFilter.FILTER_REJECT;
+                            }
+                            return NodeFilter.FILTER_ACCEPT;
+                        }
+                    });
+                    while (w.nextNode()) { out.push(w.currentNode); }
+                    return out;
+                }
+
+                function clearFallbackSpans() {
+                    S.spans.forEach(function(s) {
+                        if (s.parentNode) { s.replaceWith(document.createTextNode(s.textContent)); }
+                    });
+                    S.spans = [];
+                }
+
+                function clearHighlights() {
+                    if (!supportsHighlights()) { return; }
+                    CSS.highlights.delete('$FIND_HIGHLIGHT_ALL');
+                    CSS.highlights.delete('$FIND_HIGHLIGHT_CURRENT');
+                }
+
+                function rangeFor(nodes, offset, len) {
+                    var startNode = null;
+                    var startOffset = 0;
+                    var endNode = null;
+                    var endOffset = 0;
+                    var acc = 0;
+                    var endPos = offset + len;
+                    for (var i = 0; i < nodes.length; i++) {
+                        var data = nodes[i].data;
+                        var nodeStart = acc;
+                        var nodeEnd = acc + data.length;
+                        if (!startNode && offset >= nodeStart && offset <= nodeEnd) {
+                            startNode = nodes[i];
+                            startOffset = offset - nodeStart;
+                        }
+                        if (!endNode && endPos >= nodeStart && endPos <= nodeEnd) {
+                            endNode = nodes[i];
+                            endOffset = endPos - nodeStart;
+                        }
+                        acc = nodeEnd;
+                        if (startNode && endNode) { break; }
+                    }
+                    if (!startNode || !endNode) { return null; }
+                    try {
+                        var range = document.createRange();
+                        range.setStart(startNode, startOffset);
+                        range.setEnd(endNode, endOffset);
+                        return range;
+                    } catch (e) {
+                        return null;
+                    }
+                }
+
+                function applyHighlights() {
+                    if (!supportsHighlights()) { return false; }
+                    clearHighlights();
+                    var all = new Highlight();
+                    for (var i = 0; i < S.matches.length; i++) {
+                        if (S.matches[i].range) { all.add(S.matches[i].range); }
+                    }
+                    CSS.highlights.set('$FIND_HIGHLIGHT_ALL', all);
+                    var current = S.matches[S.current];
+                    if (current && current.range) {
+                        var cur = new Highlight();
+                        cur.add(current.range);
+                        CSS.highlights.set('$FIND_HIGHLIGHT_CURRENT', cur);
+                    }
+                    return true;
+                }
+
+                function escapeRegExp(value) {
+                    return value.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+                }
+
+                function prepare(q) {
+                    ensureStyle();
+                    clearFallbackSpans();
+                    clearHighlights();
+                    S.current = -1;
+                    S.matches = [];
+                    if (!q) { return { count: 0, current: -1 }; }
+
+                    // A case-insensitive regex returns the real match length, so Unicode case
+                    // folding (which can change string length) cannot shift later offsets.
+                    var re = new RegExp(escapeRegExp(q), 'gi');
+                    var blocks = searchBlocks(scope());
+                    for (var pi = 0; pi < blocks.length; pi++) {
+                        var nodes = blocks[pi].nodes;
+                        var full = '';
+                        for (var ni = 0; ni < nodes.length; ni++) { full += nodes[ni].data; }
+                        var match;
+                        while ((match = re.exec(full)) !== null) {
+                            S.matches.push({
+                                para: pi,
+                                offset: match.index,
+                                len: match[0].length,
+                                range: rangeFor(nodes, match.index, match[0].length)
+                            });
+                            if (match[0].length === 0) { re.lastIndex++; }
+                        }
+                    }
+                    return { count: S.matches.length, current: -1 };
+                }
+
+                function wrapCurrent() {
+                    var m = S.matches[S.current];
+                    if (!m) { return null; }
+                    var block = searchBlocks(scope())[m.para];
+                    if (!block) { return null; }
+                    var acc = 0;
+                    var firstSpan = null;
+                    var nodes = block.nodes;
+                    for (var ni = 0; ni < nodes.length; ni++) {
+                        var node = nodes[ni];
+                        var len = node.data.length;
+                        var localStart = Math.max(0, m.offset - acc);
+                        var localEnd = Math.min(len, m.offset + m.len - acc);
+                        if (localEnd > localStart) {
+                            var selected = node;
+                            if (localEnd < len) { selected.splitText(localEnd); }
+                            if (localStart > 0) { selected = selected.splitText(localStart); }
+                            var span = document.createElement('span');
+                            span.className = '$FIND_MATCH_CLASS $FIND_CURRENT_CLASS';
+                            selected.parentNode.replaceChild(span, selected);
+                            span.appendChild(selected);
+                            S.spans.push(span);
+                            if (!firstSpan) { firstSpan = span; }
+                        }
+                        acc += len;
+                    }
+                    return firstSpan;
+                }
+
+                function scrollToEl(el) {
+                    var T = window.$TSUNDOKU_OBJECT_NAME;
+                    if (T && T.runtime && T.runtime.pagingEnabled && window.${JS_PAGED_GO_TO_ELEMENT}) {
+                        window.${JS_PAGED_GO_TO_ELEMENT}(el);
+                    } else {
+                        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+                    }
+                }
+
+                function scrollToRange(range) {
+                    var T = window.$TSUNDOKU_OBJECT_NAME;
+                    var el = range.startContainer.parentElement || range.startContainer.parentNode;
+                    if (T && T.runtime && T.runtime.pagingEnabled && window.${JS_PAGED_GO_TO_ELEMENT} && el) {
+                        window.${JS_PAGED_GO_TO_ELEMENT}(el);
+                        return;
+                    }
+                    var rect = range.getBoundingClientRect();
+                    var top = rect.top + (window.pageYOffset || document.documentElement.scrollTop) -
+                        (window.innerHeight / 2);
+                    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+                }
+
+                function go(dir) {
+                    ensureStyle();
+                    var count = S.matches.length;
+                    if (!count) { return { count: 0, current: -1 }; }
+                    var cur = S.current;
+                    S.current = cur === -1
+                        ? (dir > 0 ? 0 : count - 1)
+                        : (((cur + dir) % count) + count) % count;
+
+                    if (applyHighlights()) {
+                        var m = S.matches[S.current];
+                        if (m && m.range) { scrollToRange(m.range); }
+                    } else {
+                        clearFallbackSpans();
+                        var span = wrapCurrent();
+                        if (span) { scrollToEl(span); }
+                    }
+                    return { count: count, current: S.current };
+                }
+
+                function clearAll() {
+                    clearFallbackSpans();
+                    clearHighlights();
+                    S.matches = [];
+                    S.current = -1;
+                    if (S.styleEl && S.styleEl.parentNode) { S.styleEl.remove(); }
+                    S.styleEl = null;
+                }
+
+                function setChapter(id) {
+                    if (S.chapterId === id) { return; }
+                    S.chapterId = id;
+                    clearFallbackSpans();
+                    clearHighlights();
+                    S.matches = [];
+                    S.current = -1;
+                }
+
+                window.${JS_FIND} = { setChapter: setChapter, prepare: prepare, go: go, clear: clearAll };
+            })();
+        """.trimIndent()
+    }
+    // endregion
+
+
     private fun loadNextChapterForTts(_anchorChapterIndex: Int = ttsController.ttsPlaybackChapterIndex) {
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): Auto-loading next chapter ts=${System.currentTimeMillis()} ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex} ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
 
+        val generation = ttsStopGeneration
         scope.launch {
             // Paged mode never appends into the DOM (see loadNextChapter()'s JS-interface guard) -
             // always fall through to the full chapter-switch handoff below, same as infinite
@@ -495,6 +1148,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 // 30 s hard cap: if the fetch stalls (e.g. no-timeout HTTP client),
                 // stop TTS rather than leaving isTtsAutoPlay stuck true indefinitely.
                 val appended = withTimeoutOrNull(30_000L) { appendNextChapterIfAvailable(silent = true) }
+                if (generation != ttsStopGeneration) return@launch
                 if (appended == true) {
                     // Drive the handoff directly instead of waiting on a JS callback +
                     // watchdog timer. The DOM append and the unload-and-start JS are queued
@@ -531,7 +1185,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * TTS finishes the last chunk and the next chapter is already appended to the DOM - avoids the
      * unreliable scroll-based viewport handoff entirely.
      */
-    private fun unloadReadChaptersAndStartNextTts() {
+    private fun ttsNextChapterLoaded(): Boolean =
+        loadedChapters.getOrNull(ttsController.ttsPlaybackChapterIndex + 1) != null
+
+    private fun unloadReadChaptersAndStartNextTts(generation: Int = ttsStopGeneration) {
         val currentIdx = ttsController.ttsPlaybackChapterIndex
         val nextIdx = currentIdx + 1
         val nextChapter = loadedChapters.getOrNull(nextIdx) ?: return
@@ -574,7 +1231,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
 
             clearWebViewTtsHighlight()
-            startTts()
+            // The DOM already dropped the read chapters, so the state above follows it either way; only
+            // playback waits on whether TTS was stopped meanwhile.
+            if (generation == ttsStopGeneration) startTts()
         }
     }
 
@@ -658,6 +1317,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }.apply {
             isFocusable = true
             isFocusableInTouchMode = true
+            if (preferences.novelTextSelectable.get() &&
+                preferences.novelForceDictionaryAction.get() &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            ) {
+                setTextClassifier(ContextMenuUtils.createDictionaryTextClassifier(activity))
+            }
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -673,6 +1338,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
 
             webViewClient = object : WebViewClient() {
+                // Tapped links never navigate the reader away from the chapter.
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                ): Boolean {
+                    if (request == null || !request.isForMainFrame || !request.hasGesture()) return false
+                    // Tapped links never navigate the reader away from the chapter.
+                    val url = request.url
+                    if (url.scheme == "http" || url.scheme == "https") activity.openInBrowser(url)
+                    return true
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: android.webkit.WebResourceRequest?,
@@ -704,13 +1381,21 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     docState = DocState.READY
                     pagedChapterSwitchPending = false
 
-                    styler.injectScript { buildTsundokuScript() }
+                    styler.injectScript(beforeSnippets = ::injectNarrationScript) { buildTsundokuScript() }
                     styler.injectScrollTracking()
                     loadedDocumentIsPaged = isPagedModeActive()
                     if (loadedDocumentIsPaged) styler.injectPagedReader()
-                    // Fresh DOM lost the --tsundoku-safe-* vars and menuVisible flag; re-apply them.
+                    // Fresh DOM lost the CSS_VAR_SAFE_* vars and menuVisible flag; re-apply them.
                     pushReaderChrome()
+                    styler.injectFragmentLinks()
+                    narration.onChapterReady(
+                        chapterUrl = getCurrentTsundokuChapter()?.chapter?.url,
+                        chapterId = getCurrentTsundokuChapter()?.chapter?.id,
+                        narrationBlocked = activity.isTranslationEnabled(),
+                    )
                     restoreScrollPosition()
+                    // Nothing to restore: the position is already final.
+                    if (!isRestoringScroll) resumeTtsIfPending()
                     syncShortChapterProgressIfNeeded()
                     // Paged mode's own edge-swipe chevron replaces this button; it would also
                     // render inert here anyway since paged-reader.js already moved body's content
@@ -732,7 +1417,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         ttsController.pendingStartRequest = null
                         when (request) {
                             TtsController.StartRequest.NORMAL -> startTts()
-                            TtsController.StartRequest.VIEWPORT -> startTtsFromViewport()
+                            TtsController.StartRequest.VIEWPORT -> replayPendingPointStart()
                         }
                     }
                     // A full reload replaces window, dropping the autoscroll rAF loop; re-arm it
@@ -822,6 +1507,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             isLongClickable = true
 
             setOnTouchListener { view, event ->
+                if (event.actionMasked == MotionEvent.ACTION_UP) lastTouchUpUptime = SystemClock.uptimeMillis()
                 if (isPagedModeActive() && preferences.novelPagedSwipeEnabled.get() && !isEditingMode) {
                     handlePagedDragTouch(event, view.width)
                 }
@@ -844,10 +1530,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
         styler.applyScrollbarSettings()
 
-        val theme = preferences.novelTheme.get()
-        val backgroundColor = preferences.novelBackgroundColor.get()
-        val (themeBgColor, _) = getThemeColors(theme)
-        val finalBgColor = if (theme == "custom" && backgroundColor != 0) backgroundColor else themeBgColor
+        val (finalBgColor, _) = getThemeColors(preferences.novelTheme.get())
         webView.setBackgroundColor(finalBgColor)
         container.setBackgroundColor(finalBgColor)
 
@@ -858,10 +1541,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         NovelWebViewPreferenceObserver(
             preferences = preferences,
             scope = scope,
-            onStyleChanged = {
-                styler.injectStyles()
-                if (isPagedModeActive()) {
-                    evaluateJavascriptSafe("if (window.__tdPagedRepaginate) window.__tdPagedRepaginate();")
+            onStyleChanged = { keepPosition ->
+                val paged = isPagedModeActive()
+                styler.injectStyles(keepPosition = keepPosition && !paged)
+                if (paged) {
+                    evaluateJavascriptSafe("if (window.${JS_PAGED_REPAGINATE}) window.${JS_PAGED_REPAGINATE}();")
                 }
             },
             onScriptChanged = {
@@ -878,10 +1562,28 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     blockNetworkImage = blockMedia
                     loadsImagesAutomatically = !blockMedia
                 }
-                webView.reload()
+                // A plain WebView reload never reaches the real-chapter path that installs the reader
+                // scripts, fragment links and saved position.
+                // A second reload before the restore finds TTS already stopped, so the earlier intent is kept.
+                val resumeTts = resumeTtsAfterRestore || (ttsController.isTtsAutoPlay && !ttsController.isPaused())
+                val pausedChapterId = ttsController.ttsPlaybackChapterId.takeIf { ttsController.isPaused() }
+                keepPausedTtsOnReload = pausedChapterId != null &&
+                    pausedChapterId == activity.viewModel.state.value.viewerChapters?.currChapter?.chapter?.id
+                try {
+                    reloadChapter()
+                } finally {
+                    // The reload leaves only this chapter queued
+                    if (keepPausedTtsOnReload) {
+                        ttsController.shiftPlaybackChapterIndex(ttsController.ttsPlaybackChapterIndex - currentChapterIndex)
+                    }
+                    keepPausedTtsOnReload = false
+                }
+                // The reload stops TTS; it picks up again once the saved position is back on screen.
+                resumeTtsAfterRestore = resumeTts
             },
             onTtsSettingsChanged = {
                 if (ttsController.ttsInitialized) ttsController.applySettings()
+                narration.onSpeedPreferenceChanged()
             },
             onPagedDragCommitPercentChanged = { percent ->
                 val fraction = percent / 100.0
@@ -900,10 +1602,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             isRestoringScroll = false
             return
         }
-        val savedProgress = page.chapter.chapter.last_page_read
+        val jumpProgress = activity.viewModel.takeJumpProgress(page.chapter)
+        val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
         val isRead = page.chapter.chapter.read
 
-        val shouldRestore = if (!isRead) {
+        val shouldRestore = if (jumpProgress != null) {
+            true
+        } else if (!isRead) {
             savedProgress > 0 && savedProgress <= 100
         } else {
             libraryPreferences.novelReadProgress100.get() && savedProgress > 0 && savedProgress <= 100
@@ -917,7 +1622,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
             if (isPagedModeActive()) {
                 evaluateJavascriptSafe(
-                    "if (window.__tdPagedRestoreRatio) window.__tdPagedRestoreRatio($progress, $token);",
+                    "if (window.${JS_PAGED_RESTORE_RATIO}) window.${JS_PAGED_RESTORE_RATIO}($progress, $token);",
                 )
                 webView.postDelayed({ liftRestoreGuard(token) }, 3000)
                 return
@@ -974,7 +1679,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             activity.onNovelProgressChanged(0f)
             if (isPagedModeActive()) {
                 evaluateJavascriptSafe(
-                    "if (window.__tdPagedRestoreRatio) window.__tdPagedRestoreRatio(0, $token);",
+                    "if (window.${JS_PAGED_RESTORE_RATIO}) window.${JS_PAGED_RESTORE_RATIO}(0, $token);",
                 )
                 webView.postDelayed({ liftRestoreGuard(token) }, 3000)
                 return
@@ -997,6 +1702,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (lastSavedProgress > 0f && !awaitingFirstScrollSample) saveProgress()
 
         ttsController.destroy()
+        narration.release()
         imageCache.clear()
 
         isDestroyed = true
@@ -1049,6 +1755,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private var lastPersistedPercent = -1
+
     private fun saveProgress() {
         currentPage?.let { page ->
             val progressValue = NovelProgress.progressToPercent(lastSavedProgress)
@@ -1082,6 +1789,54 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * service would lose progress until the user returns.
      */
     private var lastSavedTtsChunkIndex: Int = -1
+    private var pageNarrationPlayToken = 0
+    private var lastSavedNarrationPar: Pair<Long, Int>? = null
+    private var narrationSaveInFlight: Pair<Long, Int>? = null
+    private var narrationSaveSeq = 0
+    private var narrationOwnsLoadingLatch = false
+
+    private fun invalidateStoppedNarrationSaves() {
+        if (narration.sessionActive) return
+        narrationSaveSeq++
+        lastSavedNarrationPar = null
+        narrationSaveInFlight = null
+    }
+
+    private fun saveNarrationProgress() {
+        if (!narration.sessionActive) return
+        if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            // The scroll bridge saves foreground positions; a foreground seek must not widen a later background save.
+            narration.dropSeekGrant()
+            return
+        }
+        val chapterId = narration.boundChapterId ?: return
+        val par = narration.knownPar ?: return
+        if (narration.overlayParCount <= 0) return
+        val fragment = narration.currentFragmentId.orEmpty()
+        val key = chapterId to par
+        if (narrationSaveInFlight == key) return
+        // A deliberate seek retries its checkpoint even when an earlier save of that par was rejected.
+        if (lastSavedNarrationPar == key && !narration.hasSeekGrant(chapterId)) {
+            narrationSaveInFlight = null
+            narrationSaveSeq++
+            return
+        }
+        val page = loadedChapters.firstOrNull { it.chapter.id == chapterId }?.pages?.firstOrNull() ?: return
+        narrationSaveInFlight = key
+        val seq = ++narrationSaveSeq
+        evaluateJavascriptSafe(
+            "($NARRATION_SCROLL_RATIO_JS)(${JSONObject.quote(fragment)}, $chapterId, ${isPagedModeActive()});",
+        ) { raw ->
+            if (narrationSaveInFlight == key) narrationSaveInFlight = null
+            if (seq != narrationSaveSeq || !narration.sessionActive) return@evaluateJavascriptSafe
+            val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
+            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
+            lastSavedNarrationPar = key
+            val allowance = if (narration.takeUserSeek(chapterId)) 100 else 10
+            activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio), allowance)
+        }
+    }
+
     private fun saveTtsProgressForChunk(chunkIndex: Int) {
         // Foreground: the per-chapter scroll bridge (onScrollProgress) owns progress and the slider.
         // WebView TTS extracts the whole loaded (multi-chapter) body, so its chunk% is document-wide,
@@ -1102,7 +1857,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun shouldAutoMarkShortChapter(page: ReaderPage?): Boolean {
         if (!preferences.novelMarkShortChapterAsRead.get()) return false
         val chapter = page?.chapter?.chapter ?: return false
-        return !chapter.read && chapter.last_page_read <= 0
+        // A search jump sets last_page_read to the match, but a chapter that fits on screen is still read whole.
+        return !chapter.read && (chapter.last_page_read <= 0 || activity.viewModel.isSearchJumpChapter(chapter.id))
     }
 
     private fun syncShortChapterProgressIfNeeded() {
@@ -1119,7 +1875,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         // Paged mode never has scroll room (docHeight - viewport is always ~0),
                         // so "short" means "fits on one page" instead. Require p.restored: before
                         // that, pageCount still holds its unmeasured default of 1.
-                        var pd = window.__tdPaged;
+                        var pd = window.${JS_PAGED};
                         return !!(pd && pd.restored && typeof pd.pageCount === 'number' && pd.pageCount <= 1);
                     }
                     var docHeight = Math.max(
@@ -1150,7 +1906,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     resizeObserver.disconnect();
                 }
                 function deadline(remainingRetries) {
-                    if ($isPaged && !called && !(window.__tdPaged && window.__tdPaged.restored) && remainingRetries > 0) {
+                    if ($isPaged && !called && !(window.${JS_PAGED} && window.${JS_PAGED}.restored) && remainingRetries > 0) {
                         setTimeout(function() { deadline(remainingRetries - 1); }, 150);
                         return;
                     }
@@ -1212,8 +1968,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         loadJob?.cancel()
 
+        val previousChapterId = currentPage?.chapter?.chapter?.id
         currentPage = page
         currentChapters = chapters
+        if (previousChapterId != chapterId) {
+            findRequestGeneration++
+            activity.dismissFindBar()
+            evaluateJavascriptSafe("if (window.${JS_FIND}) { window.${JS_FIND}.clear(); }")
+            activity.onNovelFindResult(0, -1)
+        }
         lastPreloadRequestedNextChapterId = null
         lastPreloadRequestedPrevChapterId = null
 
@@ -1231,7 +1994,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
 
-        ttsController.stop()
+        if (!keepPausedTtsOnReload) ttsController.stop()
+        // A chapter the user picked replaces the narrated one; only a handoff carries narration over.
+        if (!isPrepend && narration.sessionActive && chapterId != narration.boundChapterId && !narration.handoffArmed) {
+            narration.stop()
+        }
 
         // Paged mode always does a full chapter switch (never an append), same as infinite
         // scroll being off, so the queue resets here too regardless of the underlying pref.
@@ -1324,10 +2091,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             // An in-flight append targets the DOM this base load is about to replace; cancelling it
             // avoids splicing a stale chapter's content onto the newly loaded one when it resumes.
             appendJob?.cancel()
+            narrationAppendJob?.cancel()
             // Gate infinite-scroll appends until this base chapter's DOM is committed (onPageFinished
             // sets READY). Otherwise an early append (JS scroll threshold) is wiped by the
             // clear()+loadHtmlContent this job runs, which re-appends and duplicates the chapter.
             docState = DocState.LOADING
+            // Until the new document is ready, Play must not start the previous chapter's overlay.
+            if (chapter.chapter.url != narration.boundChapterUrl) narration.detach()
         }
         val job = scope.launch {
             if (!isAppendOrPrepend && translator != null) {
@@ -1565,12 +2335,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val chapterId = chapterModel?.id ?: -1L
         val chapterPath = chapterModel?.url.orEmpty()
 
+        findRequestGeneration++
+        activity.dismissFindBar()
+
         val stylePayload = styler.buildPayload()
         webView.setBackgroundColor(stylePayload.backgroundColor)
         container.setBackgroundColor(stylePayload.backgroundColor)
 
         chapterQueue.clear()
         currentChapterIndex = 0
+        loadedDocumentHasChapter = chapterId != -1L
+
+        // A fresh document discards the old find engine state along with the old DOM.
+        evaluateJavascriptSafe("if (window.${JS_FIND}) { window.${JS_FIND}.clear(); }")
+        activity.onNovelFindResult(0, -1)
 
         // Inputs are gathered on Main (touch viewer state), but the heavy work - the image-URL
         // regex scan and the Jsoup parse + full-document string build - runs off the main thread.
@@ -1646,7 +2424,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             forcedLowercase = preferences.novelForceTextLowercase.get(),
             menuVisible = activity.viewModel.state.value.menuVisible,
             immersive = !activity.viewModel.state.value.menuVisible,
-            ttsState = currentTtsState(),
+            ttsState = currentTtsState().also { lastDispatchedTtsState = it },
             loadingChapter = !webChapterContentReady,
         )
         return NovelWebViewChapterMeta.buildTsundokuScript(context)
@@ -1661,7 +2439,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun currentTtsState(): String = when {
-        ttsController.isPaused() -> "paused"
+        narration.sessionActive -> if (narration.paused) "paused" else "playing"
+        ttsController.isPaused() || pendingTtsResumeStart -> "paused"
         ttsController.isTtsAutoPlay || ttsController.isSpeaking() || ttsController.isStarting() -> "playing"
         else -> "stopped"
     }
@@ -1711,6 +2490,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun dispatchTtsState() {
         val state = currentTtsState()
+        if (state == lastDispatchedTtsState) return
+        lastDispatchedTtsState = state
         dispatchTsundokuEvent(
             NovelWebViewChapterMeta.EVENT_TTS_STATE,
             "t.runtime.${NovelWebViewChapterMeta.TSUNDOKU_TTS_STATE_KEY} = '$state';",
@@ -1723,6 +2504,110 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         chromeSafeTopDp = safeTopDp
         chromeSafeBottomDp = safeBottomDp
         pushReaderChrome()
+    }
+
+    private fun injectNarrationScript() {
+        evaluateJavascriptSafe(
+            NovelWebViewJsAssets.loadWith(
+                activity,
+                "narration.js",
+                mapOf(
+                    "OBJECT" to NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME,
+                    "EVENT" to NovelWebViewChapterMeta.EVENT_NARRATION,
+                ),
+            ),
+            null,
+        )
+    }
+
+    private fun handoffNarrationToNextChapter() {
+        val endedId = narration.boundChapterId
+        narrationSaveSeq++
+        endedId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id } }?.pages?.firstOrNull()?.let { page ->
+            activity.saveNovelProgress(page, 100)
+        }
+        continueNarrationHandoff()
+    }
+
+    private fun continueNarrationHandoff() {
+        if (!preferences.novelTtsAutoNextChapter.get()) {
+            narration.stop()
+            return
+        }
+        if (preferences.novelInfiniteScroll.get() && !isPagedModeActive()) {
+            handoffNarrationToAppendedChapter()
+            return
+        }
+        if (currentChapters?.nextChapter == null) {
+            narration.stop()
+            return
+        }
+        narration.armAutoPlay()
+        narrationHandoffLoadJob = activity.loadNextChapterForTtsHandoff(narration.boundChapterId)
+    }
+
+    private fun handoffNarrationToAppendedChapter() {
+        val endedId = narration.boundChapterId
+        val stopGeneration = ttsStopGeneration
+        val startGeneration = narrationStartGeneration
+        narrationAppendJob?.cancel()
+        narrationAppendJob = scope.launch {
+            val nextLoaded = loadedChapters.indexOfFirst { it.chapter.id == endedId }
+                .let { it >= 0 && it + 1 < loadedChapters.size }
+            if (!nextLoaded) withTimeoutOrNull(30_000L) {
+                appendJob?.join()
+                if (stopGeneration == ttsStopGeneration && loadedChapters.lastOrNull()?.chapter?.id == endedId &&
+                    !isLoadingNext
+                ) {
+                    isLoadingNext = true
+                    narrationOwnsLoadingLatch = true
+                    try {
+                        appendNextChapterIfAvailable()
+                    } finally {
+                        narrationOwnsLoadingLatch = false
+                        isLoadingNext = false
+                        setJsLoadingNext()
+                    }
+                }
+            }
+            if (stopGeneration != ttsStopGeneration || startGeneration != narrationStartGeneration ||
+                !narration.sessionActive || narration.boundChapterId != endedId
+            ) {
+                return@launch
+            }
+            val endedIndex = loadedChapters.indexOfFirst { it.chapter.id == endedId }
+            val next = loadedChapters.getOrNull(endedIndex + 1)?.chapter
+            if (endedIndex < 0 || next == null) {
+                narration.stop()
+                return@launch
+            }
+            narration.armAutoPlay()
+            narration.onChapterReady(next.url, next.id, activity.isTranslationEnabled())
+        }
+    }
+
+    // Infinite scroll appends chapters without a page load, so narration follows the chapter being read,
+    // or the loaded chapter [chapterId] when given.
+    private fun bindNarrationToReadingChapter(chapterId: Long? = null) {
+        if (docState != DocState.READY) return
+        val chapter = chapterId?.let { id -> loadedChapters.firstOrNull { it.chapter.id == id }?.chapter }
+            ?: getCurrentTsundokuChapter()?.chapter
+            ?: return
+        if (chapter.url == narration.boundChapterUrl && !narration.lookupFailed) return
+        narration.onChapterReady(chapter.url, chapter.id, activity.isTranslationEnabled())
+    }
+
+    private fun canNarrate(): Boolean =
+        preferences.novelNarrationPreferred.get() &&
+            activity.viewModel.getSource() is tachiyomi.source.local.LocalNovelSource
+
+    /** Defers [retry] while the overlay lookup that decides between narration and TTS runs. */
+    // An explicit narration Play binds the reading chapter whatever the TTS/narration preference says.
+    private fun awaitNarrationLookup(chapterId: Long? = null, explicit: Boolean = false, retry: () -> Unit): Boolean {
+        if (!explicit && !preferences.novelNarrationPreferred.get()) return false
+        bindNarrationToReadingChapter(chapterId)
+        val generation = ttsPointStartGeneration
+        return narration.runAfterLookup { if (generation == ttsPointStartGeneration) retry() }
     }
 
     // Sets the safe-area CSS vars and Tsundoku.runtime.menuVisible via the reader-chrome.js asset
@@ -1748,11 +2633,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun showLoadingIndicator(message: String = "Loading...") {
         val theme = preferences.novelTheme.get()
-        val backgroundColor = preferences.novelBackgroundColor.get()
-        val fontColor = preferences.novelFontColor.get()
-        val (themeBgColor, themeTextColor) = getThemeColors(theme)
-        val finalBgColor = if (theme == "custom" && backgroundColor != 0) backgroundColor else themeBgColor
-        val finalTextColor = if (fontColor != 0) fontColor else themeTextColor
+        val (finalBgColor, finalTextColor) = getThemeColors(theme)
 
         val bgColorHex = ThemeUtils.colorToHex(finalBgColor)
         val textColorHex = ThemeUtils.colorToHex(finalTextColor)
@@ -1799,13 +2680,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         // infinite-scroll appends forever) while marking the body un-appendable.
         docState = DocState.ERROR
         releasePagedChapterSwitchIfPending()
+        narration.unbind()
+        if (isEditingMode) {
+            // The error page replaces the edited document, so nothing is left to save.
+            isEditingMode = false
+            activity.viewModel.setHasUnsavedChanges(false)
+            hideKeyboard()
+            editModeEnded.tryEmit(Unit)
+        }
 
         val theme = preferences.novelTheme.get()
-        val backgroundColor = preferences.novelBackgroundColor.get()
-        val fontColor = preferences.novelFontColor.get()
-        val (themeBgColor, themeTextColor) = getThemeColors(theme)
-        val finalBgColor = if (theme == "custom" && backgroundColor != 0) backgroundColor else themeBgColor
-        val finalTextColor = if (fontColor != 0) fontColor else themeTextColor
+        val (finalBgColor, finalTextColor) = getThemeColors(theme)
+        val errorColorHex = ThemeUtils.colorToHex(ThemeUtils.getErrorColor(finalBgColor))
+        val mutedColorHex = ThemeUtils.colorToHex(ThemeUtils.getMutedColor(finalBgColor, finalTextColor))
+        val accentColorHex = ThemeUtils.colorToHex(ThemeUtils.getLinkColor(activity, finalBgColor, finalTextColor))
         val bgColorHex = ThemeUtils.colorToHex(finalBgColor)
         val textColorHex = ThemeUtils.colorToHex(finalTextColor)
 
@@ -1827,13 +2715,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             <style>
               body { margin: 0; padding: 24px 16px; background: $bgColorHex; color: $textColorHex; font-family: sans-serif; }
               .err { max-width: 600px; margin: 0 auto; text-align: center; padding-top: 10vh; }
-              .category { color: #ff5555; font-size: 18px; font-weight: bold; margin-bottom: 12px; }
-              .summary { color: #888; font-size: 14px; margin-bottom: 24px; word-break: break-word; }
-              .copy-btn, .retry-btn { background: transparent; color: $textColorHex; border: 1px solid #555; border-radius: 8px; padding: 10px 20px; font-size: 14px; cursor: pointer; margin-bottom: 12px; margin-right: 8px; }
-              .retry-btn { border-color: #4a90d9; color: #4a90d9; }
+              .category { color: $errorColorHex; font-size: 18px; font-weight: bold; margin-bottom: 12px; }
+              .summary { color: $mutedColorHex; font-size: 14px; margin-bottom: 24px; word-break: break-word; }
+              .copy-btn, .retry-btn { background: transparent; color: $textColorHex; border: 1px solid $textColorHex; border-radius: 8px; padding: 10px 20px; font-size: 14px; cursor: pointer; margin-bottom: 12px; margin-right: 8px; }
+              .retry-btn { border-color: $accentColorHex; color: $accentColorHex; }
               details { text-align: left; margin-top: 4px; }
-              summary { cursor: pointer; color: #777; font-size: 13px; padding: 8px 0; user-select: none; }
-              pre { background: rgba(0,0,0,0.25); color: #bbb; padding: 12px; border-radius: 6px; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 280px; overflow-y: auto; margin: 0; }
+              summary { cursor: pointer; color: $mutedColorHex; font-size: 13px; padding: 8px 0; user-select: none; }
+              pre { background: rgba(128,128,128,0.2); color: $textColorHex; padding: 12px; border-radius: 6px; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 280px; overflow-y: auto; margin: 0; }
             </style>
             </head>
             <body>
@@ -1841,11 +2729,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
               <div class="category">$escapedCategory</div>
               <div class="summary">$escapedSummary</div>
               <div>
-                <button class="retry-btn" onclick="retryErr()">${HtmlUtils.escapeHtml(activity.stringResource(TDMR.strings.novel_error_retry))}</button>
-                <button class="copy-btn" onclick="copyErr()">${HtmlUtils.escapeHtml(activity.stringResource(TDMR.strings.novel_error_copy_details))}</button>
+                <button class="retry-btn" onclick="retryErr()">${HtmlUtils.escapeHtml(
+            activity.stringResource(TDMR.strings.novel_error_retry),
+        )}</button>
+                <button class="copy-btn" onclick="copyErr()">${HtmlUtils.escapeHtml(
+            activity.stringResource(TDMR.strings.novel_error_copy_details),
+        )}</button>
               </div>
               <details>
-                <summary>${HtmlUtils.escapeHtml(activity.stringResource(TDMR.strings.novel_error_technical_details))}</summary>
+                <summary>${HtmlUtils.escapeHtml(
+            activity.stringResource(TDMR.strings.novel_error_technical_details),
+        )}</summary>
                 <pre>$escapedTrace</pre>
               </details>
             </div>
@@ -1919,7 +2813,24 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         return false
     }
 
-    fun toggleEditMode(isEditing: Boolean, save: Boolean = true) {
+    private fun hideKeyboard() {
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(webView.windowToken, 0)
+    }
+
+    fun toggleEditMode(isEditing: Boolean, save: Boolean = true): Boolean {
+        val blockedReason = when {
+            !isEditing -> null
+            docState == DocState.ERROR -> TDMR.strings.error_cant_edit_error_page
+            docState != DocState.READY -> TDMR.strings.error_cant_edit_while_loading
+            !loadedDocumentHasChapter -> TDMR.strings.error_cant_edit_no_chapter
+            else -> null
+        }
+        if (blockedReason != null) {
+            activity.toast(activity.stringResource(blockedReason))
+            return false
+        }
+
         if (!isEditing && !save) {
             this.isEditingMode = false
             webView.evaluateJavascript(
@@ -1927,13 +2838,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 null,
             )
             webView.clearFocus()
-            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.hideSoftInputFromWindow(webView.windowToken, 0)
+            hideKeyboard()
 
             // Reload chapter to discard edits
             chapterQueue.clear()
             activity.viewModel.reloadChapter(fromSource = false)
-            return
+            return true
         }
 
         this.isEditingMode = isEditing
@@ -1984,14 +2894,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 null,
             )
             webView.clearFocus()
-            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.hideSoftInputFromWindow(webView.windowToken, 0)
+            hideKeyboard()
         }
 
         val script = """
             (function() {
-                if (window.__tdPagedSetSuspended) {
-                    window.__tdPagedSetSuspended('$isEditing' === 'true');
+                if (window.${JS_PAGED_SET_SUSPENDED}) {
+                    window.${JS_PAGED_SET_SUSPENDED}('$isEditing' === 'true');
                 }
                 function enableEdit() {
                     document.designMode = 'off';
@@ -2005,17 +2914,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                             document.head.appendChild(style);
                         }
 
+                        // Only chapter wrappers are editable, since only they are saved.
                         var editTargets = document.querySelectorAll('${CHAPTER_TAG_NAME}');
-                        if (editTargets.length === 0 && document.body) {
-                            document.body.setAttribute('contenteditable', 'true');
-                            document.body.setAttribute('${ATTR_DATA_EDITABLE}', '1');
-                            document.body.setAttribute('tabindex', '0');
-                        } else {
-                            for (var i = 0; i < editTargets.length; i++) {
-                                editTargets[i].setAttribute('contenteditable', 'true');
-                                editTargets[i].setAttribute('${ATTR_DATA_EDITABLE}', '1');
-                                editTargets[i].setAttribute('tabindex', '0');
-                            }
+                        for (var i = 0; i < editTargets.length; i++) {
+                            editTargets[i].setAttribute('contenteditable', 'true');
+                            editTargets[i].setAttribute('${ATTR_DATA_EDITABLE}', '1');
+                            editTargets[i].setAttribute('tabindex', '0');
                         }
 
                         window.$TSUNDOKU_OBJECT_NAME = window.$TSUNDOKU_OBJECT_NAME || {};
@@ -2040,24 +2944,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                             style.parentNode.removeChild(style);
                         }
 
-                        var editableNodes = document.querySelectorAll('[data-tsundoku-editable="1"]');
+                        var editableNodes = document.querySelectorAll('[$ATTR_DATA_EDITABLE="1"]');
                         for (var j = 0; j < editableNodes.length; j++) {
                             editableNodes[j].removeAttribute('contenteditable');
                             editableNodes[j].removeAttribute('${ATTR_DATA_EDITABLE}');
                             editableNodes[j].removeAttribute('tabindex');
                         }
 
+                        if (window.__tdNarration) window.__tdNarration.clear();
                         var contents = [];
                         var nodes = document.querySelectorAll('${CHAPTER_TAG_NAME}');
-                        if (nodes.length > 0) {
-                            for (var i = 0; i < nodes.length; i++) {
-                                var html = nodes[i].innerHTML;
-                                var chapterId = nodes[i].getAttribute('${CHAPTER_ID_ATTR}');
-                                contents.push({id: chapterId, content: html});
-                            }
-                        } else if (document.body) {
-                            var currentId = '${currentChapters?.currChapter?.chapter?.id ?: -1}';
-                            contents.push({id: currentId, content: document.body.innerHTML});
+                        for (var i = 0; i < nodes.length; i++) {
+                            var html = nodes[i].innerHTML;
+                            var chapterId = nodes[i].getAttribute('${CHAPTER_ID_ATTR}');
+                            contents.push({id: chapterId, content: html});
                         }
                         if (window.Android && window.Android.onSaveEditedContent) {
                             window.Android.onSaveEditedContent(JSON.stringify(contents));
@@ -2074,13 +2974,28 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         """.trimIndent()
 
         webView.evaluateJavascript(script, null)
+        return true
     }
 
     override fun handleGenericMotionEvent(event: MotionEvent): Boolean = false
 
+    private fun isLinkHit(): Boolean = when (webView.hitTestResult.type) {
+        WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> true
+        else -> false
+    }
+
+    // Uptime of the last tap that fragment-links.js turned into an in-chapter jump.
+    @Volatile
+    private var fragmentLinkTappedAt = 0L
+
     @Keep
     @Suppress("unused")
     inner class WebViewInterface {
+        @JavascriptInterface
+        fun onFragmentLinkTapped() {
+            fragmentLinkTappedAt = android.os.SystemClock.uptimeMillis()
+        }
+
         @JavascriptInterface
         fun onContentEdited() {
             activity.runOnUiThread {
@@ -2190,6 +3105,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     awaitingFirstScrollSample = true
 
                     updateChapterMetaJs()
+                    if (!narration.sessionActive && !narration.awaitingLookup) bindNarrationToReadingChapter()
                 }
             }
         }
@@ -2247,7 +3163,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 } else if (ttsController.isTtsAutoPlay) {
                     // Don't append while TTS is active, pre-fetch so the next chapter is ready when
                     // TTS calls appendNextChapterIfAvailable.
-                    if (handoffState.isIdle) {
+                    if (isTtsHandoffIdle()) {
                         scope.launch { preFetchNextChapterForTts() }
                     }
                 } else if (nextLoadRequiresManualRetry) {
@@ -2323,7 +3239,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         @JavascriptInterface
         fun retryChapterLoad() {
-            activity.runOnUiThread { activity.viewModel.reloadChapter(fromSource = false) }
+            activity.runOnUiThread {
+                if (docState != DocState.ERROR) return@runOnUiThread
+                isInfiniteScrollPrepend = false
+                // The view model's chapters point at the failed chapter even when its page list failed.
+                val page = activity.viewModel.state.value.viewerChapters?.currChapter?.pages?.firstOrNull()
+                // The error page replaced every chapter, so none may be skipped as already loaded.
+                chapterQueue.clear()
+                if (activity.viewModel.reloadChapter(fromSource = shouldRetryFromSource(page))) {
+                    // Leaves ERROR, so further taps are ignored until the reload shows its result.
+                    showLoadingIndicator()
+                }
+            }
         }
 
         @JavascriptInterface
@@ -2366,6 +3293,31 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         @JavascriptInterface
+        fun requestNarration(command: String, arg: String) {
+            activity.runOnUiThread {
+                if (SystemClock.uptimeMillis() - lastTouchUpUptime > USER_GESTURE_WINDOW_MS) return@runOnUiThread
+                // A later page Play or Pause supersedes a Play still waiting for its overlay.
+                if (command == "play" || command == "pause") pageNarrationPlayToken++
+                val token = pageNarrationPlayToken
+                if (command == "play") {
+                    // A new Play follows the chapter being read, not one an earlier session left bound.
+                    val replay = {
+                        if (token == pageNarrationPlayToken && narration.available) {
+                            stopTtsForNarration()
+                            narration.handleCommand(command, arg)
+                        }
+                    }
+                    if (!narration.sessionActive && awaitNarrationLookup(explicit = true, retry = replay)) {
+                        return@runOnUiThread
+                    }
+                    replay()
+                    return@runOnUiThread
+                }
+                narration.handleCommand(command, arg)
+            }
+        }
+
+        @JavascriptInterface
         fun requestSetProgress(percent: Int) {
             activity.runOnUiThread { setProgressPercent(percent) }
         }
@@ -2389,7 +3341,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     // crossing found no adjacent chapter - no document reload is coming to clear them on its own.
     private fun releasePagedEdgeTransition() {
         evaluateJavascriptSafe(
-            "(function(){ if (window.__tdPagedReleaseEdgeTransition) window.__tdPagedReleaseEdgeTransition(); })();",
+            "(function(){ if (window.${JS_PAGED_RELEASE_EDGE_TRANSITION}) window.${JS_PAGED_RELEASE_EDGE_TRANSITION}(); })();",
             null,
         )
     }
@@ -2437,10 +3389,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private fun liftRestoreGuard(token: Int) {
         if (token != scrollRestoreToken) return
         isRestoringScroll = false
+        resumeTtsIfPending()
         evaluateJavascriptSafe(
             "(function(){ if (window.$TSUNDOKU_OBJECT_NAME && window.$TSUNDOKU_OBJECT_NAME.runtime && window.$TSUNDOKU_OBJECT_NAME.runtime.resetChapterTracking) window.$TSUNDOKU_OBJECT_NAME.runtime.resetChapterTracking(); })();",
             null,
         )
+    }
+
+    private fun resumeTtsIfPending() {
+        if (!resumeTtsAfterRestore) return
+        resumeTtsAfterRestore = false
+        startTtsFromViewport()
     }
 
     private suspend fun awaitPageText(page: ReaderPage, loader: PageLoader, timeoutMs: Long): Boolean =
@@ -2519,22 +3478,31 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * immediately available when TTS finishes the current one.
      */
     private suspend fun preFetchNextChapterForTts() {
-        if (!handoffState.isIdle) return
+        if (!isTtsHandoffIdle()) return
         val anchor = loadedChapters.lastOrNull() ?: currentChapters?.currChapter ?: return
-        val preparedChapter = activity.viewModel.prepareNextChapterForInfiniteScroll(anchor) ?: return
-        val nextId = preparedChapter.chapter.id ?: return
-        if (loadedChapterIds.contains(nextId)) return
-
-        val page = preparedChapter.pages?.firstOrNull() ?: return
-        val loader = page.chapter.pageLoader ?: return
-
-        handoffState = TtsHandoffState.PreFetching(anchorChapterId = anchor.chapter.id)
-        logcat(LogPriority.DEBUG) { "TTS (WebView): Pre-fetching next chapter ${preparedChapter.chapter.name}" }
+        // Claimed before the first suspension so concurrent triggers stop at the isIdle guard, and
+        // compared by identity so a prefetch outliving stopTts or a coalesce timeout changes nothing.
+        val claim = TtsHandoffState.PreFetching(anchorChapterId = anchor.chapter.id)
+        handoffState = claim
         try {
+            val preparedChapter = activity.viewModel.prepareNextChapterForInfiniteScroll(anchor)
+            if (preparedChapter == null) {
+                // A newer start may have set its own midpoint meanwhile
+                if (handoffState === claim) ttsMidpointChunkIndex = null
+                return
+            }
+            val nextId = preparedChapter.chapter.id ?: return
+            if (loadedChapterIds.contains(nextId)) return
+
+            val page = preparedChapter.pages?.firstOrNull() ?: return
+            val loader = page.chapter.pageLoader ?: return
+
+            logcat(LogPriority.DEBUG) { "TTS (WebView): Pre-fetching next chapter ${preparedChapter.chapter.name}" }
             val loaded = awaitPageText(page = page, loader = loader, timeoutMs = 30_000)
             if (loaded) {
                 withContext(Dispatchers.Main) {
-                    if (handoffState.isPreFetching) {
+                    if (handoffState === claim && !loadedChapterIds.contains(nextId)) {
+                        cachedAnchorChapterId = anchor.chapter.id
                         handoffState = TtsHandoffState.Cached(Pair(preparedChapter, page))
                         prefetchCompletedSignal.tryEmit(Unit)
                         logcat(LogPriority.DEBUG) {
@@ -2546,8 +3514,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         } catch (e: Exception) {
             logcat(LogPriority.WARN) { "TTS (WebView): Pre-fetch failed: ${e.message}" }
         } finally {
-            // Drop back to Idle if we never reached Cached (e.g. load failed).
-            if (handoffState.isPreFetching) handoffState = TtsHandoffState.Idle
+            // Drop back to Idle if we never reached Cached (e.g. load failed), and let a waiting append go on.
+            if (handoffState === claim) {
+                handoffState = TtsHandoffState.Idle
+                ttsPrefetchRetryAtMs = SystemClock.elapsedRealtime() + TTS_PREFETCH_RETRY_COOLDOWN_MS
+                prefetchCompletedSignal.tryEmit(Unit)
+            }
         }
     }
 
@@ -2561,34 +3533,37 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * scroll to the threshold themselves.
      */
     private suspend fun appendNextChapterIfAvailable(silent: Boolean = false): Boolean {
+        // TTS only needs the chapter after the one it read; a scroll append may have brought it in already.
+        if (silent && ttsNextChapterLoaded()) return true
+        isTtsHandoffIdle()
         val cached = handoffState.cachedOrNull
         if (cached != null) {
             handoffState = TtsHandoffState.Idle
             val (preparedChapter, page) = cached
             val nextId = preparedChapter.chapter.id ?: return false
-            if (!loadedChapterIds.contains(nextId)) {
-                logcat(LogPriority.DEBUG) {
-                    "NovelWebViewViewer: using pre-fetched chapter $nextId (${preparedChapter.chapter.name})"
-                }
-                val displayed = try {
-                    displayContentImmediate(preparedChapter, page, isAppendOrPrepend = true, isPrepend = false)
-                } finally {
-                    if (!silent) inlineFeedback.hideInlineLoading(isPrepend = false)
-                    setJsLoadingNext()
-                }
-                if (!displayed) {
-                    inlineFeedback.showInlineError(
-                        activity.stringResource(TDMR.strings.novel_error_couldnt_load_next_chapter),
-                        isPrepend = false,
-                        onRetry = ::retryAppendNextChapter,
-                    )
-                    return false
-                }
-                logcat(LogPriority.INFO) {
-                    "NovelWebViewViewer: Successfully appended pre-fetched chapter ${preparedChapter.chapter.name}"
-                }
+            // A prefetch that raced a cold append caches a chapter that is already in the DOM; that
+            // counts as appended so TTS moves onto it, even when it is the novel's last chapter.
+            if (loadedChapterIds.contains(nextId)) return true
+            logcat(LogPriority.DEBUG) {
+                "NovelWebViewViewer: using pre-fetched chapter $nextId (${preparedChapter.chapter.name})"
             }
-            // Already loaded counts as success; the caller still advances TTS onto it.
+            val displayed = try {
+                displayContentImmediate(preparedChapter, page, isAppendOrPrepend = true, isPrepend = false)
+            } finally {
+                if (!silent) inlineFeedback.hideInlineLoading(isPrepend = false)
+                setJsLoadingNext()
+            }
+            if (!displayed) {
+                inlineFeedback.showInlineError(
+                    activity.stringResource(TDMR.strings.novel_error_couldnt_load_next_chapter),
+                    isPrepend = false,
+                    onRetry = ::retryAppendNextChapter,
+                )
+                return false
+            }
+            logcat(LogPriority.INFO) {
+                "NovelWebViewViewer: Successfully appended pre-fetched chapter ${preparedChapter.chapter.name}"
+            }
             return true
         }
 
@@ -2597,6 +3572,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (silent && handoffState.isPreFetching) {
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: TTS append waiting on in-flight pre-fetch" }
             withTimeoutOrNull(5_000L) { prefetchCompletedSignal.first() }
+            if (!ttsController.isTtsAutoPlay) return false
+            if (ttsNextChapterLoaded()) return true
             if (handoffState.cachedOrNull != null) {
                 // Cache populated while we waited - recurse to take the cache path.
                 return appendNextChapterIfAvailable(silent = true)
@@ -2654,7 +3631,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
         val page = preparedChapter.pages?.firstOrNull() ?: run {
             val prepareError = (preparedChapter.state as? ReaderChapter.State.Error)?.error
-            logcat(LogPriority.ERROR) { "NovelWebViewViewer: No page in prepared next chapter, prepareError=$prepareError" }
+            logcat(LogPriority.ERROR) {
+                "NovelWebViewViewer: No page in prepared next chapter, prepareError=$prepareError"
+            }
             if (prepareError != null) {
                 inlineFeedback.showInlineError(prepareError, isPrepend = false, onRetry = ::retryAppendNextChapter)
             } else {
@@ -2799,7 +3778,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var pagedDragActive = false
 
     // Live finger-follow for paged mode: forwards each touch move as a fraction of the WebView's
-    // own width to paged-reader.js's __tdPagedDragTo, which drives the transform in real time
+    // own width to paged-reader.js's JS_PAGED_DRAG_TO, which drives the transform in real time
     // (LNReader-style, instead of only reacting after a completed fling).
     private fun handlePagedDragTouch(event: MotionEvent, viewWidthPx: Int) {
         when (event.actionMasked) {
@@ -2821,7 +3800,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 }
                 if (pagedDragActive && viewWidthPx > 0) {
                     val fraction = dx / viewWidthPx.toFloat()
-                    evaluateJavascriptSafe("if (window.__tdPagedDragTo) window.__tdPagedDragTo($fraction);")
+                    evaluateJavascriptSafe("if (window.${JS_PAGED_DRAG_TO}) window.${JS_PAGED_DRAG_TO}($fraction);")
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -2834,7 +3813,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     } else {
                         (event.x - pagedDragStartX) / viewWidthPx.toFloat()
                     }
-                    evaluateJavascriptSafe("if (window.__tdPagedDragRelease) window.__tdPagedDragRelease($fraction);")
+                    evaluateJavascriptSafe("if (window.${JS_PAGED_DRAG_RELEASE}) window.${JS_PAGED_DRAG_RELEASE}($fraction);")
                 }
                 pagedDragDetermined = false
                 pagedDragActive = false
@@ -2867,7 +3846,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe(
             """
             (function() {
-                var s = window.__tdAutoScroll || (window.__tdAutoScroll = {});
+                var s = window.${JS_AUTO_SCROLL} || (window.${JS_AUTO_SCROLL} = {});
                 s.pxPerSec = $pxPerSec;
                 if (s.running) return;
                 s.running = true;
@@ -2900,7 +3879,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 return@postDelayed
             }
             evaluateJavascriptSafe(
-                "(function(){ return !!(window.__tdAutoScroll && window.__tdAutoScroll.running); })();",
+                "(function(){ return !!(window.${JS_AUTO_SCROLL} && window.${JS_AUTO_SCROLL}.running); })();",
             ) { running ->
                 if (!isAutoScrolling || session != autoScrollSession || attempt != autoScrollStartAttempt) {
                     return@evaluateJavascriptSafe
@@ -2923,7 +3902,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe(
             """
             (function() {
-                var s = window.__tdAutoScroll;
+                var s = window.${JS_AUTO_SCROLL};
                 if (s) { s.running = false; if (s.raf) cancelAnimationFrame(s.raf); }
             })();
             """.trimIndent(),
@@ -2952,7 +3931,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             // to a page via the same ratio math restoreScrollPosition uses, against the CURRENT
             // pageCount (not a raw saved page index), so it's correct regardless of font size etc.
             evaluateJavascriptSafe(
-                "if (window.__tdPagedRepaginate) window.__tdPagedRepaginate($progress / 100);",
+                "if (window.${JS_PAGED_REPAGINATE}) window.${JS_PAGED_REPAGINATE}($progress / 100);",
             )
             return
         }
@@ -2962,7 +3941,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             (function() {
                 var frac = $progress / 100;
                 var viewport = window.innerHeight || document.documentElement.clientHeight;
-                var boundaries = window.chapterBoundaries || [];
+                var boundaries = window.$TSUNDOKU_OBJECT_NAME?.runtime?.$TSUNDOKU_CHAPTER_BOUNDARIES_KEY || [];
                 if (boundaries.length > 1) {
                     // The slider shows per-chapter progress, so seek within the current chapter
                     // (not the whole loaded document) or the landing point won't match the display.
@@ -2993,17 +3972,95 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun reloadChapter() {
-        val chapters = currentChapters ?: return
+        // An infinite-scroll append makes a chapter active in the view model only, so its state names
+        // the chapter being read.
+        val chapters = activity.viewModel.state.value.viewerChapters ?: currentChapters ?: return
         chapterQueue.clear()
         currentChapterIndex = 0
         setChapters(chapters)
+    }
+
+    // The dragged point of a start waiting for TTS or the page; null for a tap.
+    private var pendingTtsPoint: Pair<Float, Float>? = null
+    private var pendingTtsParagraph: Int? = null
+    private var pendingTtsResumeStart = false
+    private var pendingTtsResumeParagraph: Int? = null
+    private var pendingTtsResumePoint: Pair<Float, Float>? = null
+    private var requestedTtsParagraph: Int? = null
+    private var requestedTtsPoint: Pair<Float, Float>? = null
+
+    private fun clearPendingTtsResume() {
+        pendingTtsResumeStart = false
+        pendingTtsResumeParagraph = null
+        pendingTtsResumePoint = null
+    }
+
+    // Bumped by every point start and by stopTts, so a JavaScript callback only speaks for its own request.
+    private var ttsPointStartGeneration = 0
+
+    private fun replayPendingPointStart() {
+        val point = pendingTtsPoint
+        val paragraph = pendingTtsParagraph
+        pendingTtsPoint = null
+        pendingTtsParagraph = null
+        readFromPoint(point?.first, point?.second, paragraph)
     }
 
     private fun ensureTtsInitialized() {
         ttsController.ensureInitialized()
     }
 
+    // An explicit start replaces a chapter handoff still loading the next page.
+    private fun cancelNarrationPageHandoff() {
+        if (narrationHandoffLoadJob == null && !narration.handoffArmed) return
+        activity.cancelHandoffNavigation()
+        narrationHandoffLoadJob?.cancel()
+        narrationHandoffLoadJob = null
+        narration.disarmAutoPlay()
+    }
+
+    private fun stopTtsForNarration() {
+        ttsPointStartGeneration++
+        narrationStartGeneration++
+        cancelNarrationPageHandoff()
+        pendingTtsAutoStartOnLoad = false
+        pendingTtsPoint = null
+        pendingTtsParagraph = null
+        requestedTtsParagraph = null
+        requestedTtsPoint = null
+        clearPendingTtsResume()
+        if (!ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused() &&
+            ttsController.pendingStartRequest == null
+        ) {
+            return
+        }
+        ttsStopGeneration++
+        handoffState = TtsHandoffState.Idle
+        ttsController.stop()
+        dispatchTtsState()
+    }
+
     fun startTts() {
+        clearPendingTtsResume()
+        // Claimed before the lookup wait, so an older drop's callback can't replace this Play.
+        ttsPointStartGeneration++
+        if (awaitNarrationLookup(retry = ::startTts)) return
+        if (narration.useNarration) {
+            stopTtsForNarration()
+            narration.play()
+            return
+        }
+        if (!webChapterContentReady && canNarrate()) {
+            // The loading chapter's overlay decides between narration and TTS once it is rendered.
+            // The latest deferred start wins over an earlier read-from-here.
+            pendingTtsAutoStartOnLoad = true
+            pendingTtsPoint = null
+            pendingTtsParagraph = null
+            if (ttsController.pendingStartRequest == TtsController.StartRequest.VIEWPORT) {
+                ttsController.pendingStartRequest = null
+            }
+            return
+        }
         ensureTtsInitialized()
 
         if (!ttsController.ttsInitialized) {
@@ -3013,6 +4070,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         ttsController.pendingStartRequest = null
+        cancelNarrationPageHandoff()
+        if (narration.sessionActive) narration.stop()
         ttsController.isTtsAutoPlay = true
         dispatchTtsState()
         if (!webChapterContentReady) {
@@ -3022,20 +4081,24 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         val (chapterIdx, chapterId) = getTtsChapterContext()
+        val generation = ttsPointStartGeneration
         evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
             val text = unescapeJsResult(result)
 
             if (text.isNotBlank() && text != "null") {
                 logcat(LogPriority.DEBUG) { "TTS (WebView): Starting to speak ${text.length} characters" }
                 ttsController.speak(text, chapterIdx, chapterId)
+                resolveTtsMidpointChunk(chapterId)
 
                 // Inf-scroll TTS reads in place; the JS scroll threshold that normally kicks
                 // the prefetch may never fire. Start it when playback begins on the last loaded
                 // chapter so the next chapter is cached before onLastChunkDone hands off,
                 // instead of stalling on a cold fetch. Idempotent via the handoffState guard.
                 if (preferences.novelInfiniteScroll.get() &&
-                    handoffState.isIdle &&
-                    loadedChapters.getOrNull(currentChapterIndex + 1) == null
+                    !isPagedModeActive() &&
+                    isTtsHandoffIdle() &&
+                    loadedChapters.getOrNull(chapterIdx + 1) == null
                 ) {
                     scope.launch { preFetchNextChapterForTts() }
                 }
@@ -3045,23 +4108,87 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
+    // A failed prefetch retries on a later chunk once the cooldown has passed.
+    private fun prefetchIfPastMidpoint(chunkIndex: Int) {
+        val midpoint = ttsMidpointChunkIndex ?: return
+        if (preferences.novelInfiniteScroll.get() &&
+            !isPagedModeActive() &&
+            isTtsHandoffIdle() &&
+            chunkIndex >= midpoint &&
+            SystemClock.elapsedRealtime() >= ttsPrefetchRetryAtMs &&
+            loadedChapters.getOrNull(ttsController.ttsPlaybackChapterIndex + 1) == null
+        ) {
+            scope.launch { preFetchNextChapterForTts() }
+        }
+    }
+
+    private fun resolveTtsMidpointChunk(chapterId: Long?) {
+        ttsMidpointChunkIndex = null
+        ttsPrefetchRetryAtMs = 0L
+        val chunkParagraphIndexes = ttsController.ttsChunkParagraphIndexes
+        if (chapterId == null) {
+            ttsMidpointChunkIndex = TtsTextUtils.midpointChunkIndex(chunkParagraphIndexes, null)
+            return
+        }
+        evaluateJavascriptSafe(ttsChapterParagraphRangeJs(chapterId)) { result ->
+            if (ttsController.ttsChunkParagraphIndexes !== chunkParagraphIndexes) return@evaluateJavascriptSafe
+            val bounds = unescapeJsResult(result).split(',').mapNotNull { it.trim().toIntOrNull() }
+            val range = if (bounds.size == 2 && bounds[0] >= 0) bounds[0]..bounds[1] else null
+            ttsMidpointChunkIndex = TtsTextUtils.midpointChunkIndex(chunkParagraphIndexes, range)
+            // Playback may already be past the midpoint, e.g. a viewport start, before it was known.
+            prefetchIfPastMidpoint(ttsController.ttsCurrentChunkIndex)
+        }
+    }
+
+    /** "first,last" indexes, in the TTS_TEXT_EXTRACTION_JS paragraph list, of the paragraphs inside [chapterId]. */
+    private fun ttsChapterParagraphRangeJs(chapterId: Long): String = """
+        (function() {
+            var els = $TTS_COLLECT_PARAGRAPHS_JS;
+            var sel = '$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR="$chapterId"]';
+            var first = -1, last = -1;
+            for (var i = 0; i < els.length; i++) {
+                if (els[i].closest(sel)) {
+                    if (first < 0) first = i;
+                    last = i;
+                }
+            }
+            return first + ',' + last;
+        })();
+    """.trimIndent()
+
     fun stopTts() {
+        activity.cancelHandoffNavigation()
+        narrationHandoffLoadJob?.cancel()
+        narrationHandoffLoadJob = null
+        // A narration handoff still appending the next chapter ends with the playback.
+        narrationAppendJob?.cancel()
+        narrationAppendJob = null
+        if (narration.sessionActive) narration.stop()
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): stopTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
         }
+        resumeTtsAfterRestore = false
         pendingTtsAutoStartOnLoad = false
-        // Drop a pending real-load signal so a stale onPageFinished after stop can't inject; leave a
-        // committed READY/ERROR document intact.
-        if (docState == DocState.LOADING_REAL) docState = DocState.LOADING
+        pendingTtsPoint = null
+        pendingTtsParagraph = null
+        clearPendingTtsResume()
+        requestedTtsParagraph = null
+        requestedTtsPoint = null
+        ttsPointStartGeneration++
+        // A chapter load in flight still has to finish setting up the reader, so docState stays as is.
         ttsController.stop()
         handoffState = TtsHandoffState.Idle
+        ttsMidpointChunkIndex = null
+        ttsPrefetchRetryAtMs = 0L
+        ttsStopGeneration++
+        prefetchCompletedSignal.tryEmit(Unit)
         dispatchTtsState()
         // The loadNextChapter TTS branch skips the JS-latch release, so after a threshold hit during
         // playback runtime.loadingNext stays true and scroll-driven appending never re-fires. Clear
         // it so infinite scroll resumes once TTS is off, but not while a real append is in flight:
         // that append still owns the latch and will release it, and clobbering it here would let a
         // second scroll launch a duplicate append.
-        if (appendJob?.isActive != true) {
+        if (appendJob?.isActive != true && !narrationOwnsLoadingLatch) {
             isLoadingNext = false
             setJsLoadingNext()
         }
@@ -3075,14 +4202,45 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     fun pauseTts() {
+        ttsPointStartGeneration++
+        if (narration.sessionActive) {
+            narration.pause()
+            return
+        }
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): pauseTts called ts=${System.currentTimeMillis()} currentChapterIndex=$currentChapterIndex, ttsCurrentChunkIndex=${ttsController.ttsCurrentChunkIndex}, ttsResumeChunkIndex=${ttsController.ttsResumeChunkIndex}, ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex}, ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
+        }
+        val waitsOnInit = ttsController.pendingStartRequest != null
+        if (waitsOnInit || (ttsController.isTtsAutoPlay && !ttsController.isSpeaking() && !ttsController.isPaused())) {
+            val paragraph = pendingTtsParagraph ?: requestedTtsParagraph
+            pendingTtsResumeStart = true
+            pendingTtsResumeParagraph = paragraph
+            pendingTtsResumePoint = (pendingTtsPoint ?: requestedTtsPoint).takeIf { paragraph == null }
+            pendingTtsAutoStartOnLoad = false
+            ttsController.pendingStartRequest = null
+            pendingTtsPoint = null
+            pendingTtsParagraph = null
         }
         ttsController.pause()
         dispatchTtsState()
     }
 
     fun resumeTts() {
+        if (narration.sessionActive) {
+            narration.resume()
+            return
+        }
+        if (pendingTtsResumeStart) {
+            val paragraph = pendingTtsResumeParagraph
+            val point = pendingTtsResumePoint
+            clearPendingTtsResume()
+            when {
+                paragraph != null -> readFromPoint(null, null, paragraph)
+                point != null -> readFromPoint(point.first, point.second)
+                else -> startTts()
+            }
+            return
+        }
         ttsController.resume()
         dispatchTtsState()
     }
@@ -3096,6 +4254,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     }
 
     private fun stepTtsParagraph(delta: Int) {
+        if (narration.sessionActive) {
+            narration.step(delta)
+            return
+        }
         ttsController.stepParagraph(delta) { startTtsFromViewport() }
     }
 
@@ -3109,9 +4271,69 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun isTtsPaused(): Boolean = ttsController.isPaused()
+    fun isNarrationAvailable(): Boolean = narration.available
 
-    fun isTtsSpeaking(): Boolean = ttsController.isSpeaking()
+    fun isNarrationPreferred(): Boolean = preferences.novelNarrationPreferred.get()
+
+    /** Flips between narration and TTS, continuing a running session from its paragraph. Returns the new preference. */
+    fun toggleNarrationMode(): Boolean {
+        // A running session switches away from the engine that owns it, whatever the saved preference says.
+        val preferred = if (isTtsActive()) !narration.sessionActive else !preferences.novelNarrationPreferred.get()
+        preferences.novelNarrationPreferred.set(preferred)
+        if (isTtsActive()) switchReadingMode() else ttsPointStartGeneration++
+        return preferred
+    }
+
+    private fun switchReadingMode(chapterId: Long? = null, spokenParagraph: Int? = null) {
+        val generation = ++ttsPointStartGeneration
+        if (!narration.sessionActive && preferences.novelNarrationPreferred.get() && chapterId == null) {
+            // TTS paragraphs span every loaded chapter, so narration binds to the one being spoken.
+            val spoken = ttsController.getParagraphProgress().first
+            evaluateJavascriptSafe("($PARAGRAPH_CHAPTER_JS)($spoken);") { raw ->
+                if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+                switchReadingMode(unescapeJsResult(raw).toLongOrNull() ?: NO_CHAPTER_ID, spoken)
+            }
+            return
+        }
+        if (awaitNarrationLookup(chapterId) { switchReadingMode(chapterId, spokenParagraph) }) return
+        val fragmentId = if (narration.sessionActive) {
+            narration.currentFragmentId ?: narration.boundChapterId?.let { "" }
+        } else {
+            null
+        }
+        val paragraph = if (narration.sessionActive) null else spokenParagraph ?: ttsController.getParagraphProgress().first
+        val bound = narration.boundChapterId
+        val boundId = bound ?: "null"
+        when {
+            narration.useNarration && paragraph != null -> {
+                val ids = JSONArray(narration.fragmentIds)
+                evaluateJavascriptSafe("($PARAGRAPH_TO_FRAGMENT_JS)($paragraph, $ids, $boundId);") { raw ->
+                    if (generation != ttsPointStartGeneration || narration.boundChapterId != bound) {
+                        return@evaluateJavascriptSafe
+                    }
+                    stopTts()
+                    val id = raw.takeIf { it != "null" }?.let(::unescapeJsResult)?.takeIf { it.isNotBlank() }
+                    if (id != null) narration.playFrom(id) else narration.play()
+                }
+            }
+            !narration.useNarration && fragmentId != null -> {
+                evaluateJavascriptSafe("($FRAGMENT_TO_PARAGRAPH_JS)(${JSONObject.quote(fragmentId)}, $boundId);") { raw ->
+                    if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+                    stopTts()
+                    readFromPoint(null, null, raw.trim('"').toIntOrNull())
+                }
+            }
+            else -> {
+                stopTts()
+                if (paragraph != null) readFromPoint(null, null, paragraph) else startTts()
+            }
+        }
+    }
+
+    fun isTtsPaused(): Boolean =
+        if (narration.sessionActive) narration.paused else ttsController.isPaused() || pendingTtsResumeStart
+
+    fun isTtsSpeaking(): Boolean = if (narration.sessionActive) !narration.paused else ttsController.isSpeaking()
 
     /**
      * High-level "TTS session active" flag for the background-notification
@@ -3120,16 +4342,84 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * service mid-step.
      */
     fun isTtsActive(): Boolean =
-        ttsController.isTtsAutoPlay || ttsController.isSpeaking() ||
+        narration.sessionActive || ttsController.isTtsAutoPlay || ttsController.isSpeaking() ||
             ttsController.isPaused() || ttsController.isStarting()
 
     /** (paragraphIndex, paragraphCount) for the media notification's "paragraph N of M". */
-    fun getTtsParagraphProgress(): Pair<Int, Int> = ttsController.getParagraphProgress()
+    fun getTtsParagraphProgress(): Pair<Int, Int> =
+        if (narration.sessionActive) narration.progress else ttsController.getParagraphProgress()
 
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
-    fun seekTtsToParagraph(paragraphIndex: Int) = ttsController.seekToParagraph(paragraphIndex)
+    fun seekTtsToParagraph(paragraphIndex: Int) {
+        if (narration.sessionActive) {
+            narration.seekToIndex(paragraphIndex)
+        } else {
+            ttsController.seekToParagraph(paragraphIndex)
+        }
+    }
 
-    fun startTtsFromViewport() {
+    fun startTtsFromViewport() = readFromPoint(null, null)
+
+    fun startTtsAt(windowX: Float, windowY: Float) {
+        val origin = IntArray(2)
+        webView.getLocationInWindow(origin)
+        @Suppress("DEPRECATION")
+        val scale = webView.scale.takeIf { it > 0f } ?: 1f
+        readFromPoint((windowX - origin[0]) / scale, (windowY - origin[1]) / scale)
+    }
+
+    private fun readFromPoint(x: Float?, y: Float?, paragraph: Int? = null, pointChapterId: Long? = null) {
+        val generation = ++ttsPointStartGeneration
+        clearPendingTtsResume()
+        requestedTtsParagraph = null
+        requestedTtsPoint = if (x != null && y != null) x to y else null
+        if (!webChapterContentReady && canNarrate()) {
+            // The loading chapter's overlay decides between narration and TTS once it is rendered.
+            pendingTtsPoint = if (x != null && y != null) x to y else null
+            pendingTtsParagraph = paragraph
+            pendingTtsAutoStartOnLoad = false
+            ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
+            return
+        }
+        if (x != null && y != null && pointChapterId == null && canNarrate()) {
+            // Appended chapters share the viewport, so the overlay is the one of the chapter under the point.
+            val script = "window.__tdDropAnchor = document.elementFromPoint($x, $y); " +
+                "window.__tdDropCaret = document.caretRangeFromPoint ? document.caretRangeFromPoint($x, $y) : null; " +
+                "JSON.stringify({ chapter: ($POINT_CHAPTER_JS)($x, $y), " +
+                "paragraph: ($READING_TARGET_JS)($x, $y, null, null) });"
+            evaluateJavascriptSafe(script) { raw ->
+                if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+                val json = runCatching { JSONObject(unescapeJsResult(raw)) }.getOrNull()
+                val chapterId = json?.optString("chapter")?.toLongOrNull() ?: NO_CHAPTER_ID
+                val anchor = paragraph ?: json?.optString("paragraph")?.toIntOrNull()
+                readFromPoint(x, y, anchor, chapterId)
+            }
+            return
+        }
+        if (awaitNarrationLookup(pointChapterId) { readFromPoint(x, y, paragraph, pointChapterId) }) return
+        if (narration.useNarration) {
+            pendingTtsPoint = null
+            val ids = JSONArray(narration.fragmentIds)
+            val boundId = narration.boundChapterId
+            val target = if (paragraph != null && x != null && y != null) {
+                "($DROP_ANCHOR_TO_FRAGMENT_JS)($paragraph, $ids, ${boundId ?: "null"});"
+            } else if (paragraph != null) {
+                "($PARAGRAPH_TO_FRAGMENT_JS)($paragraph, $ids, ${boundId ?: "null"});"
+            } else {
+                "($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"}, $ids, ${boundId ?: "null"});"
+            }
+            evaluateJavascriptSafe(target) { raw ->
+                if (generation != ttsPointStartGeneration || narration.boundChapterId != boundId) {
+                    return@evaluateJavascriptSafe
+                }
+                stopTtsForNarration()
+                val id = raw.takeIf { it != "null" }?.let(::unescapeJsResult)?.takeIf { it.isNotBlank() }
+                if (id != null) narration.playFrom(id) else narration.play()
+            }
+            return
+        }
+        pendingTtsPoint = if (x != null && y != null) x to y else null
+        pendingTtsParagraph = paragraph
         ensureTtsInitialized()
 
         if (!ttsController.ttsInitialized) {
@@ -3139,6 +4429,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
 
         ttsController.pendingStartRequest = null
+        cancelNarrationPageHandoff()
+        if (narration.sessionActive) narration.stop()
         ttsController.isTtsAutoPlay = true
         dispatchTtsState()
         if (!webChapterContentReady) {
@@ -3146,51 +4438,43 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             ttsController.pendingStartRequest = TtsController.StartRequest.VIEWPORT
             return
         }
-        val (chapterIdx, chapterId) = getTtsChapterContext()
-        evaluateJavascriptSafe(
-            """
-            (function() {
-                var selectors = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
-                var elements = Array.from(document.querySelectorAll(selectors)).filter(function(el) {
-                    return !!el && !!el.innerText && el.innerText.trim().length > 0;
-                });
-                if (!elements.length) {
-                    elements = Array.from(document.body.children).filter(function(el) {
-                        return !!el && !!el.innerText && el.innerText.trim().length > 0;
-                    });
-                }
-                var viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-                var viewportWidth = window.innerWidth || document.documentElement.clientWidth;
-                function onCurrentPage(el) {
-                    // getClientRects (per fragment), not getBoundingClientRect: a paragraph split
-                    // across a page break has a bounding box spanning both pages.
-                    var rects = el.getClientRects();
-                    for (var j = 0; j < rects.length; j++) {
-                        var r = rects[j];
-                        if (r.bottom > 0 && r.top < viewportHeight && r.right > 0 && r.left < viewportWidth) {
-                            return true;
-                        }
-                    }
-                    return false;
-                }
-                for (var i = 0; i < elements.length; i++) {
-                    if (onCurrentPage(elements[i])) return i;
-                }
-                return 0;
-            })();
-            """.trimIndent(),
-        ) { rawIndex ->
-            val firstVisibleParagraphIndex = rawIndex.trim('"').toIntOrNull() ?: 0
-            evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
-                val text = unescapeJsResult(result)
+        pendingTtsPoint = null
+        pendingTtsParagraph = null
+        if (paragraph != null) {
+            speakFromParagraph(paragraph, generation)
+            return
+        }
+        evaluateJavascriptSafe("($READING_TARGET_JS)(${x ?: "null"}, ${y ?: "null"}, null, null);") { rawIndex ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            speakFromParagraph(rawIndex.trim('"').toIntOrNull() ?: 0, generation)
+        }
+    }
 
-                if (text.isNotBlank() && text != "null") {
-                    ttsController.ttsViewportParagraphIndex = firstVisibleParagraphIndex.coerceAtLeast(0)
-                    ttsController.hasViewportStartOverride = true
-                    ttsController.speak(text, chapterIdx, chapterId)
-                } else {
-                    logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
-                }
+    private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
+        requestedTtsParagraph = paragraphIndex
+        val extraction = TTS_TEXT_EXTRACTION_JS.trim().removeSuffix(";")
+        val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)}), text: $extraction });"
+        evaluateJavascriptSafe(script) { raw ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            requestedTtsParagraph = null
+            requestedTtsPoint = null
+            val json = runCatching { JSONObject(unescapeJsResult(raw)) }.getOrNull()
+            val paragraphChapterId = json?.optString("chapter")?.toLongOrNull()
+            val paragraphChapterIndex = loadedChapters.indexOfFirst { it.chapter.id == paragraphChapterId }
+            val (chapterIdx, chapterId) = if (paragraphChapterIndex >= 0) {
+                paragraphChapterIndex to paragraphChapterId
+            } else {
+                getTtsChapterContext()
+            }
+            val text = json?.optString("text").orEmpty()
+
+            if (text.isNotBlank() && text != "null") {
+                ttsController.ttsViewportParagraphIndex = paragraphIndex.coerceAtLeast(0)
+                ttsController.hasViewportStartOverride = true
+                ttsController.speak(text, chapterIdx, chapterId)
+                resolveTtsMidpointChunk(chapterId)
+            } else {
+                logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
             }
         }
     }
@@ -3221,7 +4505,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      */
     fun getCurrentChapterName(): String? {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return null
-        return loaded.chapter.name
+        return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapter_number.toDouble())
     }
 
     /**
@@ -3257,9 +4541,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             if (node && node.nodeType === 3) node = node.parentNode;
             var para = -1;
             try {
-                var chapterEl = (node && node.closest) ? node.closest('tsundoku-chapter') : null;
+                var chapterEl = (node && node.closest) ? node.closest('$CHAPTER_TAG_NAME') : null;
                 if (chapterEl) {
-                    var plain = chapterEl.querySelector('[data-tsundoku-plain-text]');
+                    var plain = chapterEl.querySelector('[$ATTR_DATA_PLAIN_TEXT]');
                     if (plain) {
                         var pre = document.createRange();
                         pre.selectNodeContents(plain);
@@ -3310,3 +4594,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 }
+
+/** Only a page that loaded with no text at all can get different text by skipping the local copy. */
+internal fun shouldRetryFromSource(page: Page?): Boolean =
+    page?.status == Page.State.Ready && page.text.isNullOrBlank()

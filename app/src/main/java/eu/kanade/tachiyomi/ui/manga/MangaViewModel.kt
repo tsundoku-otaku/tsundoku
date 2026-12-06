@@ -45,14 +45,19 @@ import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.rateLimitHost
+import eu.kanade.tachiyomi.ui.category.failureMessage
 import eu.kanade.tachiyomi.ui.reader.quote.QuoteManager
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
@@ -62,14 +67,19 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.viewmodel.StateViewModel
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
 import mihon.domain.source.interactor.UpdateMangaFromRemote
+import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.preference.mapAsCheckboxState
+import tachiyomi.core.common.preference.toCommonCheckboxState
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withIOContext
@@ -101,12 +111,15 @@ import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.translation.model.ChapterRef
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
+import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.floor
 
 class MangaViewModel(
@@ -144,12 +157,16 @@ class MangaViewModel(
     private val filterChaptersForDownload: FilterChaptersForDownload = Injekt.get(),
     private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
     private val translationService: TranslationService = Injekt.get(),
+    private val translationPreferences: TranslationPreferences = Injekt.get(),
     private val getLibraryManga: GetLibraryManga = Injekt.get(),
     private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
 ) : StateViewModel<MangaViewModel.State>(State.Loading) {
 
     companion object {
+        private const val WORD_COUNT_PARALLELISM = 4
+        private const val WORD_COUNT_PROGRESS_STEP = 8
+
         val MANGA_ID_KEY = CreationExtras.Key<Long>()
 
         val IS_FROM_SOURCE_KEY = CreationExtras.Key<Boolean>()
@@ -472,13 +489,7 @@ class MangaViewModel(
 
                 // Now check if user previously set categories, when available
                 // Filter categories based on content type (manga vs novel)
-                val isNovel = state.manga.isNovel
-                val contentType = if (isNovel) Category.CONTENT_TYPE_NOVEL else Category.CONTENT_TYPE_MANGA
-                val allCategories = getCategories()
-                // Show content-type specific + universal (CONTENT_TYPE_ALL) categories
-                val categories = allCategories.filter {
-                    it.contentType == contentType || it.contentType == Category.CONTENT_TYPE_ALL
-                }
+                val categories = getCategoriesFor(setOf(state.manga.categoryContentType))
                 // Normalize URL to ensure leading slash for JsSource/CustomNovelSource path convention
                 state.source?.let { src ->
                     val normalizedUrl = eu.kanade.tachiyomi.util.source.normalizeSourcePath(src, manga.url)
@@ -518,13 +529,7 @@ class MangaViewModel(
         val manga = successState?.manga ?: return
         val source = successState?.source ?: return
         viewModelScope.launch {
-            // Filter categories based on content type (manga vs novel)
-            val isNovel = manga.isNovel
-            val contentType = if (isNovel) Category.CONTENT_TYPE_NOVEL else Category.CONTENT_TYPE_MANGA
-            val allCategories = getCategories()
-            val categories = allCategories.filter {
-                it.contentType == contentType || it.contentType == Category.CONTENT_TYPE_ALL
-            }
+            val categories = getCategoriesFor(setOf(manga.categoryContentType))
             val selection = getMangaCategoryIds(manga)
             updateSuccessState { successState ->
                 successState.copy(
@@ -535,6 +540,71 @@ class MangaViewModel(
                 )
             }
         }
+    }
+
+    private var duplicatesCategoryWrite: Job? = null
+    private var duplicatesCategoryLoad: Job? = null
+
+    fun showChangeDuplicatesCategoryDialog(mangas: List<Manga>) {
+        val duplicatesDialog = successState?.dialog as? Dialog.DuplicateManga ?: return
+        val returnTo = duplicatesDialog.copy(selectedIds = mangas.mapTo(HashSet()) { it.id })
+        val pendingWrite = duplicatesCategoryWrite
+        // Only the latest selection may open the dialog
+        duplicatesCategoryLoad?.cancel()
+        duplicatesCategoryLoad = viewModelScope.launchIO {
+            // Read the categories only after the previous change landed
+            pendingWrite?.join()
+            val categories: List<Category>
+            val perManga: Map<Long, List<Category>>
+            try {
+                categories = getCategoriesFor(mangas.mapTo(HashSet()) { it.categoryContentType })
+                if (categories.isEmpty() && getCategories().isNotEmpty()) {
+                    withUIContext { context.toast(TDMR.strings.duplicate_no_shared_category) }
+                    return@launchIO
+                }
+                perManga = getCategories.awaitForMangas(mangas.map { it.id })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e)
+                withUIContext { context.toast(TDMR.strings.duplicate_categories_load_failed) }
+                return@launchIO
+            }
+            val initialSelection = categories.toCommonCheckboxState(
+                { it.id },
+                mangas.map { manga -> perManga[manga.id].orEmpty().mapTo(HashSet()) { it.id } },
+            )
+            withUIContext {
+                updateSuccessState {
+                    if (it.dialog !== duplicatesDialog) return@updateSuccessState it
+                    it.copy(dialog = Dialog.ChangeDuplicatesCategory(mangas, initialSelection, returnTo))
+                }
+            }
+        }
+    }
+
+    fun setDuplicatesCategories(
+        dialog: Dialog.ChangeDuplicatesCategory,
+        addCategories: List<Long>,
+        removeCategories: List<Long>,
+    ) {
+        // The category dialog already put the duplicates dialog back; drop its selection
+        // now that the change is applied so it doesn't read as still pending.
+        updateSuccessState {
+            if (it.dialog != dialog.returnTo) return@updateSuccessState it
+            it.copy(dialog = dialog.returnTo.copy(selectedIds = emptySet()))
+        }
+        val previousWrite = duplicatesCategoryWrite
+        duplicatesCategoryWrite = viewModelScope.launchNonCancellable {
+            // Changes apply in the order they were made, so a quick second change can't land first.
+            previousWrite?.join()
+            val result = setMangaCategories.update(dialog.mangas.map { it.id }, addCategories, removeCategories)
+            result.failureMessage()?.let { withUIContext { context.toast(it) } }
+        }
+    }
+
+    fun restoreDialog(dialog: Dialog) {
+        updateSuccessState { it.copy(dialog = dialog) }
     }
 
     fun showSetFetchIntervalDialog() {
@@ -566,13 +636,15 @@ class MangaViewModel(
         return downloadManager.getDownloadCount(manga) > 0
     }
 
-    private fun hasLocalNovelFiles(): Boolean {
+    private suspend fun hasLocalNovelFiles(): Boolean {
         val manga = successState?.manga ?: return false
         if (!manga.isLocalNovel()) return false
 
-        return storageManager.getLocalNovelSourceDirectory()
-            ?.findFile(manga.url)
-            ?.exists() == true
+        return withIOContext {
+            storageManager.getLocalNovelSourceDirectory()
+                ?.findFile(manga.url)
+                ?.exists() == true
+        }
     }
 
     /**
@@ -583,13 +655,14 @@ class MangaViewModel(
         downloadManager.deleteManga(state.manga, state.source)
     }
 
-    private fun deleteLocalNovelFiles() {
+    private suspend fun deleteLocalNovelFiles() {
         val state = successState ?: return
-        val localNovelDir = storageManager.getLocalNovelSourceDirectory()
-        val deleted = localNovelDir
-            ?.findFile(state.manga.url)
-            ?.delete()
-            ?: false
+        val deleted = withContext(NonCancellable + Dispatchers.IO) {
+            storageManager.getLocalNovelSourceDirectory()
+                ?.findFile(state.manga.url)
+                ?.delete()
+                ?: false
+        }
 
         if (!deleted) {
             logcat(LogPriority.WARN) {
@@ -606,6 +679,17 @@ class MangaViewModel(
     suspend fun getCategories(): List<Category> {
         return getCategories.await().filterNot { it.isSystemCategory }
     }
+
+    // Categories of the given content types plus the universal ones; a mix only fits the universal ones
+    private suspend fun getCategoriesFor(contentTypes: Set<Int>): List<Category> {
+        val contentType = contentTypes.singleOrNull()
+        return getCategories().filter {
+            it.contentType == Category.CONTENT_TYPE_ALL || it.contentType == contentType
+        }
+    }
+
+    private val Manga.categoryContentType: Int
+        get() = if (isNovel) Category.CONTENT_TYPE_NOVEL else Category.CONTENT_TYPE_MANGA
 
     /**
      * Gets the category id's the manga is in, if the manga is not in a category, returns the default id.
@@ -783,8 +867,8 @@ class MangaViewModel(
         manga: Manga,
         translatedChapterIds: Set<Long> = emptySet(),
     ): List<ChapterList.Item> {
+        val isMangaLocal = manga.isLocal() || manga.isLocalNovel()
         return map { chapter ->
-            val isMangaLocal = manga.isLocal()
             val activeDownload = if (isMangaLocal) {
                 null
             } else {
@@ -1354,6 +1438,11 @@ class MangaViewModel(
             val manga: Manga,
             val initialSelection: List<CheckboxState<Category>>,
         ) : Dialog
+        data class ChangeDuplicatesCategory(
+            val mangas: List<Manga>,
+            val initialSelection: List<CheckboxState<Category>>,
+            val returnTo: DuplicateManga,
+        ) : Dialog
         data class DeleteChapters(val chapters: List<Chapter>) : Dialog
         data class RemoveChaptersFromDb(val chapters: List<Chapter>) : Dialog
         data class DuplicateManga(
@@ -1361,6 +1450,7 @@ class MangaViewModel(
             val duplicates: List<MangaWithChapterCount>,
             // False for an entry already in the library, where toggling favorite would remove it.
             val canAddAnyway: Boolean,
+            val selectedIds: Set<Long> = emptySet(),
         ) : Dialog
         data class SimilarNovels(
             val similarNovels: List<MangaWithChapterCount>,
@@ -1372,12 +1462,19 @@ class MangaViewModel(
         data object ClearCustomInfo : Dialog
         data class TranslateMangaDetails(val manga: Manga) : Dialog
         data class ExportEpub(val manga: Manga, val chapters: List<Chapter>) : Dialog
+        data class ConfirmTranslateChapters(
+            val manga: Manga,
+            val chapters: List<Chapter>,
+            val forceRetranslate: Boolean,
+        ) : Dialog
 
         /** [result] is null while counting is in progress. */
         data class WordCount(
             val checkedChapters: Int,
             val chaptersToCount: Int,
             val result: WordDensity? = null,
+            // A cancelled count's late workers must not move a newer dialog's progress.
+            val runId: Long = 0,
         ) : Dialog
         data object SettingsSheet : Dialog
         data object TrackSheet : Dialog
@@ -1548,6 +1645,7 @@ class MangaViewModel(
     }
 
     private var wordCountJob: Job? = null
+    private var wordCountRun = 0L
 
     /**
      * Count the words of every downloaded chapter (every chapter for local entries) off the main
@@ -1563,52 +1661,68 @@ class MangaViewModel(
         val totalChapters = state.chapters.size
 
         wordCountJob?.cancel()
+        val runId = ++wordCountRun
         updateSuccessState {
-            it.copy(dialog = Dialog.WordCount(checkedChapters = 0, chaptersToCount = chapters.size))
+            it.copy(dialog = Dialog.WordCount(checkedChapters = 0, chaptersToCount = chapters.size, runId = runId))
         }
         if (chapters.isEmpty()) return
 
         wordCountJob = viewModelScope.launchIO {
             val source = sourceManager.getOrStub(manga.source)
             val contentReader = ChapterContentReader(context, Injekt.get<DownloadProvider>())
-            var totalWords = 0L
-            var countedChapters = 0
-            var unreadableChapters = 0
-            chapters.forEachIndexed { index, chapter ->
-                ensureActive()
-                val content = try {
-                    if (isLocalEntry) {
-                        source.fetchPageText(Page(0, chapter.url))
-                    } else {
-                        contentReader.readDownloadedContent(manga, chapter, source)
+            val totalWordsCounter = AtomicLong()
+            val countedCounter = AtomicInteger()
+            val checkedCounter = AtomicInteger()
+            val permits = Semaphore(WORD_COUNT_PARALLELISM)
+            coroutineScope {
+                chapters.map { chapter ->
+                    async {
+                        permits.withPermit {
+                            ensureActive()
+                            val content = try {
+                                if (isLocalEntry) {
+                                    source.fetchPageText(Page(0, chapter.url))
+                                } else {
+                                    contentReader.readDownloadedContent(manga, chapter, source)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                logcat(LogPriority.WARN, e) { "Word count: failed to read chapter ${chapter.name}" }
+                                null
+                            }
+                            if (content != null) {
+                                totalWordsCounter.addAndGet(WordDensity.countWords(content).toLong())
+                                countedCounter.incrementAndGet()
+                            }
+                            val checked = checkedCounter.incrementAndGet()
+                            ensureActive()
+                            if (checked % WORD_COUNT_PROGRESS_STEP == 0 || checked == chapters.size) {
+                                updateWordCountDialog(runId) {
+                                    it.copy(checkedChapters = maxOf(it.checkedChapters, checked))
+                                }
+                            }
+                        }
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logcat(LogPriority.WARN, e) { "Word count: failed to read chapter ${chapter.name}" }
-                    null
-                }
-                if (content != null) {
-                    totalWords += WordDensity.countWords(content)
-                    countedChapters++
-                } else {
-                    unreadableChapters++
-                }
-                updateWordCountDialog { it.copy(checkedChapters = index + 1) }
+                }.awaitAll()
             }
+            val totalWords = totalWordsCounter.get()
+            val countedChapters = countedCounter.get()
+            val unreadableChapters = chapters.size - countedChapters
             val result = WordDensity(
                 totalWords = totalWords,
                 countedChapters = countedChapters,
                 totalChapters = totalChapters,
                 unreadableChapters = unreadableChapters,
             )
-            updateWordCountDialog { it.copy(result = result) }
+            updateWordCountDialog(runId) { it.copy(result = result) }
         }
     }
 
-    private inline fun updateWordCountDialog(func: (Dialog.WordCount) -> Dialog.WordCount) {
+    private inline fun updateWordCountDialog(runId: Long, func: (Dialog.WordCount) -> Dialog.WordCount) {
         updateSuccessState { state ->
             val dialog = state.dialog as? Dialog.WordCount ?: return@updateSuccessState state
+            if (dialog.runId != runId) return@updateSuccessState state
             state.copy(dialog = func(dialog))
         }
     }
@@ -1687,7 +1801,7 @@ class MangaViewModel(
     }
 
     /**
-     * Queue all downloaded chapters for translation.
+     * Ask to translate every downloaded chapter.
      * @param forceRetranslate if true, retranslate even already-translated chapters.
      */
     fun translateDownloadedChapters(forceRetranslate: Boolean = false) {
@@ -1695,10 +1809,9 @@ class MangaViewModel(
         val manga = state.manga
 
         viewModelScope.launchIO {
-            // Get all downloaded chapters
-            val downloadedChapters = state.chapters.filter { item ->
-                item.downloadState == Download.State.DOWNLOADED
-            }.map { it.chapter }
+            if (!checkTranslationEnabled()) return@launchIO
+
+            val downloadedChapters = state.chapters.filter { it.isDownloaded }.map { it.chapter }
 
             if (downloadedChapters.isEmpty()) {
                 withUIContext {
@@ -1709,38 +1822,19 @@ class MangaViewModel(
                 return@launchIO
             }
 
-            // Filter out already-translated chapters unless forcing
-            val chaptersToTranslate = if (forceRetranslate) {
-                downloadedChapters
-            } else {
-                val translatedIds = translatedChapterIdsFor(manga, downloadedChapters)
-                downloadedChapters.filter { it.id !in translatedIds }
-            }
-
+            val chaptersToTranslate = untranslatedChapters(manga, downloadedChapters, forceRetranslate)
             if (chaptersToTranslate.isEmpty()) {
-                withUIContext {
-                    snackbarHostState.showSnackbar(
-                        context.stringResource(MR.strings.translation_all_downloaded_already_translated),
-                    )
+                val message = if (allQueued(downloadedChapters, forceRetranslate)) {
+                    TDMR.strings.translation_nothing_queued
+                } else {
+                    MR.strings.translation_all_downloaded_already_translated
                 }
+                withUIContext { snackbarHostState.showSnackbar(context.stringResource(message)) }
                 return@launchIO
             }
 
-            // Queue chapters for translation
-            translationService.enqueueAll(
-                manga,
-                chaptersToTranslate,
-                TranslationService.PRIORITY_NORMAL,
-                forceRetranslate,
-            )
-
-            // Start background worker with notification
-            TranslationJob.start(context)
-
-            withUIContext {
-                snackbarHostState.showSnackbar(
-                    context.stringResource(TDMR.strings.translation_queued, chaptersToTranslate.size),
-                )
+            updateSuccessState {
+                it.copy(dialog = Dialog.ConfirmTranslateChapters(manga, chaptersToTranslate, forceRetranslate))
             }
         }
     }
@@ -1753,35 +1847,71 @@ class MangaViewModel(
         val manga = state.manga
 
         viewModelScope.launchIO {
-            val chaptersToTranslate = if (forceRetranslate) {
-                chapters
-            } else {
-                val translatedIds = translatedChapterIdsFor(manga, chapters)
-                chapters.filter { it.id !in translatedIds }
-            }
+            if (!checkTranslationEnabled()) return@launchIO
 
+            val chaptersToTranslate = untranslatedChapters(manga, chapters, forceRetranslate)
             if (chaptersToTranslate.isEmpty()) {
-                withUIContext {
-                    snackbarHostState.showSnackbar(
-                        context.stringResource(MR.strings.translation_selected_already_translated),
-                    )
+                val message = if (allQueued(chapters, forceRetranslate)) {
+                    TDMR.strings.translation_nothing_queued
+                } else {
+                    MR.strings.translation_selected_already_translated
                 }
+                withUIContext { snackbarHostState.showSnackbar(context.stringResource(message)) }
                 return@launchIO
             }
 
-            translationService.enqueueAll(
-                manga,
-                chaptersToTranslate,
-                TranslationService.PRIORITY_NORMAL,
-                forceRetranslate,
-            )
-            TranslationJob.start(context)
+            queueTranslations(manga, chaptersToTranslate, forceRetranslate)
+        }
+    }
 
-            withUIContext {
-                snackbarHostState.showSnackbar(
-                    context.stringResource(TDMR.strings.translation_queued, chaptersToTranslate.size),
-                )
-            }
+    fun confirmTranslateChapters(dialog: Dialog.ConfirmTranslateChapters) {
+        dismissDialog()
+        viewModelScope.launchIO {
+            queueTranslations(dialog.manga, dialog.chapters, dialog.forceRetranslate)
+        }
+    }
+
+    private suspend fun checkTranslationEnabled(): Boolean {
+        if (translationPreferences.translationEnabled().get()) return true
+        withUIContext {
+            snackbarHostState.showSnackbar(context.stringResource(TDMR.strings.translation_disabled))
+        }
+        return false
+    }
+
+    private suspend fun untranslatedChapters(
+        manga: Manga,
+        chapters: List<Chapter>,
+        forceRetranslate: Boolean,
+    ): List<Chapter> {
+        val notQueued = chapters.filter { !translationService.isQueued(it.id, forceRetranslate) }
+        if (forceRetranslate) return notQueued
+        val translatedIds = translatedChapterIdsFor(manga, notQueued)
+        return notQueued.filter { it.id !in translatedIds }
+    }
+
+    // Chapters left out only because they are queued or translating are not "already translated".
+    private fun allQueued(chapters: List<Chapter>, forceRetranslate: Boolean): Boolean =
+        chapters.isNotEmpty() && chapters.all { translationService.isQueued(it.id, forceRetranslate) }
+
+    private suspend fun queueTranslations(manga: Manga, chapters: List<Chapter>, forceRetranslate: Boolean) {
+        // The confirm dialog can stay open while translation is turned off.
+        if (!checkTranslationEnabled()) return
+        val queued = translationService.enqueueAll(
+            manga,
+            chapters,
+            TranslationService.PRIORITY_NORMAL,
+            forceRetranslate,
+        )
+        TranslationJob.start(context)
+        withUIContext {
+            snackbarHostState.showSnackbar(
+                if (queued > 0) {
+                    context.pluralStringResource(TDMR.plurals.translation_queued, queued, queued)
+                } else {
+                    context.stringResource(TDMR.strings.translation_nothing_queued)
+                },
+            )
         }
     }
 
@@ -1901,14 +2031,13 @@ class MangaViewModel(
              * @return an observable of the list of chapters filtered and sorted.
              */
             private fun List<ChapterList.Item>.applyFilters(manga: Manga): Sequence<ChapterList.Item> {
-                val isLocalManga = manga.isLocal()
                 val unreadFilter = manga.unreadFilter
                 val downloadedFilter = manga.downloadedFilter
                 val bookmarkedFilter = manga.bookmarkedFilter
                 return asSequence()
                     .filter { (chapter) -> applyFilter(unreadFilter) { !chapter.read } }
                     .filter { (chapter) -> applyFilter(bookmarkedFilter) { chapter.bookmark } }
-                    .filter { applyFilter(downloadedFilter) { it.isDownloaded || isLocalManga } }
+                    .filter { applyFilter(downloadedFilter) { it.isDownloaded } }
                     .sortedWith { (chapter1), (chapter2) -> getChapterSort(manga).invoke(chapter1, chapter2) }
             }
         }

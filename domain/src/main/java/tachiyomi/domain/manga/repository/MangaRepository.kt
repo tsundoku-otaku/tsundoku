@@ -2,8 +2,11 @@ package tachiyomi.domain.manga.repository
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonObject
+import tachiyomi.domain.library.model.LibraryKeyedPage
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.model.LibraryMangaForUpdate
+import tachiyomi.domain.library.model.LibraryPageCursor
+import tachiyomi.domain.library.model.LibraryPageSpec
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaSelectionMetric
 import tachiyomi.domain.manga.model.MangaUpdate
@@ -75,9 +78,9 @@ interface MangaRepository {
     suspend fun getFavoriteSourceAndUrl(): List<Pair<Long, String>>
 
     /**
-     * returns only (id, url) pairs for favorites.
+     * returns only (mangaId, url, sourceId) for favorites.
      */
-    suspend fun getFavoriteIdAndUrl(): List<Pair<Long, String>>
+    suspend fun getFavoriteIdUrlAndSource(): List<Triple<Long, String, Long>>
 
     /**
      * returns only (id, genre) pairs for favorites that have genres.
@@ -91,20 +94,78 @@ interface MangaRepository {
 
     suspend fun getReadMangaNotInLibrary(): List<Manga>
 
-    suspend fun getLibraryManga(): List<LibraryManga>
+    /** [useCache] false always queries and leaves the shared cache alone. */
+    suspend fun getLibraryManga(useCache: Boolean = true): List<LibraryManga>
 
     /**
-     * Experimental memory-capped library load: one page of favorites for a single category and
-     * content type, with the DB-expressible filters/sort in [spec] applied so the page is the
-     * globally-correct slice. [categoryId] 0 is the uncategorized bucket.
+     * Experimental paged library: one page of a category. [categoryId] 0 is the uncategorized bucket,
+     * a null [isNovel] covers both content types and a null [limit] returns every row.
      */
     suspend fun getLibraryMangaPage(
         categoryId: Long,
-        isNovel: Boolean,
+        isNovel: Boolean?,
+        limit: Long?,
+        offset: Long,
+        spec: LibraryPageSpec,
+        smallCategory: Boolean = false,
+    ): List<LibraryManga>
+
+    /**
+     * The page right after [after], found by seeking the sort index, or at [offset] without one.
+     * Its last row's cursor continues the walk without re-reading the rows before it.
+     */
+    suspend fun getLibraryMangaKeyedPage(
+        categoryId: Long,
+        isNovel: Boolean?,
         limit: Long,
         offset: Long,
-        spec: tachiyomi.domain.library.model.LibraryPageSpec,
+        after: LibraryPageCursor?,
+        spec: LibraryPageSpec,
+        smallCategory: Boolean = false,
+    ): LibraryKeyedPage
+
+    suspend fun getLibraryMangaPageIds(
+        categoryId: Long,
+        isNovel: Boolean?,
+        limit: Long,
+        spec: LibraryPageSpec,
+        smallCategory: Boolean = false,
+        bySource: Boolean = false,
+    ): List<Long>
+
+    /** Rows of [ids] that still belong to the page described by the other arguments. */
+    suspend fun getLibraryMangaPageRows(
+        ids: List<Long>,
+        categoryId: Long,
+        isNovel: Boolean?,
+        spec: LibraryPageSpec,
     ): List<LibraryManga>
+
+    /** Whether [spec] is pinned to sources with at most [maxRows] rows, read best by source index. */
+    suspend fun isLibraryPageSourceDriven(spec: LibraryPageSpec, maxRows: Long): Boolean
+
+    suspend fun countCategoryMembers(categoryId: Long, isNovel: Boolean?, limit: Long): Long
+
+    suspend fun countLibraryMangaPage(
+        categoryId: Long,
+        isNovel: Boolean?,
+        spec: LibraryPageSpec,
+        smallCategory: Boolean = false,
+        bySource: Boolean = false,
+    ): Long
+
+    suspend fun countFavorites(isNovel: Boolean?): Long
+
+    suspend fun hasUncategorizedFavorites(isNovel: Boolean?, scanLimit: Long? = null): Boolean
+
+    fun libraryTableChanges(): Flow<Unit>
+
+    fun categoryMembershipChanges(): Flow<Unit>
+
+    /** Returns true when an index had to be built, calling [onBuild] first. */
+    suspend fun ensureLibraryPagingIndexes(onBuild: () -> Unit = {}): Boolean
+
+    suspend fun markFavoritesAsNovel(sourceIds: List<Long>)
 
     /**
      * Get a single LibraryManga by ID from the library cache.
@@ -250,41 +311,13 @@ interface MangaRepository {
 
     suspend fun removeMangasCategories(mangaIds: List<Long>, categoryIds: List<Long>)
 
+    suspend fun updateMangasCategories(mangaIds: List<Long>, addCategoryIds: List<Long>, removeCategoryIds: List<Long>)
+
     suspend fun update(update: MangaUpdate): Boolean
 
     suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean
 
     suspend fun insertNetworkManga(manga: List<Manga>): List<Manga>
-
-    suspend fun normalizeAllUrls(): Int
-
-    /**
-     * Data class to hold information about a duplicate URL entry.
-     */
-    data class DuplicateUrlInfo(
-        val mangaId: Long,
-        val title: String,
-        val oldUrl: String,
-        val normalizedUrl: String,
-    )
-
-    /** Normalizes URLs for favorites whose source id is in [allowedSourceIds]; others are untouched. */
-    suspend fun normalizeAllUrlsAdvanced(
-        removeDoubleSlashes: Boolean,
-        allowedSourceIds: Set<Long>,
-    ): Pair<Int, List<DuplicateUrlInfo>>
-
-    /**
-     * Remove (unfavorite) manga that would become duplicates after URL normalization.
-     * This allows the user to clean up duplicates before running normalization.
-     * @param removeDoubleSlashes whether to also consider double slashes when detecting duplicates
-     * @param allowedSourceIds only favorites whose source id is in this set are considered; others are untouched
-     * @return Pair of (count of removed duplicates, list of removed items with Triple(title, url, normalizedUrl))
-     */
-    suspend fun removePotentialDuplicates(
-        removeDoubleSlashes: Boolean,
-        allowedSourceIds: Set<Long>,
-    ): Pair<Int, List<Triple<String, String, String>>>
 
     /**
      * Refresh the library cache table.

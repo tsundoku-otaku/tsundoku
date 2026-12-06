@@ -34,6 +34,10 @@ interface CategoryRepository {
 
     suspend fun updateName(categoryId: Long, name: String)
 
+    suspend fun getMangaIdsNotMatchingType(categoryId: Long, contentType: Int): List<Long>
+
+    suspend fun updateContentType(categoryId: Long, contentType: Int, name: String? = null): List<Long>
+
     suspend fun updateFlags(categoryId: Long, flags: Long)
 
     suspend fun updateAllFlags(flags: Long?)

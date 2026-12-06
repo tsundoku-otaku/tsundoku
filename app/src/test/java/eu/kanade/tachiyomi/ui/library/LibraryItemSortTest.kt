@@ -144,4 +144,22 @@ class LibraryItemSortTest {
         val sort = LibrarySort(LibrarySort.Type.LastRead, LibrarySort.Direction.Ascending)
         assertEquals(listOf(2L, 6L, 4L, 1L, 8L, 7L, 5L, 3L), all.sortedFor(sort).ids())
     }
+
+    @Test
+    fun `paged tie break orders like the paged SQL, which ignores the pin`() {
+        val unpinnedLibrary = entries.map { item ->
+            item.copy(libraryManga = item.libraryManga.copy(manga = item.libraryManga.manga.copy(isPinned = false)))
+        }
+        sorts.forEach { sort ->
+            val paged = { list: List<LibraryItem> ->
+                list.sortedForLibrary(
+                    sort = sort,
+                    trackerScores = trackerScores,
+                    sourceName = { sourceNames.getValue(it) },
+                    pagedTieBreak = true,
+                ).ids()
+            }
+            assertEquals(paged(unpinnedLibrary), paged(entries), "paged order for $sort")
+        }
+    }
 }

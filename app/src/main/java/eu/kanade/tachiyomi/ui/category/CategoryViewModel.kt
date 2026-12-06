@@ -3,20 +3,29 @@ package eu.kanade.tachiyomi.ui.category
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.viewModelScope
 import dev.icerock.moko.resources.StringResource
+import eu.kanade.domain.manga.interactor.UpdateManga
+import eu.kanade.tachiyomi.source.isNovelSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import logcat.LogPriority
 import mihon.core.viewmodel.StateViewModel
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
 import tachiyomi.domain.category.interactor.DeleteCategory
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.RenameCategory
 import tachiyomi.domain.category.interactor.ReorderCategory
+import tachiyomi.domain.category.interactor.SetCategoryContentType
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.manga.interactor.GetLibraryManga
+import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -27,8 +36,12 @@ class CategoryViewModel(
     private val deleteCategory: DeleteCategory = Injekt.get(),
     private val reorderCategory: ReorderCategory = Injekt.get(),
     private val renameCategory: RenameCategory = Injekt.get(),
+    private val setCategoryContentType: SetCategoryContentType = Injekt.get(),
     private val getLibraryManga: GetLibraryManga = Injekt.get(),
     private val categoryRepository: CategoryRepository = Injekt.get(),
+    private val mangaRepository: MangaRepository = Injekt.get(),
+    private val updateManga: UpdateManga = Injekt.get(),
+    private val sourceManager: SourceManager = Injekt.get(),
 ) : StateViewModel<CategoryScreenState>(CategoryScreenState.Loading) {
 
     private val _events: Channel<CategoryEvent> = Channel()
@@ -91,12 +104,65 @@ class CategoryViewModel(
         }
     }
 
-    fun renameCategory(category: Category, name: String) {
+    fun editCategory(category: Category, name: String, contentType: Int) {
         viewModelScope.launch {
-            when (renameCategory.await(category, name)) {
-                is RenameCategory.Result.InternalError -> _events.send(CategoryEvent.InternalError)
-                else -> {}
+            if (contentType != category.contentType) {
+                val mismatched = try {
+                    if (contentType != Category.CONTENT_TYPE_ALL) {
+                        backfillNovelFlags(
+                            setCategoryContentType.getMismatchedMangaIds(category.id, Category.CONTENT_TYPE_NOVEL),
+                        )
+                    }
+                    setCategoryContentType.getMismatchedMangaIds(category.id, contentType)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.ERROR, e)
+                    _events.send(CategoryEvent.InternalError)
+                    return@launch
+                }
+                if (mismatched.isNotEmpty()) {
+                    showDialog(CategoryDialog.ConfirmContentType(category, name, contentType, mismatched.size))
+                    return@launch
+                }
             }
+            saveEdit(category, name, contentType)
+        }
+    }
+
+    // is_novel is only backfilled on library load, so a novel whose source loaded late can still read as manga
+    private suspend fun backfillNovelFlags(ids: List<Long>) {
+        val updates = mangaRepository.getMangasByIds(ids)
+            .groupBy { it.source }
+            .filterKeys { sourceManager.get(it)?.isNovelSource() == true }
+            .values.flatten()
+            .map { MangaUpdate(id = it.id, isNovel = true) }
+        if (updates.isEmpty()) return
+        check(updateManga.awaitAll(updates)) { "Could not mark ${updates.size} entries as novels" }
+        getLibraryManga.applyBatchMangaDetailUpdates(updates.associate { it.id to { m -> m.copy(isNovel = true) } })
+    }
+
+    fun confirmEdit(dialog: CategoryDialog.ConfirmContentType) {
+        viewModelScope.launch { saveEdit(dialog.category, dialog.name, dialog.contentType) }
+    }
+
+    private suspend fun saveEdit(category: Category, name: String, contentType: Int) {
+        val newName = name.takeIf { it != category.name }
+        if (contentType != category.contentType) {
+            changeContentType(category, contentType, newName)
+        } else if (newName != null && renameCategory.await(category, newName) is RenameCategory.Result.InternalError) {
+            _events.send(CategoryEvent.InternalError)
+        }
+    }
+
+    private suspend fun changeContentType(category: Category, contentType: Int, name: String?) {
+        when (val result = setCategoryContentType.await(category.id, contentType, name)) {
+            is SetCategoryContentType.Result.InternalError -> _events.send(CategoryEvent.InternalError)
+            is SetCategoryContentType.Result.Success -> getLibraryManga.applyCategoryUpdates(
+                mangaIds = result.removedMangaIds,
+                addCategories = emptyList(),
+                removeCategories = listOf(category.id),
+            )
         }
     }
 
@@ -121,7 +187,13 @@ class CategoryViewModel(
 
 sealed interface CategoryDialog {
     data object Create : CategoryDialog
-    data class Rename(val category: Category) : CategoryDialog
+    data class Edit(val category: Category) : CategoryDialog
+    data class ConfirmContentType(
+        val category: Category,
+        val name: String,
+        val contentType: Int,
+        val mismatchedCount: Int,
+    ) : CategoryDialog
     data class Delete(val category: Category) : CategoryDialog
 }
 

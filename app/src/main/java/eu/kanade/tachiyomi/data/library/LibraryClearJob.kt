@@ -7,6 +7,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -20,6 +21,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
@@ -32,6 +35,7 @@ import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.util.UUID
 
 class LibraryClearJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
@@ -201,8 +205,9 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
         const val OP_CLEAR_TAGS = "clear_tags"
         const val OP_CLEAR_CHAPTERS = "clear_chapters"
 
-        fun start(context: Context, mangaIds: List<Long>, operations: List<String>) {
-            if (operations.isEmpty() || mangaIds.isEmpty()) return
+        /** @return id of the queued work, or null when there is nothing to clear. */
+        fun start(context: Context, mangaIds: List<Long>, operations: List<String>): UUID? {
+            if (operations.isEmpty() || mangaIds.isEmpty()) return null
 
             val inputDataBuilder = workDataOf(KEY_OPERATIONS to operations.joinToString(",")).let {
                 androidx.work.Data.Builder().putAll(it)
@@ -225,6 +230,15 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 workRequest,
             )
+            return workRequest.id
+        }
+
+        /** Suspends until the work [id] finishes; true when it succeeded. */
+        suspend fun awaitResult(context: Context, id: UUID): Boolean {
+            val info = context.workManager.getWorkInfoByIdFlow(id)
+                .filterNotNull()
+                .first { it.state.isFinished }
+            return info.state == WorkInfo.State.SUCCEEDED
         }
     }
 }

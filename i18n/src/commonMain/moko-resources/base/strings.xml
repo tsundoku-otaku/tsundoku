@@ -79,6 +79,7 @@
     <string name="action_global_search">Global search</string>
     <string name="action_select_all">Select all</string>
     <string name="action_select_inverse">Select inverse</string>
+    <string name="action_select_none">Select none</string>
     <string name="action_mark_as_read">Mark as read</string>
     <string name="action_mark_as_unread">Mark as unread</string>
     <string name="action_mark_previous_as_read">Mark previous as read</string>
@@ -98,6 +99,7 @@
     <string name="action_rename_category">Rename category</string>
     <string name="action_move">Move</string>
     <string name="action_move_category">Set categories</string>
+    <string name="action_move_category_count">Set categories (%1$d)</string>
     <string name="delete_category_confirmation">Do you wish to delete the category \"%s\"?</string>
     <string name="delete_category">Delete category</string>
     <string name="action_edit_cover">Edit cover</string>
@@ -580,7 +582,7 @@
     <string name="backup_choice">What do you want to backup?</string>
     <string name="app_settings">App settings</string>
     <string name="source_settings">Source settings</string>
-    <string name="private_settings">Include sensitive settings (e.g., tracker login tokens)</string>
+    <string name="private_settings">Include sensitive settings (e.g., tracker login tokens, translation API keys and server URLs)</string>
     <string name="non_library_settings">All read entries</string>
     <string name="creating_backup">Creating backup</string>
     <string name="creating_backup_error">Backup failed</string>
@@ -933,8 +935,9 @@
     <string name="duplicate_match_url">Same URL</string>
     <string name="action_clear_category">Clear category…</string>
     <string name="duplicate_listing_mode">List all</string>
-    <string name="duplicate_listing_truncated">Showing 2000 of %1$d matching entries. Narrow with category filters, or use Select All to act on all %1$d.</string>
-    <string name="duplicate_scan_groups_truncated">Showing %1$d of %2$d duplicate groups (largest first). Narrow with category filters or switch to List All.</string>
+    <string name="duplicate_listing_truncated">Showing %1$d of %2$d matching entries. Narrow with category filters, or use Select All to act on all %2$d.</string>
+    <string name="duplicate_listing_truncated_search">Showing %1$d of %2$d matching entries. Search only covers the shown entries, so Select All acts on the shown matches.</string>
+    <string name="duplicate_scan_groups_truncated">Loaded the %1$d largest of %2$d duplicate groups. Switch to List All to see more.</string>
     <string name="duplicate_blank_label">Blank titles/URLs:</string>
     <string name="duplicate_blank_exclude">Exclude</string>
     <string name="duplicate_blank_include">Include</string>
@@ -971,10 +974,14 @@
     <string name="duplicate_reanalyze">Re-analyze</string>
     <string name="duplicate_results_summary">Found %1$d groups with %2$d potential duplicates</string>
     <string name="duplicate_results_filtered"> (filtered)</string>
+    <string name="duplicate_hidden_entries_excluded">Hidden entries are not included in Select All or bulk actions while filters are active. Clear the filters to include them.</string>
+    <string name="duplicate_hidden_entries_load_failed">Hidden entries could not be loaded, so Select All and bulk actions leave them out. Re-analyze to try again.</string>
+    <string name="duplicate_hidden_tail_capped">Some hidden entries in very large groups are over the selection limit, so Select All and bulk actions may miss them.</string>
     <string name="duplicate_urls_copied">%d URLs copied</string>
     <string name="duplicate_deleted_count">Deleted %d entries</string>
     <string name="duplicate_moved_count">Moved %d entries</string>
     <string name="duplicate_move_failed">Failed to move some entries to categories</string>
+    <string name="duplicate_delete_failed">Failed to delete some entries</string>
     <string name="duplicate_n_in_group">%d entries in this group</string>
     <string name="duplicate_select_group">Select Group</string>
     <string name="duplicate_original">ORIGINAL</string>
@@ -1237,10 +1244,6 @@
     <string name="pref_reset_settings">Reset settings to default</string>
     <string name="pref_reset_settings_confirm">Are you sure you want to reset all app settings to their default values? This will not delete your library data, downloads, or backups. The app will restart afterwards.</string>
     <string name="pref_reset_settings_action">Reset</string>
-    <string name="pref_normalize_urls">Normalize manga URLs</string>
-    <string name="pref_normalize_urls_subtitle">Removes trailing slashes from all manga URLs in database</string>
-    <string name="pref_remove_duplicate_urls">Remove duplicate URL entries</string>
-    <string name="pref_remove_duplicate_urls_subtitle">Unfavorite manga that would conflict after URL normalization</string>
     <string name="pref_db_statistics">Database statistics</string>
     <string name="pref_db_statistics_subtitle">Show detailed database size breakdown</string>
     <string name="pref_db_maintenance">Database maintenance</string>

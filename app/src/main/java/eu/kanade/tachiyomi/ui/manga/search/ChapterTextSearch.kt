@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.ui.manga.search
 
 import androidx.compose.runtime.Immutable
-import org.jsoup.Jsoup
+import eu.kanade.tachiyomi.util.chapter.HtmlTextScanner
 import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
 import kotlin.coroutines.cancellation.CancellationException
@@ -37,8 +37,12 @@ data class ChapterTextMatches(
 object ChapterTextSearch {
 
     const val SNIPPET_CONTEXT = 60
-    const val MAX_SNIPPETS_PER_CHAPTER = 3
+
+    const val COLLAPSED_SNIPPETS = 3
+    const val MAX_SNIPPETS_PER_CHAPTER = 10
     private const val MAX_SNIPPET_MATCH_LENGTH = 200
+    private const val CANCEL_CHECK_MATCHES = 256
+    private const val LITERAL_SPAN = 64 * 1024
     private const val WORD_CHAR = "[\\p{L}\\p{N}_]"
 
     /**
@@ -56,7 +60,63 @@ object ChapterTextSearch {
     /**
      * Reduces chapter HTML (or plain text) to whitespace-normalized visible text.
      */
-    fun toPlainText(content: String): String = Jsoup.parse(content).text()
+    fun toPlainText(content: String): String {
+        val out = StringBuilder(content.length)
+        var pendingSpace = false
+        HtmlTextScanner.scan(
+            content,
+            onChar = { char ->
+                if (char.isWhitespace() || Character.isSpaceChar(char)) {
+                    pendingSpace = out.isNotEmpty()
+                } else {
+                    if (pendingSpace) out.append(' ')
+                    pendingSpace = false
+                    out.append(char)
+                }
+            },
+            onBreak = { pendingSpace = out.isNotEmpty() },
+        )
+        return out.toString()
+    }
+
+    /** Plain query equivalent of [findMatches] without the regex engine. */
+    fun findLiteralMatches(
+        text: String,
+        query: String,
+        ignoreCase: Boolean,
+        maxSnippets: Int = MAX_SNIPPETS_PER_CHAPTER,
+        isActive: () -> Boolean = { true },
+    ): ChapterTextMatches {
+        if (text.isEmpty() || query.isEmpty()) return ChapterTextMatches(0, emptyList())
+        var count = 0
+        val snippets = mutableListOf<ChapterSearchSnippet>()
+        // Scanned in spans with a cancellation check between them, so a long scan without matches still
+        // stops. Each span is copied once and every match starting in it is taken from that copy; the copy
+        // reaches query.length - 1 past the span so a match across the boundary is found.
+        var spanStart = 0
+        var nextFree = 0
+        while (true) {
+            val spanEnd = minOf(text.length, spanStart + LITERAL_SPAN + query.length - 1)
+            val last = spanEnd == text.length
+            val span = if (spanStart == 0 && last) text else text.substring(spanStart, spanEnd)
+            var from = (nextFree - spanStart).coerceAtLeast(0)
+            while (true) {
+                val hit = span.indexOf(query, from, ignoreCase)
+                // A match starting past the span belongs to the next one.
+                if (hit < 0 || (!last && hit >= LITERAL_SPAN)) break
+                val at = spanStart + hit
+                count++
+                if (count % CANCEL_CHECK_MATCHES == 0 && !isActive()) throw CancellationException("Search cancelled")
+                if (snippets.size < maxSnippets) snippets += snippetFor(text, at, at + query.length)
+                nextFree = at + query.length
+                from = hit + query.length
+            }
+            if (last) break
+            if (!isActive()) throw CancellationException("Search cancelled")
+            spanStart += LITERAL_SPAN
+        }
+        return ChapterTextMatches(count, snippets)
+    }
 
     /**
      * Counts every non-empty match of [regex] in [text] and keeps excerpts for the first few.
