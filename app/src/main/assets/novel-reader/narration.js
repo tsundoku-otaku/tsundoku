@@ -41,8 +41,12 @@
         if (state.style && state.style.isConnected) return;
         var style = document.createElement('style');
         state.style = style;
+        // The highlight is also painted as the only image layer, so an opaque book
+        // background-image cannot cover it.
+        var color = 'var(--td-tts-highlight-bg,rgba(255,213,79,0.35))';
         style.textContent = '.' + MARK + '.' + FALLBACK +
-            '{background-color:var(--td-tts-highlight-bg,rgba(255,213,79,0.35))!important;border-radius:2px;}';
+            '{background-color:' + color + '!important;' +
+            'background-image:linear-gradient(' + color + ',' + color + ')!important;border-radius:2px;}';
         (document.head || document.documentElement).appendChild(style);
     }
 
