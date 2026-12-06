@@ -4506,9 +4506,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapter_number.toDouble())
     }
 
-    /**
-     * Clear text selection in the WebView
-     */
     override fun quoteSelectionText(): String? = pendingSelectedText ?: getSelectedText()
 
     override fun quoteSelectionParagraphIndex(): Int? = pendingParagraphIndex
@@ -4519,6 +4516,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         pendingParagraphIndex = null
     }
 
+    /** Clears the text selection in the WebView. */
     fun clearTextSelection() {
         evaluateJavascriptSafe(
             """

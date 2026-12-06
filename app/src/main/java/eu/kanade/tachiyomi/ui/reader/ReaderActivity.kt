@@ -1210,7 +1210,7 @@ class ReaderActivity : BaseActivity() {
                     }
                 },
 
-                isWebView = (state.viewer as? NovelReaderViewer)?.supportsEditMode == true,
+                supportsEditMode = (state.viewer as? NovelReaderViewer)?.supportsEditMode == true,
                 bottomBarItems = bottomBarItems,
                 onQuotes = ::onQuotesClicked,
                 onFind = ::onFindInChapterClicked,
