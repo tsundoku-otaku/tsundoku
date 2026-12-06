@@ -515,8 +515,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     //   ERROR         error placeholder committed; body counts as ready but has no DOM to append onto
     private enum class DocState { LOADING, LOADING_REAL, READY, ERROR }
 
-    /** Emits when edit mode ends without the user leaving it, e.g. the chapter failed to load. */
-    val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    override val supportsEditMode: Boolean get() = true
+
+    // restoreScrollPosition() pushes the new chapter's progress as soon as its document loads.
+    override val reportsChapterProgressOnLoad: Boolean get() = true
     private var docState = DocState.LOADING
 
     // Real content or an error placeholder is committed. Error counts as ready so a failed load
@@ -2463,7 +2467,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         )
     }
 
-    fun onMenuVisibilityChanged(visible: Boolean) {
+    override fun onMenuVisibilityChanged(visible: Boolean) {
         dispatchTsundokuEvent(
             NovelWebViewChapterMeta.EVENT_MENU_VISIBILITY,
             "t.runtime.${NovelWebViewChapterMeta.TSUNDOKU_MENU_VISIBLE_KEY} = $visible; " +
@@ -2472,7 +2476,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         )
     }
 
-    fun onChapterNavigate(direction: String) {
+    override fun onChapterNavigate(direction: String) {
         dispatchTsundokuEvent(
             NovelWebViewChapterMeta.EVENT_CHAPTER_NAVIGATE,
             "",
@@ -2499,8 +2503,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         )
     }
 
-    /** Called from ReaderActivity when the menu or reader-chrome insets change. */
-    fun onReaderChromeChanged(menuVisible: Boolean, safeTopDp: Float, safeBottomDp: Float) {
+    override fun onReaderChromeChanged(menuVisible: Boolean, safeTopDp: Float, safeBottomDp: Float) {
         chromeSafeTopDp = safeTopDp
         chromeSafeBottomDp = safeBottomDp
         pushReaderChrome()
@@ -2818,7 +2821,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         imm?.hideSoftInputFromWindow(webView.windowToken, 0)
     }
 
-    fun toggleEditMode(isEditing: Boolean, save: Boolean = true): Boolean {
+    override fun toggleEditMode(isEditing: Boolean, save: Boolean): Boolean {
         val blockedReason = when {
             !isEditing -> null
             docState == DocState.ERROR -> TDMR.strings.error_cant_edit_error_page
@@ -3759,15 +3762,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         evaluateJavascriptSafe("window.scrollBy(0, $sign(window.innerHeight * $fraction));")
     }
 
-    /** True when this viewer's page-turn calls (tap zones, volume keys, bottom-bar arrows) should
-     * turn a page instead of scrolling/changing chapter. Used by ReaderActivity to route the
-     * bottom-bar prev/next chapter arrows through the same page-turn call when active. */
-    fun isPagedModeActive(): Boolean = preferences.novelPagedMode.get()
+    override fun isPagedModeActive(): Boolean = preferences.novelPagedMode.get()
 
-    /** Turns one page forward/back; called by the bottom-bar prev/next arrows when paged mode is
-     * active. Overflow past the first/last page is handled inside paged-reader.js as a chapter
-     * switch, same as tap zones/volume keys. */
-    fun turnPage(forward: Boolean) = pageScrollBy(if (forward) 1 else -1)
+    // Overflow past the first or last page is a chapter switch inside paged-reader.js.
+    override fun turnPage(forward: Boolean) = pageScrollBy(if (forward) 1 else -1)
 
     private var lastPreloadRequestedNextChapterId: Long? = null
     private var lastPreloadRequestedPrevChapterId: Long? = null

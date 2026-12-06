@@ -337,8 +337,7 @@ class ReaderActivity : BaseActivity() {
                 // Paged mode always does a full loadAdjacent switch, never an inline append, so
                 // it needs this indicator even with infinite scroll on.
                 val infiniteScrollEnabled = readerPreferences.novelInfiniteScroll.get()
-                val isPagedMode = readerPreferences.novelPagedMode.get() &&
-                    viewModel.state.value.viewer is NovelWebViewViewer
+                val isPagedMode = (viewModel.state.value.viewer as? NovelReaderViewer)?.isPagedModeActive() == true
                 if (infiniteScrollEnabled && !isPagedMode) {
                     return@onEach
                 }
@@ -488,10 +487,10 @@ class ReaderActivity : BaseActivity() {
         val menuBottomBarPx = remember { mutableIntStateOf(0) }
         val onTopBarHeight = remember { { px: Int -> menuTopBarPx.intValue = px } }
         val onBottomBarHeight = remember { { px: Int -> menuBottomBarPx.intValue = px } }
-        val webViewer = state.viewer as? NovelWebViewViewer
+        val chromeViewer = state.viewer as? NovelReaderViewer
         val menuVisible = state.menuVisible
-        LaunchedEffect(webViewer, menuVisible, density) {
-            val viewer = webViewer ?: return@LaunchedEffect
+        LaunchedEffect(chromeViewer, menuVisible, density) {
+            val viewer = chromeViewer ?: return@LaunchedEffect
             snapshotFlow {
                 with(density) { menuTopBarPx.intValue.toDp().value to menuBottomBarPx.intValue.toDp().value }
             }
@@ -1068,9 +1067,9 @@ class ReaderActivity : BaseActivity() {
             var showBottomBarEditor by remember { mutableStateOf(false) }
             var showEditSaveDialog by remember { mutableStateOf(false) }
             var isEditing by remember { mutableStateOf(false) }
-            val novelWebViewer = state.viewer as? NovelWebViewViewer
-            LaunchedEffect(novelWebViewer) {
-                novelWebViewer?.editModeEnded?.collect {
+            val novelViewer = state.viewer as? NovelReaderViewer
+            LaunchedEffect(novelViewer) {
+                novelViewer?.editModeEnded?.collect {
                     isEditing = false
                     showEditSaveDialog = false
                 }
@@ -1111,35 +1110,7 @@ class ReaderActivity : BaseActivity() {
                     }
                 },
 
-                onNextChapter = {
-                    val viewer = viewModel.state.value.viewer
-                    when {
-                        viewer is NovelWebViewViewer && viewer.isPagedModeActive() -> {
-                            // Paged mode: the bottom-bar arrows turn a page, same as tap zones/volume
-                            // keys; paged-reader.js itself handles overflow past the last page as a
-                            // chapter switch, so this never needs to fall through to loadNextChapter().
-                            viewer.turnPage(forward = true)
-                        }
-                        viewer is NovelWebViewViewer -> {
-                            // No poll-after-delay needed here: restoreScrollPosition() already pushes
-                            // the new chapter's progress via onNovelProgressChanged the moment its
-                            // document finishes loading, regardless of how long that takes - a fixed
-                            // delay here could only either duplicate that (harmless) or fire first and
-                            // re-apply a stale value from the outgoing chapter (a real, if brief, wrong
-                            // slider read).
-                            loadNextChapter()
-                        }
-                        else -> {
-                            loadNextChapter()
-                            // Sync slider after navigation
-                            lifecycleScope.launch {
-                                delay(100)
-                                val progress = (viewModel.state.value.viewer as? NovelViewer)?.getProgressPercent() ?: 0
-                                viewModel.updateNovelProgressPercent(progress)
-                            }
-                        }
-                    }
-                },
+                onNextChapter = { navigateNovelChapter(forward = true) },
                 // In paged mode the arrows turn a page first, only falling through to a chapter
                 // change once the current chapter's last/first page is reached - so they must stay
                 // enabled while pages remain, even with no next/previous chapter to fall through to.
@@ -1154,28 +1125,7 @@ class ReaderActivity : BaseActivity() {
                                     effectivePagedPageIndex(state) < effectivePagedPageCount(state) - 1
                                 )
                         ),
-                onPreviousChapter = {
-                    val viewer = viewModel.state.value.viewer
-                    when {
-                        viewer is NovelWebViewViewer && viewer.isPagedModeActive() -> {
-                            viewer.turnPage(forward = false)
-                        }
-                        viewer is NovelWebViewViewer -> {
-                            // See onNextChapter above: restoreScrollPosition() already syncs the
-                            // slider eagerly, no delay-then-poll needed.
-                            loadPreviousChapter()
-                        }
-                        else -> {
-                            loadPreviousChapter()
-                            // Sync slider after navigation
-                            lifecycleScope.launch {
-                                delay(100)
-                                val progress = (viewModel.state.value.viewer as? NovelViewer)?.getProgressPercent() ?: 0
-                                viewModel.updateNovelProgressPercent(progress)
-                            }
-                        }
-                    }
-                },
+                onPreviousChapter = { navigateNovelChapter(forward = false) },
                 enabledPrevious = state.viewerChapters?.prevChapter != null ||
                     (
                         isPagedActive(state) &&
@@ -1190,7 +1140,7 @@ class ReaderActivity : BaseActivity() {
                 onScrollToTop = onScrollToTop,
                 isAutoScrolling = isAutoScrolling,
                 onToggleAutoScroll = onToggleAutoScroll,
-                hideAutoScroll = state.viewer is NovelWebViewViewer && novelPagedModeState,
+                hideAutoScroll = novelPagedModeState && isPagedActive(state),
                 isTranslating = state.isTranslating,
                 onToggleTranslation = viewModel::toggleTranslation,
                 onLongPressTranslation = viewModel::openTranslationLanguageDialog,
@@ -1253,14 +1203,14 @@ class ReaderActivity : BaseActivity() {
                             showEditSaveDialog = true
                         } else {
                             isEditing = false
-                            (viewer as? NovelWebViewViewer)?.toggleEditMode(isEditing = false, save = false)
+                            (viewer as? NovelReaderViewer)?.toggleEditMode(isEditing = false, save = false)
                         }
-                    } else if (viewer is NovelWebViewViewer) {
+                    } else if (viewer is NovelReaderViewer) {
                         isEditing = viewer.toggleEditMode(true)
                     }
                 },
 
-                isWebView = state.viewer is NovelWebViewViewer,
+                isWebView = (state.viewer as? NovelReaderViewer)?.supportsEditMode == true,
                 bottomBarItems = bottomBarItems,
                 onQuotes = ::onQuotesClicked,
                 onFind = ::onFindInChapterClicked,
@@ -1294,7 +1244,7 @@ class ReaderActivity : BaseActivity() {
                         androidx.compose.material3.TextButton(onClick = {
                             showEditSaveDialog = false
                             isEditing = false
-                            (state.viewer as? NovelWebViewViewer)?.toggleEditMode(isEditing = false, save = true)
+                            (state.viewer as? NovelReaderViewer)?.toggleEditMode(isEditing = false, save = true)
                         }) {
                             Text(tachiyomi.presentation.core.i18n.stringResource(MR.strings.action_save))
                         }
@@ -1303,7 +1253,7 @@ class ReaderActivity : BaseActivity() {
                         androidx.compose.material3.TextButton(onClick = {
                             showEditSaveDialog = false
                             isEditing = false
-                            (state.viewer as? NovelWebViewViewer)?.toggleEditMode(isEditing = false, save = false)
+                            (state.viewer as? NovelReaderViewer)?.toggleEditMode(isEditing = false, save = false)
                         }) {
                             Text(
                                 tachiyomi.presentation.core.i18n.stringResource(
@@ -1439,7 +1389,7 @@ class ReaderActivity : BaseActivity() {
         } else if (readerPreferences.fullscreen.get()) {
             windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
         }
-        (viewModel.state.value.viewer as? NovelWebViewViewer)?.onMenuVisibilityChanged(visible)
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.onMenuVisibilityChanged(visible)
     }
 
     private fun startBackgroundTtsIfEnabled() {
@@ -1777,7 +1727,7 @@ class ReaderActivity : BaseActivity() {
             if (fromHandoff && endedChapterId != null && currentId != endedChapterId) return@launch
             resetNovelPageInfoIfPaged()
             if (!viewModel.loadNextChapter()) return@launch
-            (viewModel.state.value.viewer as? NovelWebViewViewer)?.onChapterNavigate("next")
+            (viewModel.state.value.viewer as? NovelReaderViewer)?.onChapterNavigate("next")
             // Only reset to page 0 if NOT using infinite scroll for novel viewers
             val isNovelViewer = viewModel.state.value.viewer is NovelReaderViewer
             val infiniteScrollEnabled = readerPreferences.novelInfiniteScroll.get()
@@ -1816,7 +1766,7 @@ class ReaderActivity : BaseActivity() {
             }
             resetNovelPageInfoIfPaged()
             if (!viewModel.loadPreviousChapter()) return@launch
-            (viewModel.state.value.viewer as? NovelWebViewViewer)?.onChapterNavigate("prev")
+            (viewModel.state.value.viewer as? NovelReaderViewer)?.onChapterNavigate("prev")
             // Only reset to page 0 if NOT using infinite scroll for novel viewers
             val isNovelViewer = viewModel.state.value.viewer is NovelReaderViewer
             val infiniteScrollEnabled = readerPreferences.novelInfiniteScroll.get()
@@ -1865,12 +1815,34 @@ class ReaderActivity : BaseActivity() {
         viewModel.updateNovelPageInfo(pageIndex, pageCount)
     }
 
+    /**
+     * The bottom-bar chapter arrows. In paged mode they turn a page, as tap zones and volume keys do;
+     * paged-reader.js turns past the last or first page into a chapter switch.
+     */
+    private fun navigateNovelChapter(forward: Boolean) {
+        val viewer = viewModel.state.value.viewer as? NovelReaderViewer
+        if (viewer?.isPagedModeActive() == true) {
+            viewer.turnPage(forward)
+            return
+        }
+        if (forward) loadNextChapter() else loadPreviousChapter()
+        // A viewer that reports the new chapter's progress itself must not be polled: a fixed delay
+        // could fire before its chapter loads and put the outgoing chapter's progress on the slider.
+        if (viewer?.reportsChapterProgressOnLoad != true) {
+            lifecycleScope.launch {
+                delay(100)
+                val progress = (viewModel.state.value.viewer as? NovelReaderViewer)?.getProgressPercent() ?: 0
+                viewModel.updateNovelProgressPercent(progress)
+            }
+        }
+    }
+
     // Guards against novelPageIndex/novelPageCount left over from a previous webview+paged
     // session - the viewer never resets that state on its own (paged-reader.js just stops
     // calling onPageInfoChanged when disabled/torn down), so it's only trustworthy while the
     // ACTIVE viewer is actually paged.
     private fun isPagedActive(state: ReaderViewModel.State) =
-        (state.viewer as? NovelWebViewViewer)?.isPagedModeActive() == true
+        (state.viewer as? NovelReaderViewer)?.isPagedModeActive() == true
     private fun effectivePagedPageIndex(state: ReaderViewModel.State) =
         if (isPagedActive(state)) state.novelPageIndex else 0
     private fun effectivePagedPageCount(state: ReaderViewModel.State) =

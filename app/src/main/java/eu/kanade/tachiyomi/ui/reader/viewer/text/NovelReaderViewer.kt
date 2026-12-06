@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text
 
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** What the reader screen asks of a novel viewer, whichever renderer backs it. */
 interface NovelReaderViewer : Viewer {
@@ -50,4 +52,31 @@ interface NovelReaderViewer : Viewer {
 
     /** Switches between TTS and narration, returning whether narration is now preferred. */
     fun toggleNarrationMode(): Boolean
+
+    // Features only some renderers have. The defaults describe a viewer without them.
+
+    /** Whether page-turn input (tap zones, volume keys, bottom-bar arrows) turns a page. */
+    fun isPagedModeActive(): Boolean = false
+
+    /** Turns one page; past the first or last page the viewer changes chapter itself. */
+    fun turnPage(forward: Boolean) {}
+
+    /** Whether the viewer reports a newly loaded chapter's progress itself, so the screen need not poll it. */
+    val reportsChapterProgressOnLoad: Boolean get() = false
+
+    /** A chapter change the reader screen started, [direction] being "next" or "prev". */
+    fun onChapterNavigate(direction: String) {}
+
+    fun onMenuVisibilityChanged(visible: Boolean) {}
+
+    /** The reader's menu visibility and the space its bars take, in dp. */
+    fun onReaderChromeChanged(menuVisible: Boolean, safeTopDp: Float, safeBottomDp: Float) {}
+
+    val supportsEditMode: Boolean get() = false
+
+    /** Emits when edit mode ends without the user leaving it, e.g. the chapter failed to load. */
+    val editModeEnded: Flow<Unit> get() = emptyFlow()
+
+    /** Enters or leaves edit mode, saving the edits on leaving when [save]; returns whether edit mode is now on. */
+    fun toggleEditMode(isEditing: Boolean, save: Boolean = true): Boolean = false
 }
