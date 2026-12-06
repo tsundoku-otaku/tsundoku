@@ -46,11 +46,9 @@
         (document.head || document.documentElement).appendChild(style);
     }
 
-    function hasBackground(el) {
+    function background(el) {
         var cs = getComputedStyle(el);
-        var bg = cs.backgroundColor;
-        var clearBg = !bg || bg === 'transparent' || /^rgba\(.*,\s*0\)$/.test(bg);
-        return !clearBg || (cs.backgroundImage && cs.backgroundImage !== 'none');
+        return cs.backgroundColor + '|' + cs.backgroundImage;
     }
 
     function clear() {
@@ -83,10 +81,16 @@
             var el = id ? find(id, chapterId) : chapterRoot(chapterId);
             if (!el) return;
             ensureStyle();
-            var added = [cls, MARK].filter(function (c) { return !el.classList.contains(c); });
-            for (var i = 0; i < added.length; i++) el.classList.add(added[i]);
-            // A book's rule for its narration class wins; ordinary paragraph rules must not hide the mark.
-            if (!hasBackground(el) && !el.classList.contains(FALLBACK)) {
+            // MARK goes first: the reader theme lifts its paragraph override under it, which is not the book's mark.
+            var added = [MARK, cls].filter(function (c) { return !el.classList.contains(c); });
+            var before = null;
+            for (var i = 0; i < added.length; i++) {
+                if (added[i] === cls) before = background(el);
+                el.classList.add(added[i]);
+            }
+            // A book rule that styles its narration class wins; when the class changes nothing, the
+            // paragraph's own background (or none) would hide the mark, so the reader's highlight applies.
+            if ((before === null || background(el) === before) && !el.classList.contains(FALLBACK)) {
                 el.classList.add(FALLBACK);
                 added.push(FALLBACK);
             }

@@ -29,7 +29,7 @@ internal class TextViewNarration(
         fun locate(chapterId: Long, texts: List<String?>): List<IntRange?>?
         fun highlight(chapterId: Long, range: IntRange)
         fun clearHighlight()
-        fun onParReached(chapterId: Long, parIndex: Int, range: IntRange)
+        fun onParReached(chapterId: Long, range: IntRange)
         fun textLength(chapterId: Long): Int?
         fun onChapterEnded(chapterId: Long)
         fun onSessionChanged()
@@ -109,7 +109,7 @@ internal class TextViewNarration(
     /** Starts narrating [chapterId], from the par at or after [startOffset] in the rendered text when given. */
     fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null, keepPause: Boolean = false) {
         val token = ++playToken
-        if (chapterId != boundChapterId) seekTarget = null
+        if (chapterId != boundChapterId) seekChapter = null
         requestedChapterId = chapterId
         requestedOffset = startOffset
         val bound = controller
@@ -193,7 +193,7 @@ internal class TextViewNarration(
         playToken++
         pausedBeforeLoad = false
         switching = false
-        seekTarget = null
+        seekChapter = null
         controller?.cancelLoad()
         controller?.pause()
         endSession()
@@ -208,7 +208,12 @@ internal class TextViewNarration(
     fun step(delta: Int) {
         if (switching) return
         val bound = controller ?: return
-        seekWith(bound) { bound.step(delta) }
+        seekWith(bound) {
+            val before = bound.effectivePar
+            bound.step(delta)
+            // A step with nowhere to go is not a seek.
+            bound.effectivePar != before
+        }
     }
 
     fun seekToIndex(index: Int) {
@@ -217,29 +222,36 @@ internal class TextViewNarration(
         seekWith(bound) { bound.seekToPar(index) }
     }
 
-    // The checkpoint of this chapter and par, produced by an explicit seek, may move far back.
-    private var seekTarget: Pair<Long, Int>? = null
+    // The chapter whose next checkpoint follows an explicit seek, which may move far back.
+    private var seekChapter: Long? = null
     private var seeking = false
     private var publishedDuringSeek = false
 
-    private inline fun seekWith(bound: NarrationController, seek: () -> Unit) {
-        val before = bound.effectivePar
-        seekTarget = null
+    private inline fun seekWith(bound: NarrationController, seek: () -> Boolean) {
+        val chapterId = boundChapterId ?: return
+        val previous = seekChapter
+        // Granted before the seek, since an accepted seek publishes its par, and its checkpoint, synchronously.
+        seekChapter = chapterId
         publishedDuringSeek = false
         seeking = true
-        try {
+        val accepted = try {
             seek()
         } finally {
             seeking = false
         }
-        // A player still loading publishes the target later; a step with nowhere to go grants nothing.
-        val after = bound.effectivePar
-        if (!publishedDuringSeek && after >= 0 && after != before) seekTarget = boundChapterId?.let { it to after }
+        when {
+            // A rejected seek or a boundary step keeps whatever allowance was already pending.
+            !accepted -> seekChapter = previous
+            // A seek to the par already shown publishes nothing, so its checkpoint is requested here.
+            !publishedDuringSeek -> bound.republishPar()
+        }
     }
 
-    /** True once for the checkpoint an explicit seek produced, which is saved even when it moves far back. */
-    fun takeUserSeek(chapterId: Long, par: Int): Boolean =
-        (seekTarget == (chapterId to par)).also { if (it) seekTarget = null }
+    /**
+     * True once for the first checkpoint of [chapterId] saved after an explicit seek, which may move far back.
+     * Playback can pass the seek target before its par is located, so any par of that chapter consumes it.
+     */
+    fun takeUserSeek(chapterId: Long): Boolean = (seekChapter == chapterId).also { if (it) seekChapter = null }
 
     fun release() {
         releaseController()
@@ -251,7 +263,7 @@ internal class TextViewNarration(
         controller?.release()
         controller = null
         boundChapterId = null
-        seekTarget = null
+        seekChapter = null
         parRanges = null
         playing = false
     }
@@ -312,14 +324,11 @@ internal class TextViewNarration(
         override fun onParChanged(parIndex: Int, par: Par) {
             if (!sessionActive || switching) return
             val chapterId = boundChapterId ?: return
-            if (seeking) {
-                publishedDuringSeek = true
-                seekTarget = chapterId to parIndex
-            }
+            if (seeking) publishedDuringSeek = true
             val range = ranges()?.getOrNull(parIndex)
             if (range != null) {
                 host.highlight(chapterId, range)
-                host.onParReached(chapterId, parIndex, range)
+                host.onParReached(chapterId, range)
             } else {
                 host.clearHighlight()
             }

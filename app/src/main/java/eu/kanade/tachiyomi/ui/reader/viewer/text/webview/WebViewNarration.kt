@@ -63,8 +63,10 @@ internal class WebViewNarration(
 
     val useNarration: Boolean get() = available && preferences.novelNarrationPreferred.get()
 
-    // Buffering and a pending lookup are not a pause, so this follows what the user asked for.
-    val paused: Boolean get() = sessionActive && !(controller?.wantsToPlay ?: wantsToPlay)
+    // Buffering and a pending lookup are not a pause, so this follows what the user asked for. During an armed
+    // handoff the bound controller may be the finished chapter's idle one, so the saved intent answers instead.
+    val paused: Boolean
+        get() = sessionActive && !(controller?.takeUnless { autoPlayOnReady }?.wantsToPlay ?: wantsToPlay)
 
     /** Fragment ids of the loaded overlay in reading order. */
     val fragmentIds: List<String> get() = pars.map { it.fragmentId }.filter { it.isNotEmpty() }.distinct()
@@ -281,7 +283,8 @@ internal class WebViewNarration(
 
     fun resume() {
         wantsToPlay = true
-        controller?.play()
+        // An armed handoff resumes in the next chapter once it is ready, not in the finished one.
+        if (!autoPlayOnReady) controller?.play()
         onSessionChanged()
     }
 

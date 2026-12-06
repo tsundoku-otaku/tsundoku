@@ -1297,13 +1297,13 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             override fun textLength(chapterId: Long): Int? =
                 loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId }?.block?.fullText?.length
 
-            override fun onParReached(chapterId: Long, parIndex: Int, range: IntRange) {
+            override fun onParReached(chapterId: Long, range: IntRange) {
                 val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return
                 val length = loaded.block.fullText?.length?.takeIf { it > 0 } ?: return
                 val page = loaded.chapter.pages?.firstOrNull() ?: return
                 val percent = scrollProgressOfOffset(loaded, range.first)?.let(NovelProgress::progressToPercent)
                     ?: (range.first * 100 / length)
-                val allowance = if (narration.takeUserSeek(chapterId, parIndex)) 100 else 10
+                val allowance = if (narration.takeUserSeek(chapterId)) 100 else 10
                 activity.saveNovelProgress(page, percent.coerceIn(0, 100), allowance)
             }
 
