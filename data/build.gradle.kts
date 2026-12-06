@@ -45,5 +45,6 @@ dependencies {
 
     testImplementation(libs.bundles.test)
     testImplementation(libs.sqlite.jdbc)
+    testImplementation(libs.sqldelight.sqliteDriver)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

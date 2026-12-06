@@ -173,7 +173,9 @@ class MangaRepositoryImpl(
     override suspend fun setPinned(ids: List<Long>, pinned: Boolean) {
         if (ids.isEmpty()) return
         database.transaction {
-            ids.chunked(SQLITE_VARIABLE_LIMIT).forEach { database.mangasQueries.setPinnedForIds(pinned, it) }
+            ids.chunked(SQLITE_VARIABLE_LIMIT).forEach {
+                if (pinned) database.mangasQueries.pinForIds(it) else database.mangasQueries.unpinForIds(it)
+            }
         }
         invalidateLibraryCacheInternal()
     }

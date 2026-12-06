@@ -112,8 +112,13 @@ UPDATE mangas SET description = '', genre = '' WHERE _id IN :ids;
 clearThumbnailsForIds:
 UPDATE mangas SET thumbnail_url = '', cover_last_modified = :coverLastModified WHERE _id IN :ids;
 
-setPinnedForIds:
-UPDATE mangas SET is_pinned = :isPinned WHERE _id IN :ids;
+-- Only entries still in the library can be pinned: the check and the write are one statement, so an
+-- entry unfavorited while a pin write was queued is not left pinned.
+pinForIds:
+UPDATE mangas SET is_pinned = 1 WHERE _id IN :ids AND favorite = 1;
+
+unpinForIds:
+UPDATE mangas SET is_pinned = 0 WHERE _id IN :ids;
 
 setIsSyncingForIds:
 UPDATE mangas SET is_syncing = :value WHERE _id IN :ids;
