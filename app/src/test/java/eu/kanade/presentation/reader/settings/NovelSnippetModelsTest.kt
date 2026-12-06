@@ -142,4 +142,19 @@ class NovelSnippetModelsTest {
         assertEquals(listOf("c", "a", "b"), categories.moveCategoryToEdge("c", true).map { it.id })
         assertEquals(listOf("b", "c", "a"), categories.moveCategoryToEdge("a", false).map { it.id })
     }
+
+    @Test
+    fun `decodeCategoriesOrNull reports a corrupt list instead of an empty one`() {
+        assertNull(decodeCategoriesOrNull("{not json"))
+        assertEquals(emptyList<SnippetCategory>(), decodeCategoriesOrNull(""))
+        assertEquals(listOf("x"), decodeCategoriesOrNull("""[{"id":"x","name":"n"}]""")?.map { it.id })
+    }
+
+    @Test
+    fun `duplicate legacy snippets get distinct ids`() {
+        val json = """[{"title":"t","code":"c"},{"title":"t","code":"c"},{"title":"u","code":"c"}]"""
+        val snippets = decodeSnippetsOrNull(json)!!
+        assertEquals(3, snippets.map { it.id }.toSet().size)
+        assertEquals(CodeSnippet(title = "t", code = "c").id, snippets[0].id)
+    }
 }

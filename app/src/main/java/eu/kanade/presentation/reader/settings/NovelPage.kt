@@ -942,7 +942,8 @@ private fun SnippetSection(
     val categoriesJson by categoriesPref.collectAsState()
     val decoded = remember(snippetsJson) { decodeSnippetsOrNull(snippetsJson) }
     val snippets = decoded.orEmpty()
-    val categories = remember(categoriesJson) { decodeCategoriesOrEmpty(categoriesJson) }
+    val decodedCategories = remember(categoriesJson) { decodeCategoriesOrNull(categoriesJson) }
+    val categories = decodedCategories.orEmpty()
 
     var showDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CodeSnippet?>(null) }
@@ -986,7 +987,7 @@ private fun SnippetSection(
         emptyText = stringResource(TDMR.strings.novel_no_snippets),
         addContentDescription = stringResource(TDMR.strings.novel_add_snippet),
         deleteConfirmText = stringResource(TDMR.strings.novel_delete_snippet_confirm),
-        loadFailed = decoded == null,
+        loadFailed = decoded == null || decodedCategories == null,
         actions = actions,
     )
 
@@ -1148,7 +1149,8 @@ private fun RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
     val categoriesJson by categoriesPref.collectAsState()
     val decoded = remember(rulesJson) { decodeRegexRulesOrNull(rulesJson) }
     val rules = decoded.orEmpty()
-    val categories = remember(categoriesJson) { decodeCategoriesOrEmpty(categoriesJson) }
+    val decodedCategories = remember(categoriesJson) { decodeCategoriesOrNull(categoriesJson) }
+    val categories = decodedCategories.orEmpty()
 
     var showDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<RegexReplacement?>(null) }
@@ -1209,7 +1211,7 @@ private fun RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
         emptyText = stringResource(TDMR.strings.novel_no_rules),
         addContentDescription = stringResource(TDMR.strings.novel_add_rule),
         deleteConfirmText = stringResource(TDMR.strings.novel_delete_rule_confirm),
-        loadFailed = decoded == null,
+        loadFailed = decoded == null || decodedCategories == null,
         actions = actions,
     )
 

@@ -57,9 +57,21 @@ fun decodeCategoriesOrEmpty(json: String): List<SnippetCategory> = try {
     emptyList()
 }
 
-fun decodeSnippetsOrNull(json: String): List<CodeSnippet>? = decodeListOrNull(json)
+// Null when the saved list can't be parsed, so the settings UI can refuse to save over it.
+fun decodeCategoriesOrNull(json: String): List<SnippetCategory>? = decodeListOrNull(json)
 
-fun decodeRegexRulesOrNull(json: String): List<RegexReplacement>? = decodeListOrNull(json)
+fun decodeSnippetsOrNull(json: String): List<CodeSnippet>? =
+    decodeListOrNull<CodeSnippet>(json)?.withUniqueIds({ it.id }) { snippet, id -> snippet.copy(id = id) }
+
+fun decodeRegexRulesOrNull(json: String): List<RegexReplacement>? =
+    decodeListOrNull<RegexReplacement>(json)?.withUniqueIds({ it.id }) { rule, id -> rule.copy(id = id) }
+
+// Older snippets get their id from title and code, so saved duplicates share one. Actions find
+// items by id, so every repeat gets a fresh one.
+internal fun <T> List<T>.withUniqueIds(idOf: (T) -> String, withId: (T, String) -> T): List<T> {
+    val seen = HashSet<String>()
+    return map { if (seen.add(idOf(it))) it else withId(it, java.util.UUID.randomUUID().toString()) }
+}
 
 private inline fun <reified T> decodeListOrNull(json: String): List<T>? {
     if (json.isBlank()) return emptyList()
