@@ -357,7 +357,7 @@ internal object NovelWebViewChapterMeta {
                     set: function(key, value) {
                         on('set');
                         if (Android.storageSet(String(key), String(value))) return;
-                        throw new Error('Tsundoku.storage.set: invalid key, value over 256 KB or too many keys');
+                        throw new Error('Tsundoku.storage.set: invalid key, value over 64 KB or storage full (5 MB)');
                     },
                     remove: function(key) { on('remove'); Android.storageRemove(String(key)); },
                     keys: function() { on('keys'); return JSON.parse(Android.storageKeys()); },
@@ -365,7 +365,7 @@ internal object NovelWebViewChapterMeta {
                         on('setAsset');
                         var url = Android.storageSetAsset(String(key), String(dataUrl));
                         if (url != null) return url;
-                        throw new Error('Tsundoku.storage.setAsset: invalid key, data: URL over 20 MB or quota full');
+                        throw new Error('Tsundoku.storage.setAsset: invalid key, file over 2 MB or asset storage full (20 MB)');
                     },
                     assetUrl: function(key) { on('assetUrl'); var v = Android.storageAssetUrl(String(key)); return v == null ? null : v; },
                     removeAsset: function(key) { on('removeAsset'); Android.storageRemoveAsset(String(key)); },

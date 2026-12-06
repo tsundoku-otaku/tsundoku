@@ -18,8 +18,11 @@ class NovelWebViewStorageTest {
     @TempDir
     lateinit var tempDir: File
 
-    private fun storage(prefs: SharedPreferences = FakePrefs(), maxTotalAssetBytes: Long = 1024L * 1024) =
-        NovelWebViewStorage(prefs, File(tempDir, "assets"), maxTotalAssetBytes)
+    private fun storage(
+        prefs: SharedPreferences = FakePrefs(),
+        maxTotalAssetBytes: Long = 1024L * 1024,
+        maxTotalValueChars: Long = NovelWebViewStorage.MAX_TOTAL_VALUE_CHARS,
+    ) = NovelWebViewStorage(prefs, File(tempDir, "assets"), maxTotalAssetBytes, maxTotalValueChars)
 
     @Test
     fun `values round-trip and are shared through the same prefs`() {
@@ -48,13 +51,14 @@ class NovelWebViewStorageTest {
     }
 
     @Test
-    fun `rejects over-long keys and new keys past the count cap`() {
-        val s = storage()
+    fun `rejects over-long keys and writes past the total size cap`() {
+        val s = storage(maxTotalValueChars = 20)
         assertFalse(s.set("k".repeat(NovelWebViewStorage.MAX_KEY_CHARS + 1), "x"))
-        repeat(NovelWebViewStorage.MAX_KEYS) { assertTrue(s.set("key$it", "x")) }
-        assertFalse(s.set("overflow", "x"))
-        assertTrue(s.set("key0", "updated"))
-        assertEquals("updated", s.get("key0"))
+        assertTrue(s.set("a", "123456789"))
+        assertFalse(s.set("b", "1234567890"))
+        assertTrue(s.set("a", "1234567890123456789"))
+        assertFalse(s.set("a", "12345678901234567890"))
+        assertEquals("1234567890123456789", s.get("a"))
     }
 
     @Test

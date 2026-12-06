@@ -16,6 +16,7 @@ internal class NovelWebViewStorage(
     private val prefs: SharedPreferences,
     private val assetDir: File,
     private val maxTotalAssetBytes: Long = MAX_TOTAL_ASSET_BYTES,
+    private val maxTotalValueChars: Long = MAX_TOTAL_VALUE_CHARS,
     private val isEnabled: () -> Boolean = { true },
 ) {
 
@@ -26,7 +27,11 @@ internal class NovelWebViewStorage(
     fun set(key: String, value: String): Boolean = synchronized(LOCK) {
         if (!enabled) return false
         if (key.isEmpty() || key.length > MAX_KEY_CHARS || value.length > MAX_VALUE_CHARS) return false
-        if (!prefs.contains(key) && prefs.all.size >= MAX_KEYS) return false
+        // SharedPreferences keeps everything in memory and rewrites the whole file on each change.
+        val others = prefs.all.entries.sumOf { (k, v) ->
+            if (k == key) 0L else k.length.toLong() + ((v as? String)?.length ?: 0)
+        }
+        if (others + key.length + value.length > maxTotalValueChars) return false
         prefs.edit().putString(key, value).apply()
         true
     }
@@ -98,11 +103,11 @@ internal class NovelWebViewStorage(
     companion object {
         const val PREFS_NAME = "novel_webview_storage"
         const val ASSET_DIR_NAME = "novel_webview_assets"
-        const val MAX_VALUE_CHARS = 256 * 1024
+        const val MAX_VALUE_CHARS = 64 * 1024
+        const val MAX_TOTAL_VALUE_CHARS = 5L * 1024 * 1024
         const val MAX_KEY_CHARS = 128
-        const val MAX_KEYS = 2000
-        const val MAX_ASSET_BYTES = 20 * 1024 * 1024
-        const val MAX_TOTAL_ASSET_BYTES = 100L * 1024 * 1024
+        const val MAX_ASSET_BYTES = 2 * 1024 * 1024
+        const val MAX_TOTAL_ASSET_BYTES = 20L * 1024 * 1024
         private const val TMP_SUFFIX = ".tmp"
         private const val MIME_SUFFIX = ".mime"
         private val LOCK = Any()
