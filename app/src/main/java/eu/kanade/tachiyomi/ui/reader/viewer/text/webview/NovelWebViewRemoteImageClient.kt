@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import eu.kanade.tachiyomi.network.interceptor.normalizedRateLimitHost
+import eu.kanade.tachiyomi.network.interceptor.topPrivateDomainOrNull
 import okhttp3.Cache
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -62,6 +64,16 @@ internal object NovelWebViewRemoteImageClient {
             mapped["Access-Control-Allow-Origin"] = "*"
         }
         return ProxiedImage(mime, statusCode, message.ifBlank { "OK" }, mapped)
+    }
+
+    // Same site as the source (subdomains included), so its images keep the source's own client.
+    fun isSourceHost(host: String, sourceHost: String?): Boolean {
+        if (sourceHost.isNullOrBlank()) return false
+        val a = host.normalizedRateLimitHost()
+        val b = sourceHost.normalizedRateLimitHost()
+        if (a == b) return true
+        val domain = b.topPrivateDomainOrNull() ?: return false
+        return a.topPrivateDomainOrNull() == domain
     }
 
     private val ipv4Regex = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")

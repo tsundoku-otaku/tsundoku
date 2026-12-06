@@ -113,4 +113,17 @@ class NovelWebViewRemoteImageClientTest {
             assertFalse(NovelWebViewRemoteImageClient.isPrivateHost(it), it)
         }
     }
+
+    @Test
+    fun `isSourceHost matches the source site and its subdomains only`() {
+        val source = "www.novelsite.com"
+        listOf("novelsite.com", "www.novelsite.com", "cdn.novelsite.com", "IMG.NovelSite.com").forEach {
+            assertTrue(NovelWebViewRemoteImageClient.isSourceHost(it, source), it)
+        }
+        listOf("i.imgur.com", "novelsite.com.evil.net", "othersite.com").forEach {
+            assertFalse(NovelWebViewRemoteImageClient.isSourceHost(it, source), it)
+        }
+        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("other.github.io", "novels.github.io"))
+        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("novelsite.com", null))
+    }
 }

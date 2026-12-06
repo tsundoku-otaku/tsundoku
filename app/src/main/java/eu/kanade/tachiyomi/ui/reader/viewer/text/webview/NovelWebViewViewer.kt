@@ -32,6 +32,7 @@ import androidx.annotation.Keep
 import androidx.lifecycle.Lifecycle
 import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
@@ -390,10 +391,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     )
     private val networkHelper: NetworkHelper by injectLazy()
 
-    // The source's client keeps its rate limit and interceptors for images it serves.
-    private val remoteImageClient by lazy {
+    // Images on the source's own site keep its client, rate limit and interceptors. Other hosts are
+    // exempt from source throttling, as WebView's own loads were, so they don't use up the source's budget.
+    private val sourceImageClient by lazy {
         val base = (activity.viewModel.getSource() as? HttpSource)?.client ?: networkHelper.client
         NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
+    }
+    private val otherHostImageClient by lazy {
+        NovelWebViewRemoteImageClient.get(networkHelper.client.rateLimitExempt(), activity.cacheDir)
     }
 
     private var lastSavedProgress = 0f
@@ -2451,7 +2456,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val call = Request.Builder().url(httpUrl).header("Accept", accept)
                 .apply { referer?.let { header("Referer", it) } }
                 .build()
-            val result = remoteImageClient.newCall(call).execute().also { response = it }
+            val sourceHost = sourceBaseUrl()?.toHttpUrlOrNull()?.host
+            val client = if (NovelWebViewRemoteImageClient.isSourceHost(httpUrl.host, sourceHost)) {
+                sourceImageClient
+            } else {
+                otherHostImageClient
+            }
+            val result = client.newCall(call).execute().also { response = it }
             val proxied = NovelWebViewRemoteImageClient.toProxiedImage(
                 statusCode = result.code,
                 message = result.message,
