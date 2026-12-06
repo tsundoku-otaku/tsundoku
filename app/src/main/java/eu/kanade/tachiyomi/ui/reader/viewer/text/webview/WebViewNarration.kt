@@ -1,16 +1,15 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
-import eu.kanade.tachiyomi.ui.reader.narration.EpubNarrationAudioSource
 import eu.kanade.tachiyomi.ui.reader.narration.NarrationController
+import eu.kanade.tachiyomi.ui.reader.narration.NarrationSeekGrant
 import eu.kanade.tachiyomi.ui.reader.narration.NarrationSourceChangedException
+import eu.kanade.tachiyomi.ui.reader.narration.epubNarrationController
+import eu.kanade.tachiyomi.ui.reader.narration.toastNarrationFailure
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
-import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mihon.core.archive.Par
 import org.json.JSONObject
-import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.LocalNovelSource
 
 /** EPUB media overlay narration for the WebView chapter, mirrored into the page highlight and runtime.narration. */
@@ -108,7 +107,7 @@ internal class WebViewNarration(
             resumePar = null
         }
         release(keepSession = autoPlayOnReady)
-        seekTarget = null
+        seekGrant.clear()
         boundChapterUrl = null
         boundChapterId = null
         lookupPending = false
@@ -141,7 +140,7 @@ internal class WebViewNarration(
             afterLookup = null
             // A seek queued for the previous chapter's lookup must not land in this one.
             pendingSeek = null
-            seekTarget = null
+            seekGrant.clear()
         }
         release(keepSession = keepSession)
         boundChapterUrl = chapterUrl
@@ -170,14 +169,15 @@ internal class WebViewNarration(
             activeClass = info.overlay.activeClass
             playbackActiveClass = info.overlay.playbackActiveClass
             pars = info.overlay.pars
-            val narrationController = NarrationController(
-                context = context,
-                scope = scope,
-                audioSource = EpubNarrationAudioSource(context, info.epubUri, info.fingerprint),
-                callbacks = callbacks,
-            )
+            val narrationController =
+                epubNarrationController(
+                    context,
+                    scope,
+                    info,
+                    selectedRate ?: preferences.novelTtsSpeed.get(),
+                    callbacks,
+                )
             controller = narrationController
-            narrationController.setRate(selectedRate ?: preferences.novelTtsSpeed.get())
             narrationController.prepare(info.overlay, resumePar ?: 0)
             pendingSeek?.let { (index, fragmentId) ->
                 pendingSeek = null
@@ -220,7 +220,7 @@ internal class WebViewNarration(
         autoPlayOnReady = false
         wantsToPlay = false
         resumePar = null
-        seekTarget = null
+        seekGrant.clear()
         endSession()
         clearPage()
         evaluateJs(
@@ -293,7 +293,7 @@ internal class WebViewNarration(
         wantsToPlay = false
         resumePar = null
         pendingSeek = null
-        seekTarget = null
+        seekGrant.clear()
         controller?.cancelLoad()
         controller?.pause()
         endSession()
@@ -313,27 +313,13 @@ internal class WebViewNarration(
         if (narrationController.effectivePar != before) markSeek()
     }
 
-    // The checkpoint of this chapter and par, produced by an explicit seek, may move far back.
-    private var seekTarget: Pair<Long?, Int>? = null
+    /** The chapter whose next checkpoint follows an explicit seek, which may move far back. */
+    val seekGrant = NarrationSeekGrant()
 
     private fun markSeek() {
-        seekTarget = controller?.effectivePar?.takeIf { it >= 0 }?.let { boundChapterId to it }
+        seekGrant.grant(boundChapterId?.takeIf { (controller?.effectivePar ?: -1) >= 0 })
         // A seek to the par already shown publishes no par change, so its checkpoint is requested here.
         onSessionChanged()
-    }
-
-    /** Whether an explicit seek in [chapterId] still waits for its checkpoint to be saved. */
-    fun hasSeekGrant(chapterId: Long): Boolean = seekTarget?.first == chapterId
-
-    /**
-     * True once for the first checkpoint of [chapterId] saved after an explicit seek, which may move far back.
-     * Playback can move past the seek target before its save lands, so any par of that chapter consumes it.
-     */
-    fun takeUserSeek(chapterId: Long): Boolean =
-        hasSeekGrant(chapterId).also { if (it) seekTarget = null }
-
-    fun dropSeekGrant() {
-        seekTarget = null
     }
 
     fun seekToIndex(index: Int) {
@@ -436,8 +422,7 @@ internal class WebViewNarration(
             }
             if (!sessionActive) return
             wantsToPlay = false
-            val reason = error.message ?: error.javaClass.simpleName
-            context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
+            context.toastNarrationFailure(error)
             endSession()
             setPlaybackClass(false)
             evaluateJs("window.__tdNarration && window.__tdNarration.clear();")

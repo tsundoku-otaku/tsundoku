@@ -1,18 +1,17 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.textview
 
 import android.content.Context
-import eu.kanade.tachiyomi.ui.reader.narration.EpubNarrationAudioSource
 import eu.kanade.tachiyomi.ui.reader.narration.NarrationController
+import eu.kanade.tachiyomi.ui.reader.narration.NarrationSeekGrant
 import eu.kanade.tachiyomi.ui.reader.narration.NarrationSourceChangedException
+import eu.kanade.tachiyomi.ui.reader.narration.epubNarrationController
+import eu.kanade.tachiyomi.ui.reader.narration.toastNarrationFailure
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
-import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mihon.core.archive.Par
 import org.jsoup.Jsoup
-import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
-import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.LocalNovelSource
 
 /** EPUB media overlay narration for the TextView reader, locating each par's fragment text in the rendered text. */
@@ -109,7 +108,7 @@ internal class TextViewNarration(
     /** Starts narrating [chapterId], from the par at or after [startOffset] in the rendered text when given. */
     fun play(chapterId: Long, chapterUrl: String, html: String?, startOffset: Int? = null, keepPause: Boolean = false) {
         val token = ++playToken
-        if (chapterId != boundChapterId) seekChapter = null
+        if (chapterId != boundChapterId) seekGrant.clear()
         requestedChapterId = chapterId
         requestedOffset = startOffset
         val bound = controller
@@ -149,16 +148,11 @@ internal class TextViewNarration(
             parFragmentIds = info.overlay.pars.map { it.fragmentId }
             parRanges = null
             val startPar = startOffset?.let { offset -> parAt(offset) ?: estimatePar(chapterId, offset) } ?: 0
-            controller = NarrationController(
-                context = context,
-                scope = scope,
-                audioSource = EpubNarrationAudioSource(context, info.epubUri, info.fingerprint),
-                callbacks = callbacks,
-            ).also {
-                it.setRate(preferences.novelTtsSpeed.get())
-                it.load(info.overlay, startPar)
-                if (!pausedBeforeLoad) it.play()
-            }
+            controller =
+                epubNarrationController(context, scope, info, preferences.novelTtsSpeed.get(), callbacks).also {
+                    it.load(info.overlay, startPar)
+                    if (!pausedBeforeLoad) it.play()
+                }
         }
     }
 
@@ -193,7 +187,7 @@ internal class TextViewNarration(
         playToken++
         pausedBeforeLoad = false
         switching = false
-        seekChapter = null
+        seekGrant.clear()
         controller?.cancelLoad()
         controller?.pause()
         endSession()
@@ -222,16 +216,14 @@ internal class TextViewNarration(
         seekWith(bound) { bound.seekToPar(index) }
     }
 
-    // The chapter whose next checkpoint follows an explicit seek, which may move far back.
-    private var seekChapter: Long? = null
+    private val seekGrant = NarrationSeekGrant()
     private var seeking = false
     private var publishedDuringSeek = false
 
     private inline fun seekWith(bound: NarrationController, seek: () -> Boolean) {
         val chapterId = boundChapterId ?: return
-        val previous = seekChapter
         // Granted before the seek, since an accepted seek publishes its par, and its checkpoint, synchronously.
-        seekChapter = chapterId
+        val previous = seekGrant.grant(chapterId)
         publishedDuringSeek = false
         seeking = true
         val accepted = try {
@@ -241,17 +233,14 @@ internal class TextViewNarration(
         }
         when {
             // A rejected seek or a boundary step keeps whatever allowance was already pending.
-            !accepted -> seekChapter = previous
+            !accepted -> seekGrant.restore(previous)
             // A seek to the par already shown publishes nothing, so its checkpoint is requested here.
             !publishedDuringSeek -> bound.republishPar()
         }
     }
 
-    /**
-     * True once for the first checkpoint of [chapterId] saved after an explicit seek, which may move far back.
-     * Playback can pass the seek target before its par is located, so any par of that chapter consumes it.
-     */
-    fun takeUserSeek(chapterId: Long): Boolean = (seekChapter == chapterId).also { if (it) seekChapter = null }
+    /** True once for the first checkpoint of [chapterId] saved after an explicit seek, which may move far back. */
+    fun takeUserSeek(chapterId: Long): Boolean = seekGrant.take(chapterId)
 
     fun release() {
         releaseController()
@@ -263,7 +252,7 @@ internal class TextViewNarration(
         controller?.release()
         controller = null
         boundChapterId = null
-        seekChapter = null
+        seekGrant.clear()
         parRanges = null
         playing = false
     }
@@ -357,8 +346,7 @@ internal class TextViewNarration(
                 infoCache.clear()
             }
             if (!sessionActive || switching) return
-            val reason = error.message ?: error.javaClass.simpleName
-            context.toast(context.stringResource(TDMR.strings.narration_playback_failed, reason))
+            context.toastNarrationFailure(error)
             host.clearHighlight()
             endSession()
         }

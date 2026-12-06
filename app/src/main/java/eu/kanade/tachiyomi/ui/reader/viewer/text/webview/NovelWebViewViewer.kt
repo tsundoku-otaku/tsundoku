@@ -1806,7 +1806,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (!narration.sessionActive) return
         if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             // The scroll bridge saves foreground positions; a foreground seek must not widen a later background save.
-            narration.dropSeekGrant()
+            narration.seekGrant.clear()
             return
         }
         val chapterId = narration.boundChapterId ?: return
@@ -1816,7 +1816,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val key = chapterId to par
         if (narrationSaveInFlight == key) return
         // A deliberate seek retries its checkpoint even when an earlier save of that par was rejected.
-        if (lastSavedNarrationPar == key && !narration.hasSeekGrant(chapterId)) {
+        if (lastSavedNarrationPar == key && !narration.seekGrant.has(chapterId)) {
             narrationSaveInFlight = null
             narrationSaveSeq++
             return
@@ -1832,7 +1832,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
-            val allowance = if (narration.takeUserSeek(chapterId)) 100 else 10
+            val allowance = if (narration.seekGrant.take(chapterId)) 100 else 10
             activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio), allowance)
         }
     }
