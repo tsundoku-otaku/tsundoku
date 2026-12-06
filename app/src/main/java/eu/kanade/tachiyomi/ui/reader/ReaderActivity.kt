@@ -17,6 +17,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -85,6 +86,7 @@ import eu.kanade.presentation.reader.appbars.bottomBarItemInfo
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.deserializeStatusBarOrder
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
+import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
@@ -120,6 +122,7 @@ import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -128,6 +131,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
@@ -206,6 +210,8 @@ class ReaderActivity : BaseActivity() {
     private var loadingIndicator: ReaderProgressIndicator? = null
     private var adjacentChapterProgressIndicator: ReaderProgressIndicator? = null
     private var ttsNotificationSyncJob: Job? = null
+
+    private var activeActionModes = 0
 
     private val ttsNotificationControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -346,8 +352,17 @@ class ReaderActivity : BaseActivity() {
             .onEach { isLoading ->
                 if (isLoading || pendingAdjacentNavDirection == 0) return@onEach
                 val direction = pendingAdjacentNavDirection
+                val fromHandoff = pendingAdjacentNavFromHandoff
+                val handoffFrom = pendingHandoffFromChapterId
                 pendingAdjacentNavDirection = 0
-                if (direction > 0) loadNextChapterInternal() else loadPreviousChapterInternal()
+                pendingAdjacentNavFromHandoff = false
+                pendingHandoffFromChapterId = null
+                if (direction > 0) {
+                    val job = loadNextChapterInternal(fromHandoff, handoffFrom)
+                    if (fromHandoff) handoffNavigationJob = job
+                } else {
+                    loadPreviousChapterInternal()
+                }
             }
             .launchIn(lifecycleScope)
 
@@ -467,7 +482,7 @@ class ReaderActivity : BaseActivity() {
 
         // Reader menu bars are transient overlays, so reserving layout for them would churn the
         // WebView size on every toggle. Report their measured heights (system bars included) to the
-        // page as --tsundoku-safe-top/bottom + menuVisible. Read only inside snapshotFlow with
+        // page as CSS_VAR_SAFE_TOP/BOTTOM + menuVisible. Read only inside snapshotFlow with
         // remembered callbacks so scroll-driven recompositions stay off the per-frame path.
         val menuTopBarPx = remember { mutableIntStateOf(0) }
         val menuBottomBarPx = remember { mutableIntStateOf(0) }
@@ -523,7 +538,11 @@ class ReaderActivity : BaseActivity() {
                     } else {
                         null
                     }
-                    val nameStr = if (novelStatusBarShowChapterTitle) ch.name.ifEmpty { null } else null
+                    val nameStr = if (novelStatusBarShowChapterTitle) {
+                        ch.name.ifBlank { if (numStr == null) chapterTitleOrNumber("", ch.chapter_number.toDouble()) else null }
+                    } else {
+                        null
+                    }
                     when {
                         numStr != null && nameStr != null -> "$numStr: $nameStr"
                         numStr != null -> numStr
@@ -809,9 +828,24 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
+        if (hasFocus && activeActionModes == 0) {
             setMenuVisibility(viewModel.state.value.menuVisible)
         }
+    }
+
+    override fun onActionModeStarted(mode: ActionMode?) {
+        activeActionModes++
+        updateSystemBarIcons(viewModel.state.value.menuVisible)
+        windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+        super.onActionModeStarted(mode)
+    }
+
+    override fun onActionModeFinished(mode: ActionMode?) {
+        activeActionModes = (activeActionModes - 1).coerceAtLeast(0)
+        if (activeActionModes == 0) {
+            setMenuVisibility(viewModel.state.value.menuVisible)
+        }
+        super.onActionModeFinished(mode)
     }
 
     override fun onProvideAssistContent(outContent: AssistContent) {
@@ -945,6 +979,8 @@ class ReaderActivity : BaseActivity() {
             var isTtsActive by remember { mutableStateOf(false) }
             var isTtsPaused by remember { mutableStateOf(false) }
             var ttsControlsVisible by remember { mutableStateOf(readerPreferences.novelTtsControlsVisible.get()) }
+            var narrationAvailable by remember { mutableStateOf(false) }
+            var narrationPreferred by remember { mutableStateOf(readerPreferences.novelNarrationPreferred.get()) }
             // Re-sync the pause/play button on menu open and chapter change. Chapter nav
             // stops TTS without a button tap, so key on chapter id to reset it.
             LaunchedEffect(state.menuVisible, state.novelVisibleChapter?.id) {
@@ -958,6 +994,37 @@ class ReaderActivity : BaseActivity() {
                 isTtsPaused = when (viewer) {
                     is NovelViewer -> viewer.isTtsPaused()
                     is NovelWebViewViewer -> viewer.isTtsPaused()
+                    else -> false
+                }
+                narrationAvailable = when (viewer) {
+                    is NovelWebViewViewer -> viewer.isNarrationAvailable()
+                    is NovelViewer -> viewer.isNarrationAvailable()
+                    else -> false
+                }
+                narrationPreferred = readerPreferences.novelNarrationPreferred.get()
+            }
+
+            val narrationStateTick by narrationStateChanges.collectAsState()
+            LaunchedEffect(narrationStateTick) {
+                if (narrationStateTick == 0) return@LaunchedEffect
+                val viewer = state.viewer
+                isTtsActive = when (viewer) {
+                    is NovelViewer -> viewer.isTtsActive()
+                    is NovelWebViewViewer -> viewer.isTtsActive()
+                    else -> false
+                }
+                if (isTtsActive && ttsNotificationSyncJob == null && readerPreferences.novelTtsBackgroundPlayback.get()) {
+                    startBackgroundTtsIfEnabled()
+                    syncBackgroundTtsState()
+                }
+                isTtsPaused = when (viewer) {
+                    is NovelViewer -> viewer.isTtsPaused()
+                    is NovelWebViewViewer -> viewer.isTtsPaused()
+                    else -> false
+                }
+                narrationAvailable = when (viewer) {
+                    is NovelWebViewViewer -> viewer.isNarrationAvailable()
+                    is NovelViewer -> viewer.isNarrationAvailable()
                     else -> false
                 }
             }
@@ -988,7 +1055,7 @@ class ReaderActivity : BaseActivity() {
                                     if (it == it.toLong().toFloat()) it.toLong().toString() else it.toString()
                                 }}"
                             } else {
-                                chapter.name // Fallback to name if no valid number
+                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                             }
                         }
                         2 -> { // Both name and number
@@ -1002,12 +1069,16 @@ class ReaderActivity : BaseActivity() {
                                         it.toString()
                                     }
                                 }
-                                "Ch. $numStr: ${chapter.name}"
+                                if (chapter.name.isBlank()) {
+                                    chapterTitleOrNumber("", chapter.chapter_number.toDouble())
+                                } else {
+                                    "Ch. $numStr: ${chapter.name}"
+                                }
                             } else {
-                                chapter.name // Fallback to name if no valid number
+                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                             }
                         }
-                        else -> chapter.name // 0 = Name only (default)
+                        else -> chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
                     }
                 }
             }
@@ -1154,6 +1225,26 @@ class ReaderActivity : BaseActivity() {
                 onRetranslate = if (state.isTranslating) viewModel::retranslateCurrentChapter else null,
                 isTtsActive = isTtsActive,
                 isTtsPaused = isTtsPaused,
+                narrationAvailable = narrationAvailable,
+                narrationPreferred = narrationPreferred,
+                onToggleNarrationMode = {
+                    val viewer = state.viewer
+                    val preferred = when (viewer) {
+                        is NovelWebViewViewer -> viewer.toggleNarrationMode()
+                        is NovelViewer -> viewer.toggleNarrationMode()
+                        else -> null
+                    }
+                    if (preferred != null) {
+                        narrationPreferred = preferred
+                        isTtsActive = when (viewer) {
+                            is NovelWebViewViewer -> viewer.isTtsActive()
+                            is NovelViewer -> viewer.isTtsActive()
+                            else -> false
+                        }
+                        isTtsPaused = false
+                        if (isTtsActive) syncBackgroundTtsState() else stopBackgroundTtsIfRunning()
+                    }
+                },
                 ttsControlsVisible = ttsControlsVisible,
                 onToggleTtsControls = {
                     val nowVisible = !ttsControlsVisible
@@ -1263,19 +1354,19 @@ class ReaderActivity : BaseActivity() {
                         else -> {}
                     }
                 },
-                onTtsStartFromViewport = {
+                onTtsStartFromViewport = { point ->
                     val viewer = state.viewer
                     when (viewer) {
                         is NovelViewer -> {
                             startBackgroundTtsIfEnabled()
-                            viewer.startTtsFromViewport()
+                            if (point != null) viewer.startTtsAt(point.x, point.y) else viewer.startTtsFromViewport()
                             isTtsActive = true
                             isTtsPaused = false
                             syncBackgroundTtsState()
                         }
                         is NovelWebViewViewer -> {
                             startBackgroundTtsIfEnabled()
-                            viewer.startTtsFromViewport()
+                            if (point != null) viewer.startTtsAt(point.x, point.y) else viewer.startTtsFromViewport()
                             isTtsActive = true
                             isTtsPaused = false
                             syncBackgroundTtsState()
@@ -1395,7 +1486,9 @@ class ReaderActivity : BaseActivity() {
                 visible = state.menuVisible,
 
                 mangaTitle = state.manga?.title,
-                chapterTitle = state.currentChapter?.chapter?.name,
+                chapterTitle = state.currentChapter?.chapter?.let {
+                    chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+                },
                 navigateUp = onBackPressedDispatcher::onBackPressed,
                 onClickTopAppBar = ::openMangaScreen,
                 bookmarked = state.bookmarked,
@@ -1473,7 +1566,7 @@ class ReaderActivity : BaseActivity() {
     private fun setMenuVisibility(visible: Boolean) {
         viewModel.showMenus(visible)
         updateSystemBarIcons(visible)
-        if (visible) {
+        if (visible || activeActionModes > 0) {
             windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
         } else if (readerPreferences.fullscreen.get()) {
             windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
@@ -1553,7 +1646,9 @@ class ReaderActivity : BaseActivity() {
     private fun currentNovelTtsState(): NovelTtsState? {
         val readerState = viewModel.state.value
         val novelTitle = readerState.manga?.title.orEmpty().ifBlank { "TTS playback" }
-        val chapterTitle = readerState.novelVisibleChapter?.name ?: readerState.currentChapter?.chapter?.name.orEmpty()
+        val chapterTitle = (readerState.novelVisibleChapter ?: readerState.currentChapter?.chapter)
+            ?.let { chapterTitleOrNumber(it.name, it.chapter_number.toDouble()) }
+            .orEmpty()
         val mangaId = readerState.manga?.id ?: -1L
         val chapterId = readerState.currentChapter?.chapter?.id ?: -1L
 
@@ -1593,8 +1688,8 @@ class ReaderActivity : BaseActivity() {
 
     private fun stopAnyActiveNovelTts() {
         when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> if (viewer.isTtsSpeaking() || viewer.isTtsPaused()) viewer.stopTts()
-            is NovelWebViewViewer -> if (viewer.isTtsSpeaking() || viewer.isTtsPaused()) viewer.stopTts()
+            is NovelViewer -> viewer.stopTts()
+            is NovelWebViewViewer -> viewer.stopTts()
             else -> Unit
         }
     }
@@ -1809,25 +1904,48 @@ class ReaderActivity : BaseActivity() {
         loadNextChapterInternal()
     }
 
+    private val narrationStateChanges = MutableStateFlow(0)
+
+    /** Narration started, paused, resumed or failed on its own, so the TTS controls re-read the viewer state. */
+    internal fun onNarrationStateChanged() {
+        narrationStateChanges.update { it + 1 }
+    }
+
     /**
      * Loads the next chapter for a TTS auto-advance without stopping TTS. The viewer
      * has set pendingTtsAutoStart and needs it to survive the chapter swap so playback
      * resumes; [loadNextChapter] would clear it via [stopNovelTtsForManualNav].
      */
-    internal fun loadNextChapterForTtsHandoff() {
-        loadNextChapterInternal()
+    internal fun loadNextChapterForTtsHandoff(endedChapterId: Long? = null): Job =
+        // A repeated handoff reuses the load in flight rather than queueing a second next chapter.
+        handoffNavigationJob?.takeIf { it.isActive }
+            ?: loadNextChapterInternal(fromHandoff = true, endedChapterId).also { handoffNavigationJob = it }
+
+    internal fun cancelHandoffNavigation() {
+        handoffNavigationJob?.cancel()
+        handoffNavigationJob = null
+        if (!pendingAdjacentNavFromHandoff) return
+        pendingAdjacentNavDirection = 0
+        pendingAdjacentNavFromHandoff = false
+        pendingHandoffFromChapterId = null
     }
 
-    private fun loadNextChapterInternal() {
-        lifecycleScope.launch {
+    private fun loadNextChapterInternal(fromHandoff: Boolean = false, endedChapterId: Long? = null): Job {
+        return lifecycleScope.launch {
+            val currentId = viewModel.state.value.viewerChapters?.currChapter?.chapter?.id
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 // Don't drop this navigation silently - a paged-mode edge-crossing swipe (or the
                 // toolbar button) racing an in-flight adjacent-chapter load (e.g. TTS auto-play's
                 // own handoff) would otherwise be swallowed with no feedback and leave a paged
                 // edge-crossing latch pending on the unrelated load's completion.
                 pendingAdjacentNavDirection = 1
+                pendingAdjacentNavFromHandoff = fromHandoff
+                pendingHandoffFromChapterId = if (fromHandoff) endedChapterId ?: currentId else null
                 return@launch
             }
+            // A handoff advances from the chapter that ended. If another navigation already
+            // made a different chapter current, loading "next" from there would skip it.
+            if (fromHandoff && endedChapterId != null && currentId != endedChapterId) return@launch
             resetNovelPageInfoIfPaged()
             if (!viewModel.loadNextChapter()) return@launch
             (viewModel.state.value.viewer as? NovelWebViewViewer)?.onChapterNavigate("next")
@@ -1854,11 +1972,18 @@ class ReaderActivity : BaseActivity() {
     // -1 = previous, 0 = none pending. Replayed once that in-flight load finishes (see the
     // isLoadingAdjacentChapter collector in onCreate).
     private var pendingAdjacentNavDirection = 0
+    private var pendingAdjacentNavFromHandoff = false
+
+    // The chapter whose narration ended when a handoff was queued behind another load.
+    private var pendingHandoffFromChapterId: Long? = null
+    private var handoffNavigationJob: Job? = null
 
     private fun loadPreviousChapterInternal() {
         lifecycleScope.launch {
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 pendingAdjacentNavDirection = -1
+                pendingAdjacentNavFromHandoff = false
+                pendingHandoffFromChapterId = null
                 return@launch
             }
             resetNovelPageInfoIfPaged()
@@ -1929,7 +2054,7 @@ class ReaderActivity : BaseActivity() {
         if (isPagedActive(state)) state.novelPageCount else 0
 
     // Called right before a paged-mode chapter switch starts: the new chapter's page info only
-    // arrives later (async, once __tdPagedRestoreRatio finishes), so without this the status bar
+    // arrives later (async, once JS_PAGED_RESTORE_RATIO finishes), so without this the status bar
     // would keep showing the outgoing chapter's page index/count in the meantime.
     private fun resetNovelPageInfoIfPaged() {
         if (isPagedActive(viewModel.state.value)) {

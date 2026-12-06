@@ -285,6 +285,8 @@
     <string name="pref_novel_request_delay_summary">Base delay between requests to the same source (ms). Applies once per request, so a novel needing many chapters naturally takes longer than one needing few.</string>
     <string name="pref_novel_request_jitter">Random jitter</string>
     <string name="pref_novel_request_jitter_summary">Random amount added on top of the base delay (ms), so requests look like a natural user rather than a bot waiting an exact interval</string>
+    <string name="pref_http_ping_interval">Detect dead connections faster</string>
+    <string name="pref_http_ping_interval_summary">Sends periodic HTTP/2 keepalive pings so a silently dropped connection is evicted before it hangs a chapter load until timeout</string>
     <string name="pref_clear_rate_limit_history">Clear rate limit history</string>
     <string name="pref_clear_rate_limit_history_summary">Resets tracked per-host request pacing state. Safe to use any time; the next request to each host just won\'t have to wait out a window built from now-stale history.</string>
     <string name="rate_limit_history_cleared">Rate limit history cleared</string>
@@ -349,6 +351,7 @@
     <string name="selector_features_title">Source features</string>
     <string name="selector_features_desc">Pick what this source has.</string>
     <string name="selector_features_need_listing">Enable at least one of Popular or Latest.</string>
+    <string name="selector_setup_language_hint">Leave blank to use the language the site declares</string>
     <string name="selector_setup_dynamic_notice">Note: this builds a source by reading the page HTML. Sites that load content with JavaScript or AJAX may not work fully.</string>
     <string name="selector_feature_popular">Popular / trending list</string>
     <string name="selector_feature_latest">Latest updates list</string>
@@ -372,6 +375,7 @@
     <string name="epub_selected_files">Selected files:</string>
     <string name="epub_novel_title">Novel title</string>
     <string name="epub_combine_files">Combine all files into one novel</string>
+    <string name="epub_has_read_aloud">Has read aloud audio</string>
     <string name="epub_auto_add_to_category">Automatically add imported EPUBs to this category</string>
     <string name="epub_select_category">Select category</string>
     <string name="epub_local_novels_note">This novel will be under "Local novels" after import in Browse.</string>
@@ -424,6 +428,7 @@
     <string name="epub_export_job_complete_title">EPUB Export Complete</string>
     <string name="epub_export_job_complete">Exported %1$d novel(s)</string>
     <string name="epub_export_job_complete_with_skipped">Exported %1$d novel(s), %2$d skipped</string>
+    <string name="epub_export_narration_audio_missing">%d read aloud audio file(s) could not be exported</string>
     <string name="epub_export_job_failed_title">EPUB Export Failed</string>
     <string name="epub_export_job_error_no_novels">No novels found to export</string>
     <string name="epub_export_job_error_no_files">No novels could be exported. Check chapter availability (downloaded, local, or translated).</string>
@@ -590,6 +595,9 @@
     <string name="pref_novel_tts">Text to speech</string>
     <string name="tts_prev_paragraph">Previous paragraph</string>
     <string name="tts_next_paragraph">Next paragraph</string>
+    <string name="narration_mode_narration">Narration (switch to text to speech)</string>
+    <string name="narration_playback_failed">Read aloud stopped: %1$s</string>
+    <string name="narration_mode_tts">Text to speech (switch to narration)</string>
     <string name="pref_novel_infinite_scroll">Infinite scroll (auto-load next chapter)</string>
     <string name="pref_novel_hide_chapter_separator">Hide chapter separator</string>
     <string name="pref_novel_hide_chapter_separator_summary">Remove the line between chapters in infinite scroll</string>

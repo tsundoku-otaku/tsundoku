@@ -16,13 +16,25 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Add dictionary to context menu [@wasu-code](https://github.com/wasu-code) [#473](https://github.com/tsundoku-otaku/tsundoku/pull/473)
 - Filter presets can save the search text [@mrissaoussama](https://github.com/mrissaoussama) [#448](https://github.com/tsundoku-otaku/tsundoku/pull/448)
 - Change a category's content type [@mrissaoussama](https://github.com/mrissaoussama) [#465](https://github.com/tsundoku-otaku/tsundoku/pull/465)
+- Play the read-aloud audio of local EPUB 3 books in the novel reader and keep it on EPUB export [@mrissaoussama](https://github.com/mrissaoussama) [#491](https://github.com/tsundoku-otaku/tsundoku/pull/491)
+- Expose app theme colors to novel reader snippets as `--td-app-*` CSS variables [@mrissaoussama](https://github.com/mrissaoussama) [#508](https://github.com/tsundoku-otaku/tsundoku/pull/508)
+- Drag the read-from-here button to start TTS at any point [@mrissaoussama](https://github.com/mrissaoussama) [#492](https://github.com/tsundoku-otaku/tsundoku/pull/492)
+- Optional setting to drop dead pooled connections sooner [@mrissaoussama](https://github.com/mrissaoussama) [#489](https://github.com/tsundoku-otaku/tsundoku/pull/489)
+- Search box in long browse filter groups [@mrissaoussama](https://github.com/mrissaoussama) [#487](https://github.com/tsundoku-otaku/tsundoku/pull/487)
 
 
 ### Changed
+- Novel reader ids, classes, attributes and CSS variables now all use the `td-` prefix (`tsundoku-chapter` is now `td-chapter`) [@mrissaoussama](https://github.com/mrissaoussama) [#508](https://github.com/tsundoku-otaku/tsundoku/pull/508)
 - Increase chapter title marquee scroll speed [@mrissaoussama](https://github.com/mrissaoussama) [#472](https://github.com/tsundoku-otaku/tsundoku/pull/472)
 - Mangascreen scroll to top/current/bottom buttons have option to move into/out of overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#457](https://github.com/tsundoku-otaku/tsundoku/pull/457)
+- Chapters without a name show "Chapter N" [@mrissaoussama](https://github.com/mrissaoussama) [#486](https://github.com/tsundoku-otaku/tsundoku/pull/486)
+
+### Removed
+- Normalize manga URLs and Remove duplicate URL entries maintenance actions [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 
 ### Fixed
+- Browse keeps source URLs as returned instead of dropping the trailing slash [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
+- Filter chips no longer start a duplicate scan before Start Analysis [@mrissaoussama](https://github.com/mrissaoussama) [#497](https://github.com/tsundoku-otaku/tsundoku/pull/497)
 - Delete in the Local novels source now removes single-file novels, not only novel folders [@RibatTRW](https://github.com/RibatTRW) [#480](https://github.com/tsundoku-otaku/tsundoku/pull/480)
 - Reader status bar respects system clock 24h setting [@Rojikku](https://github.com/Rojikku) [#483](https://github.com/tsundoku-otaku/tsundoku/pull/483)
 - Route headset media to TTS session [@mrissaoussama](https://github.com/mrissaoussama) [#466](https://github.com/tsundoku-otaku/tsundoku/pull/466)
@@ -31,12 +43,19 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Retry and edit on a failed WebView chapter [@mrissaoussama](https://github.com/mrissaoussama) [#455](https://github.com/tsundoku-otaku/tsundoku/pull/455)
 - Filter presets restore by filter name when a source changes its filters [@mrissaoussama](https://github.com/mrissaoussama) [#463](https://github.com/tsundoku-otaku/tsundoku/pull/463)
 - WebView TTS not prefetching the next chapter while the screen is off [@mrissaoussama](https://github.com/mrissaoussama) [#450](https://github.com/tsundoku-otaku/tsundoku/pull/450)
-- WebView TTS prefetches the next chapter with the screen off [@mrissaoussama](https://github.com/mrissaoussama) [#450](https://github.com/tsundoku-otaku/tsundoku/pull/450)
 - Slow regex replacement rules no longer freeze chapter loading [@mrissaoussama](https://github.com/mrissaoussama) [#452](https://github.com/tsundoku-otaku/tsundoku/pull/452)
 - Cancelled local novel page no longer stays stuck loading [@mrissaoussama](https://github.com/mrissaoussama) [#453](https://github.com/tsundoku-otaku/tsundoku/pull/453)
 - Forced retranslate resumes from its partial result [@mrissaoussama](https://github.com/mrissaoussama) [#456](https://github.com/tsundoku-otaku/tsundoku/pull/456)
 - TTS no longer replays the finished chapter while the next one renders [@mrissaoussama](https://github.com/mrissaoussama) [#458](https://github.com/tsundoku-otaku/tsundoku/pull/458)
 - Novel reader theme colors match across text, WebView and paged modes [@mrissaoussama](https://github.com/mrissaoussama) [#470](https://github.com/tsundoku-otaku/tsundoku/pull/470)
+- Duplicate bulk actions keep failed entries selected and ignore stale scans [@mrissaoussama](https://github.com/mrissaoussama) [#498](https://github.com/tsundoku-otaku/tsundoku/pull/498)
+- Duplicate detection banners explain which hidden entries bulk actions skip [@mrissaoussama](https://github.com/mrissaoussama) [#499](https://github.com/tsundoku-otaku/tsundoku/pull/499)
+- Mass import keeps commas and parentheses inside pasted URLs [@mrissaoussama](https://github.com/mrissaoussama) [#449](https://github.com/tsundoku-otaku/tsundoku/pull/449)
+- Plugin browse errors show an error instead of an empty page [@mrissaoussama](https://github.com/mrissaoussama) [#501](https://github.com/tsundoku-otaku/tsundoku/pull/501)
+- Reader selection toolbar shows in immersive fullscreen [@mrissaoussama](https://github.com/mrissaoussama) [#503](https://github.com/tsundoku-otaku/tsundoku/pull/503)
+- Custom sources work with multi-language extensions, chapter list pagination and the setup wizard [@mrissaoussama](https://github.com/mrissaoussama) [#468](https://github.com/tsundoku-otaku/tsundoku/pull/468)
+- Duplicate detection preselects categories for uncategorized entries [@mrissaoussama](https://github.com/mrissaoussama) [#500](https://github.com/tsundoku-otaku/tsundoku/pull/500)
+- Fix duplicate app folders created by concurrent storage lookups [@mrissaoussama](https://github.com/mrissaoussama) [#504](https://github.com/tsundoku-otaku/tsundoku/pull/504)
 
 ### Other
 - Add link to Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#442](https://github.com/tsundoku-otaku/tsundoku/pull/442)

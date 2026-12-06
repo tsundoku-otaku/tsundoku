@@ -16,6 +16,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.lang.normalizeHtmlDescription
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
@@ -365,9 +366,7 @@ class JsSource(
                 instance.execute("null")
             }
 
-            if (attempts >= maxAttempts) {
-                logcat(LogPriority.WARN) { "JsSource[$pluginId]: Execution timed out after ${maxAttempts * 50}ms" }
-            }
+            val finished = instance.execute("globalThis.__tsundoku_done_$token") as? Boolean ?: false
 
             // Read results FIRST before cleanup
             val error = instance.execute("globalThis.__tsundoku_error_$token") as? String
@@ -384,6 +383,10 @@ class JsSource(
                 }
                 """.trimIndent(),
             )
+
+            if (!finished) {
+                throw java.util.concurrent.TimeoutException("Plugin call timed out after ${maxAttempts * 50}ms")
+            }
 
             // Check for errors - "null" string from error means no error, not "Plugin error: null"
             if (!error.isNullOrEmpty() && error != "null") {
@@ -433,9 +436,11 @@ class JsSource(
                     "plugin.popularNovels($probePage, { showLatestNovels: false, filters: plugin.filters })"
                 },
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getPopularManga for ${plugin.name}" }
-            MangasPage(emptyList(), false)
+            throw JsSourceListingException(plugin.name, e)
         }
     }
 
@@ -451,9 +456,11 @@ class JsSource(
                     "plugin.popularNovels($probePage, { showLatestNovels: true, filters: plugin.filters })"
                 },
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getLatestUpdates for ${plugin.name}" }
-            MangasPage(emptyList(), false)
+            throw JsSourceListingException(plugin.name, e)
         }
     }
 
@@ -514,9 +521,11 @@ class JsSource(
                     },
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getSearchManga for ${plugin.name}" }
-            MangasPage(emptyList(), false)
+            throw JsSourceListingException(plugin.name, e)
         }
     }
 
@@ -604,9 +613,11 @@ class JsSource(
         try {
             // parseNovelCached dedupes the fetch with getChapterList; parsing the raw JSON is cheap.
             parseNovelDetails(parseNovelCached(manga.url), manga)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error in getMangaDetails for ${plugin.name}" }
-            manga
+            throw e
         }
     }
 
@@ -952,7 +963,7 @@ class JsSource(
             return MangasPage(mangas, hasNext)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to parse mangas: $jsonResult" }
-            return MangasPage(emptyList(), false)
+            throw e
         }
     }
 
@@ -969,6 +980,7 @@ class JsSource(
         return try {
             val probeCall = methodCallForPage(probePage)
             val nextResult = executePluginMethod(probeCall)
+            val nextParsed = parseMangasPage(nextResult, probePage)
             // Save so paging to probePage serves this result instead of refetching it.
             // Evict oldest under lock so a concurrent probe's fresh entry isn't wiped.
             synchronized(browseProbeCache) {
@@ -978,10 +990,12 @@ class JsSource(
                 }
                 browseProbeCache[probeCall] = nextResult to System.currentTimeMillis()
             }
-            val nextParsed = parseMangasPage(nextResult, probePage)
             MangasPage(current.mangas, nextParsed.mangas.isNotEmpty())
-        } catch (_: Exception) {
-            current
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN) { "Next-page probe failed for ${plugin.name} (${e::class.simpleName}); paging stays open" }
+            MangasPage(current.mangas, true)
         }
     }
 
@@ -1033,7 +1047,7 @@ class JsSource(
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to parse novel details: $jsonResult" }
-            return existing
+            throw e
         }
     }
 
@@ -1434,3 +1448,6 @@ class JsSource(
         return normalizePluginContent(raw)
     }
 }
+
+class JsSourceListingException(pluginName: String, cause: Exception) :
+    Exception("Could not load the listing from $pluginName", cause)

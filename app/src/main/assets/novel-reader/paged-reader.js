@@ -36,9 +36,9 @@
     var PAGE_EVENT = '__PAGE_EVENT__';
     var PROGRESS_EVENT = '__PROGRESS_EVENT__';
     var CONTAINER_ID = '__CHAPTERS_CONTAINER_ID__';
-    var NO_TRANSITION_CLASS = 'tsundoku-paged-no-transition';
-    var TRANSITION_ID = 'tsundoku-paged-chapter-transition';
-    var TRANSITION_VISIBLE_CLASS = 'tsundoku-visible';
+    var NO_TRANSITION_CLASS = '__PAGED_NO_TRANSITION_CLASS__';
+    var TRANSITION_ID = '__PAGED_TRANSITION_CLASS__';
+    var TRANSITION_VISIBLE_CLASS = '__VISIBLE_CLASS__';
     var enabled = __PAGED_ENABLED__;
 
     // User/snippet-tunable behavior constants - read live from T.config.paged everywhere below
@@ -72,12 +72,12 @@
     })(T.config.paged || {});
     var cfg = T.config.paged;
 
-    var p = window.__tdPaged || (window.__tdPaged = {});
+    var p = window.__JS_PAGED__ || (window.__JS_PAGED__ = {});
     p.pageIndex = p.pageIndex || 0;
     p.pageCount = p.pageCount || 1;
     p.lastRatio = (typeof p.lastRatio === 'number') ? p.lastRatio : 0;
     // Guards the ResizeObserver/window-resize auto-repaginate below from firing before
-    // restoreScrollPosition's first __tdPagedRestoreRatio call has set the real lastRatio.
+    // restoreScrollPosition's first __JS_PAGED_RESTORE_RATIO__ call has set the real lastRatio.
     p.restored = p.restored || false;
 
     function container() {
@@ -149,23 +149,22 @@
         return Math.max(1, Math.ceil(el.scrollWidth / w));
     }
 
-    // Layout-based (offsetLeft/offsetParent chain), not paint-based (getBoundingClientRect):
-    // unaffected by the container's own `transform`.
-    function offsetLeftWithin(el, root) {
-        var x = 0;
-        var node = el;
-        while (node && node !== root) {
-            x += node.offsetLeft || 0;
-            node = node.offsetParent;
-        }
-        return x;
+    // offsetLeft ignores column fragmentation (every block in the multi-column flow reports its
+    // unfragmented position), so the column is read from the element's first box instead. Measured
+    // against the container's own box, the container's `transform` cancels out.
+    function leftWithin(el, root) {
+        var rects = el.getClientRects();
+        var box = rects.length ? rects[0] : el.getBoundingClientRect();
+        return box.left - root.getBoundingClientRect().left;
     }
 
     function pageOfElement(el) {
+        // SVG elements are measured by their nearest HTML ancestor.
+        while (el && !(el instanceof HTMLElement)) el = el.parentNode;
         if (!el) return null;
-        var left = offsetLeftWithin(el, container());
+        var left = leftWithin(el, container());
         var w = pageWidth();
-        return w ? Math.floor(left / w) : 0;
+        return w ? Math.max(0, Math.floor((left + 1) / w)) : 0;
     }
 
     // animate=false (default) suppresses the CSS transition for restore/reflow landings;
@@ -325,9 +324,9 @@
         if (!el) {
             el = document.createElement('div');
             el.id = TRANSITION_ID;
-            el.className = 'tsundoku-paged-chapter-transition';
+            el.className = TRANSITION_ID;
             var badge = document.createElement('div');
-            badge.className = 'tsundoku-paged-transition-badge';
+            badge.className = '__PAGED_TRANSITION_BADGE_CLASS__';
             badge.innerHTML = CHEVRON_SVG;
             el.appendChild(badge);
             document.body.appendChild(el);
@@ -352,7 +351,7 @@
     }
 
     // Live drag-follow (finger tracking, not fling-triggered): Kotlin forwards raw touch deltas
-    // as a fraction of the WebView's own width via __tdPagedDragTo/__tdPagedDragRelease, called
+    // as a fraction of the WebView's own width via __JS_PAGED_DRAG_TO__/__JS_PAGED_DRAG_RELEASE__, called
     // on every ACTION_MOVE / on ACTION_UP.
     var drag = null;
 
@@ -361,7 +360,7 @@
         return cfg.edgeMaxDampedFraction * (1 - 1 / (1 + 3 * x));
     }
 
-    window.__tdPagedDragTo = function (rawFraction) {
+    window.__JS_PAGED_DRAG_TO__ = function (rawFraction) {
         if (!enabled || !p.restored) return;
         if (!drag) {
             // pageWidth()/container() force a layout read - cache both for the gesture's
@@ -402,7 +401,7 @@
         }
     };
 
-    window.__tdPagedDragRelease = function (rawFraction) {
+    window.__JS_PAGED_DRAG_RELEASE__ = function (rawFraction) {
         if (!drag) return;
         var baseIndex = drag.baseIndex;
         var pc = drag.pageCount;
@@ -510,36 +509,45 @@
     // Called from Kotlin when an edge crossing found no adjacent chapter to switch to (already at
     // the first/last chapter) - releases the latch and hides the chevron since no document reload
     // is coming to clear them on its own.
-    window.__tdPagedReleaseEdgeTransition = function () {
+    window.__JS_PAGED_RELEASE_EDGE_TRANSITION__ = function () {
         edgeTransitionPending = false;
         hideChapterTransition();
         landOnPage(p.pageIndex, p.pageCount, true);
     };
 
     runtime.pagingEnabled = enabled;
-    window.__tdPagedSetSuspended = setSuspended;
+    window.__JS_PAGED_SET_SUSPENDED__ = setSuspended;
     // Guarded like goToPage/dragTo/goToElement - a seek before restore lands would get clobbered.
-    window.__tdPagedRepaginate = function (ratio) {
+    window.__JS_PAGED_REPAGINATE__ = function (ratio) {
         if (!p.restored) return;
         repaginate(ratio);
     };
     // Called from Kotlin's TTS highlight-follow with the highlighted element: turns to the page
     // containing it (animated), clamped within the current pageCount so it can't itself trigger a
     // chapter switch (TTS's own chapter handoff in Kotlin already owns that).
-    window.__tdPagedGoToElement = function (el) {
+    window.__JS_PAGED_GO_TO_ELEMENT__ = function (el) {
         if (!enabled || !p.restored) return;
         var idx = pageOfElement(el);
         if (idx === null) return;
-        var pc = p.pageCount || computePageCount();
+        // Measured in the same layout as the element, since a late reflow may not have updated p.pageCount yet.
+        var pc = computePageCount();
         idx = Math.max(0, Math.min(idx, pc - 1));
-        if (idx === p.pageIndex) return;
+        if (idx === p.pageIndex && pc === p.pageCount) return;
         p.lastRatio = pc > 0 ? (idx + 1) / pc : 0;
         landOnPage(idx, pc, true);
+    };
+    window.__tdPagedRatioOfElement = function (el) {
+        if (!enabled || !p.restored) return null;
+        if (!el || !el.getClientRects().length) return null;
+        var idx = pageOfElement(el);
+        if (idx === null) return null;
+        var pc = computePageCount();
+        return pc > 0 ? (Math.max(0, Math.min(idx, pc - 1)) + 1) / pc : null;
     };
     // Called from Kotlin's restoreScrollPosition when paged mode is active, with the saved
     // percent (0-1) - waits for the container to have real width before landing on the target
     // page, then signals completion the same way the scroll-mode restore does.
-    window.__tdPagedRestoreRatio = function (ratio, token) {
+    window.__JS_PAGED_RESTORE_RATIO__ = function (ratio, token) {
         var settled = false;
         var ro = null;
         function done() {
@@ -599,7 +607,7 @@
 
     document.documentElement.classList.add(PAGED_CLASS);
     // Structure only - no repagination here. The initial page position is always driven by
-    // Kotlin's restoreScrollPosition() calling __tdPagedRestoreRatio() right after this script
+    // Kotlin's restoreScrollPosition() calling __JS_PAGED_RESTORE_RATIO__() right after this script
     // evaluates; self-repaginating here too would race that call and stomp the restored position.
     container();
     applyColumnLayout();

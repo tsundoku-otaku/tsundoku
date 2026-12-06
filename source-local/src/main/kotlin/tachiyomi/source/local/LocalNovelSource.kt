@@ -10,16 +10,26 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import logcat.LogPriority
 import mihon.core.archive.EpubReader
+import mihon.core.archive.MediaOverlay
+import mihon.core.archive.archiveFingerprint
 import mihon.core.archive.archiveReader
 import mihon.core.archive.epubReader
+import mihon.core.archive.isSupportedNarrationAudio
 import nl.adaptivity.xmlutil.core.AndroidXmlReader
 import nl.adaptivity.xmlutil.serialization.XML
+import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.extension
 import tachiyomi.core.common.storage.nameWithoutExtension
@@ -41,11 +51,13 @@ import tachiyomi.source.local.io.LocalNovelSourceFileSystem
 import tachiyomi.source.local.metadata.fillMetadata
 import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.TimeoutException
 import kotlin.time.Duration.Companion.days
 import tachiyomi.domain.source.model.Source as DomainSource
 
@@ -532,6 +544,76 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         return Archive.isSupported(file)
     }
 
+    /** [fingerprint] identifies the EPUB version [overlay] was read from. */
+    data class NarrationInfo(val overlay: MediaOverlay, val epubUri: android.net.Uri, val fingerprint: String)
+
+    private val narrationLookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Media overlay for a chapter of a local EPUB, null when it has none, a failure when it could not be read. */
+    suspend fun getNarrationInfo(chapterUrl: String): Result<NarrationInfo?> {
+        val lookup = narrationLookupScope.async { runInterruptible { findNarrationInfo(chapterUrl) } }
+        val result = try {
+            withTimeoutOrNull(NARRATION_LOOKUP_TIMEOUT_MS) {
+                try {
+                    Result.success(lookup.await())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            } ?: Result.failure(TimeoutException("Narration lookup timed out for $chapterUrl"))
+        } finally {
+            lookup.cancel()
+        }
+        return result.onFailure { logcat(LogPriority.WARN, it) { "Narration lookup failed for $chapterUrl" } }
+    }
+
+    private fun findNarrationInfo(chapterUrl: String): NarrationInfo? {
+        val urlParts = chapterUrl.split("#", limit = 2)
+        // A missing file may come back, so the lookup fails instead of caching no narration.
+        val file = resolveChapterFile(urlParts[0]) ?: throw IOException("Cannot find ${urlParts[0]}")
+        if (!file.extension.equals("epub", true)) return null
+        // Without a version the audio could not be matched to this overlay, so the lookup fails.
+        val fingerprint = epubFingerprint(file.uri).ifEmpty { throw IOException("Cannot identify ${file.uri}") }
+        val info = file.epubReader(context).use { epub ->
+            val chapterHref = urlParts.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: epub.getSpinePageHrefs().singleOrNull()
+                ?: return@use null
+            val entryPath = chapterHref.substringBefore('#').takeIf { it.isNotBlank() } ?: return@use null
+            val overlay = epub.getMediaOverlay(entryPath) ?: return@use null
+            val entries = epub.entryNames()
+            val mediaTypes by lazy { epub.getManifestMediaTypes() }
+            var pars = overlay.pars.filter {
+                it.textHref == overlay.documentPath && it.audioHref in entries &&
+                    isSupportedNarrationAudio(it.audioHref, mediaTypes[it.audioHref])
+            }
+            if ('#' in chapterHref) {
+                // When the file is split into several chapters, only the rendered section is narrated.
+                val renderedIds = Jsoup.parse(epub.getChapterContent(chapterHref))
+                    .select("[id]").mapTo(HashSet()) { it.id() }
+                val sectionPars = pars.filter { it.fragmentId.isEmpty() || it.fragmentId in renderedIds }
+                if (sectionPars.size < pars.size) pars = sectionPars
+            }
+            val firstChapterHref = epub.getNormalizedTableOfContents()
+                .firstOrNull { it.href.substringBefore('#').trim() == entryPath }?.href?.trim()
+            if ('#' in chapterHref && firstChapterHref != null && firstChapterHref != chapterHref) {
+                pars = pars.filter { it.fragmentId.isNotEmpty() }
+            }
+            overlay.copy(pars = pars)
+                .takeIf { it.pars.isNotEmpty() }
+                ?.let { NarrationInfo(it, file.uri, fingerprint) }
+        }
+        // A replacement while the overlay was read could pair it with the other version's audio.
+        if (epubFingerprint(file.uri) != fingerprint) {
+            throw IOException("${file.uri} changed while its overlay was read")
+        }
+        return info
+    }
+
+    private fun epubFingerprint(uri: android.net.Uri): String = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use(::archiveFingerprint).orEmpty()
+    }.getOrDefault("")
+
     fun getFormat(chapter: SChapter): Format {
         try {
             val filePath = chapter.url.substringBefore('#')
@@ -567,6 +649,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         const val HELP_URL = "https://tsundoku-otaku.github.io/docs/guides/local-source/novels"
 
         private val LATEST_THRESHOLD = 7.days.inWholeMilliseconds
+        private const val NARRATION_LOOKUP_TIMEOUT_MS = 30_000L
 
         // Shared by every instance: the source manager creates a new one whenever the installed sources change.
         private val listingRecords = CopyOnWriteArraySet<LocalNovelListingRecord>()
@@ -629,7 +712,9 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
         return if (filePath.contains('/')) {
             val (novelDirName, chapterName) = filePath.split('/', limit = 2)
-            base.findFile(novelDirName)?.findFile(chapterName)
+            val novelEntry = base.findFile(novelDirName) ?: resolveNovelEntry(novelDirName)
+            // A single-file novel's chapters carry the file itself as the chapter name.
+            if (novelEntry?.isDirectory == false) novelEntry else novelEntry?.findFile(chapterName)
         } else {
             resolveNovelEntry(filePath)
         }

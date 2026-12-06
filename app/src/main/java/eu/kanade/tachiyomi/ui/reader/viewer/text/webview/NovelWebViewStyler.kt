@@ -9,13 +9,19 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ATTR_DATA_CONTRAST
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_DIVIDER_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_ID_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TAG_NAME
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CSS_VAR_CONTRAST_COLOR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.EVENT_PAGE_CHANGE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.ID_NEXT_CHAPTER_BTN_CONTAINER
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.PAGED_BODY_CLASS
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.STYLE_ID_CONTRAST_GUARD
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.STYLE_ID_CUSTOM
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
@@ -86,7 +92,7 @@ internal class NovelWebViewStyler(
 
         val (fontInheritOverride, headingSizeRules) = fontOverrideCss(sourceCssPriority, useOriginalFonts)
 
-        // Spoilers hide text by matching its background, and the TTS highlight rule is less specific.
+        // The TTS highlight rule is less specific.
         val descendantBackgroundReset = if (sourceCssPriority) {
             ""
         } else {
@@ -94,7 +100,7 @@ internal class NovelWebViewStyler(
                 "p", "div", "section", "article", "blockquote",
                 "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "table", "thead", "tbody", "tr", "td", "th",
                 "center",
-            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not([class*=\"spoiler\" i]):not(.td-tts-highlight-bg)" } +
+            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not(.$TTS_HIGHLIGHT_BG_CLASS):not(.td-narration-active)" } +
                 " { background-color: transparent !important; }"
         }
 
@@ -132,7 +138,7 @@ internal class NovelWebViewStyler(
                 $fontInheritOverride
             }
             a:link, a:visited { color: $linkColorHex$styleImportance; }
-            .td-tts-highlight-bg a:link, .td-tts-highlight-bg a:visited { color: inherit$styleImportance; }
+            .$TTS_HIGHLIGHT_BG_CLASS a:link, .$TTS_HIGHLIGHT_BG_CLASS a:visited { color: inherit$styleImportance; }
             $descendantBackgroundReset
             $headingSizeRules
             $hideChapterTitleCss
@@ -237,11 +243,11 @@ internal class NovelWebViewStyler(
         if (!preferences.novelSourceCssPriority.get()) {
             evaluateJs(
                 "(function(){var g=document.getElementById('$STYLE_ID_CONTRAST_GUARD');if(g)g.remove();" +
-                    "document.querySelectorAll('[data-tsundoku-contrast]').forEach(function(e){" +
-                    "var v=e.getAttribute('data-tsundoku-contrast');" +
+                    "document.querySelectorAll('[$ATTR_DATA_CONTRAST]').forEach(function(e){" +
+                    "var v=e.getAttribute('$ATTR_DATA_CONTRAST');" +
                     "if(v)e.style.setProperty('color',v,'important');" +
-                    "e.style.removeProperty('--td-contrast-color');" +
-                    "e.removeAttribute('data-tsundoku-contrast');});})();",
+                    "e.style.removeProperty('$CSS_VAR_CONTRAST_COLOR');" +
+                    "e.removeAttribute('$ATTR_DATA_CONTRAST');});})();",
             )
             return
         }
@@ -263,10 +269,12 @@ internal class NovelWebViewStyler(
     fun injectScript(
         isAppend: Boolean = false,
         reapplyChangedOnly: Boolean = false,
+        beforeSnippets: () -> Unit = {},
         buildTsundokuScript: () -> String,
     ) {
         evaluateJs(buildTsundokuScript())
         injectContrastGuard()
+        beforeSnippets()
 
         // Appends re-run only runOnAppend snippets; one-shot code stays on the initial load so it
         // doesn't fire again on every appended chapter.
@@ -304,7 +312,7 @@ internal class NovelWebViewStyler(
                 for (var __i = 0; __i < __snippets.length; __i++) {
                     var __el = document.createElement('script');
                     __el.textContent = __snippets[__i].code +
-                        '\n//# sourceURL=tsundoku-snippet-' + __snippets[__i].name + '.js';
+                        '\n//# sourceURL=td-snippet-' + __snippets[__i].name + '.js';
                     __host.appendChild(__el);
                     __host.removeChild(__el);
                 }
@@ -378,10 +386,6 @@ internal class NovelWebViewStyler(
     }
 
     companion object {
-        const val STYLE_ID_CUSTOM = "tsundoku-custom-style"
-        const val STYLE_ID_CONTRAST_GUARD = "tsundoku-contrast-guard"
-        const val ID_NEXT_CHAPTER_BTN_CONTAINER = "next-chapter-btn-container"
-
         // Sentinel URL the injected @font-face points at; resolved by interceptFont() in the
         // WebView's shouldInterceptRequest. Never hits the network.
         const val FONT_URL_PREFIX = "https://tsundoku.font/custom"

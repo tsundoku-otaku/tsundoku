@@ -15,13 +15,18 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
         block(generateSequence { it.getNextEntry() })
     }
 
-    fun getInputStream(entryName: String): InputStream? {
+    fun getEntry(entryName: String): ArchiveEntry? =
+        useEntries { entries -> entries.firstOrNull { it.name == entryName } }
+
+    fun getInputStream(entryName: String): InputStream? = openEntry(entryName)?.second
+
+    fun openEntry(entryName: String): Pair<ArchiveEntry, InputStream>? {
         val archive = ArchiveInputStream(address, size)
         try {
             while (true) {
                 val entry = archive.getNextEntry() ?: break
                 if (entry.name == entryName) {
-                    return archive
+                    return entry to archive
                 }
             }
         } catch (e: ArchiveException) {
