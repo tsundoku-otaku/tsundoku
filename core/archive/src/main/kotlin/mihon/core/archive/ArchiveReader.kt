@@ -35,18 +35,18 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
     fun indexEntries() {
         if (entryOffsets != null) return
         entryOffsets = try {
-            val names = useEntries { entries -> entries.map { it.name }.toSet() }
+            val names = useEntries { entries -> entries.map { it.name }.toList() }
             // Header positions are only file offsets when the entries are read as a stream of local
             // headers, so index with the streamable reader and trust it only if it lists the same entries.
-            val offsets = ArchiveInputStream(address, size, streamableZip = true).use { archive ->
-                buildMap {
+            val records = ArchiveInputStream(address, size, streamableZip = true).use { archive ->
+                buildList {
                     while (true) {
                         val entry = archive.getNextEntry() ?: break
-                        putIfAbsent(entry.name, archive.headerPosition())
+                        add(entry.name to archive.headerPosition())
                     }
                 }
             }
-            offsets.takeIf { it.keys == names }
+            entryIndex(names, records)
         } catch (e: ArchiveException) {
             null
         }
@@ -95,5 +95,20 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
 
     override fun close() {
         Os.munmap(address, size)
+    }
+
+    internal companion object {
+        /**
+         * The offset of every entry, from the [records] (name, header offset) of a walk over the local
+         * headers, or null when that walk cannot stand in for the regular [names] listing. Each name has
+         * to appear exactly once on both sides: an archive that was updated in place can keep an
+         * outdated local copy of an entry next to the one its central directory lists, and only the
+         * regular listing knows which of the two is current.
+         */
+        fun entryIndex(names: List<String>, records: List<Pair<String, Long>>): Map<String, Long>? {
+            val offsets = records.toMap()
+            val unique = offsets.size == records.size && names.size == names.toSet().size
+            return offsets.takeIf { unique && it.keys == names.toSet() }
+        }
     }
 }
