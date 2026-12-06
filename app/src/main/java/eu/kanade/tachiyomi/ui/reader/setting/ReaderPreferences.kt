@@ -423,6 +423,10 @@ class ReaderPreferences(
         "pref_novel_tts_controls_visible",
         false,
     )
+    val novelNarrationPreferred: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_novel_narration_preferred",
+        true,
+    )
     val novelTtsAutoStartOnPanelOpen: Preference<Boolean> = preferenceStore.getBoolean(
         "pref_novel_tts_auto_start_on_panel_open",
         false,

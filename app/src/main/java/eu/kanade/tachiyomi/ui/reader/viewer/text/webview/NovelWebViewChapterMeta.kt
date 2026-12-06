@@ -38,6 +38,7 @@ internal object NovelWebViewChapterMeta {
     const val EVENT_CHAPTER_NAVIGATE = "tsundoku:chapternavigate"
     const val EVENT_CHAPTER_LOADING = "tsundoku:chapterloading"
     const val EVENT_TTS_STATE = "tsundoku:ttsstatechange"
+    const val EVENT_NARRATION = "tsundoku:narrationchange"
 
     // Fired page-side (paged-reader.js) whenever the current page or page count changes: a page
     // turn, a repagination after reflow/rotation/append, or an explicit goToPage.

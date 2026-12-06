@@ -100,7 +100,7 @@ internal class NovelWebViewStyler(
                 "p", "div", "section", "article", "blockquote",
                 "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "table", "thead", "tbody", "tr", "td", "th",
                 "center",
-            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not(.$TTS_HIGHLIGHT_BG_CLASS)" } +
+            ).joinToString(", ") { "$CHAPTER_TAG_NAME $it:not(.$TTS_HIGHLIGHT_BG_CLASS):not(.td-narration-active)" } +
                 " { background-color: transparent !important; }"
         }
 
@@ -269,10 +269,12 @@ internal class NovelWebViewStyler(
     fun injectScript(
         isAppend: Boolean = false,
         reapplyChangedOnly: Boolean = false,
+        beforeSnippets: () -> Unit = {},
         buildTsundokuScript: () -> String,
     ) {
         evaluateJs(buildTsundokuScript())
         injectContrastGuard()
+        beforeSnippets()
 
         // Appends re-run only runOnAppend snippets; one-shot code stays on the initial load so it
         // doesn't fire again on every appended chapter.

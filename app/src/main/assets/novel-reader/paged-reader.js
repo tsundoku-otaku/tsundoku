@@ -149,23 +149,22 @@
         return Math.max(1, Math.ceil(el.scrollWidth / w));
     }
 
-    // Layout-based (offsetLeft/offsetParent chain), not paint-based (getBoundingClientRect):
-    // unaffected by the container's own `transform`.
-    function offsetLeftWithin(el, root) {
-        var x = 0;
-        var node = el;
-        while (node && node !== root) {
-            x += node.offsetLeft || 0;
-            node = node.offsetParent;
-        }
-        return x;
+    // offsetLeft ignores column fragmentation (every block in the multi-column flow reports its
+    // unfragmented position), so the column is read from the element's first box instead. Measured
+    // against the container's own box, the container's `transform` cancels out.
+    function leftWithin(el, root) {
+        var rects = el.getClientRects();
+        var box = rects.length ? rects[0] : el.getBoundingClientRect();
+        return box.left - root.getBoundingClientRect().left;
     }
 
     function pageOfElement(el) {
+        // SVG elements are measured by their nearest HTML ancestor.
+        while (el && !(el instanceof HTMLElement)) el = el.parentNode;
         if (!el) return null;
-        var left = offsetLeftWithin(el, container());
+        var left = leftWithin(el, container());
         var w = pageWidth();
-        return w ? Math.floor(left / w) : 0;
+        return w ? Math.max(0, Math.floor((left + 1) / w)) : 0;
     }
 
     // animate=false (default) suppresses the CSS transition for restore/reflow landings;
@@ -530,11 +529,20 @@
         if (!enabled || !p.restored) return;
         var idx = pageOfElement(el);
         if (idx === null) return;
-        var pc = p.pageCount || computePageCount();
+        // Measured in the same layout as the element, since a late reflow may not have updated p.pageCount yet.
+        var pc = computePageCount();
         idx = Math.max(0, Math.min(idx, pc - 1));
-        if (idx === p.pageIndex) return;
+        if (idx === p.pageIndex && pc === p.pageCount) return;
         p.lastRatio = pc > 0 ? (idx + 1) / pc : 0;
         landOnPage(idx, pc, true);
+    };
+    window.__tdPagedRatioOfElement = function (el) {
+        if (!enabled || !p.restored) return null;
+        if (!el || !el.getClientRects().length) return null;
+        var idx = pageOfElement(el);
+        if (idx === null) return null;
+        var pc = computePageCount();
+        return pc > 0 ? (Math.max(0, Math.min(idx, pc - 1)) + 1) / pc : null;
     };
     // Called from Kotlin's restoreScrollPosition when paged mode is active, with the saved
     // percent (0-1) - waits for the container to have real width before landing on the target

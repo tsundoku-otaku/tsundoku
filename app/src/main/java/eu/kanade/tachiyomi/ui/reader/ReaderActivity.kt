@@ -122,6 +122,7 @@ import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -130,6 +131,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
@@ -350,8 +352,17 @@ class ReaderActivity : BaseActivity() {
             .onEach { isLoading ->
                 if (isLoading || pendingAdjacentNavDirection == 0) return@onEach
                 val direction = pendingAdjacentNavDirection
+                val fromHandoff = pendingAdjacentNavFromHandoff
+                val handoffFrom = pendingHandoffFromChapterId
                 pendingAdjacentNavDirection = 0
-                if (direction > 0) loadNextChapterInternal() else loadPreviousChapterInternal()
+                pendingAdjacentNavFromHandoff = false
+                pendingHandoffFromChapterId = null
+                if (direction > 0) {
+                    val job = loadNextChapterInternal(fromHandoff, handoffFrom)
+                    if (fromHandoff) handoffNavigationJob = job
+                } else {
+                    loadPreviousChapterInternal()
+                }
             }
             .launchIn(lifecycleScope)
 
@@ -968,6 +979,8 @@ class ReaderActivity : BaseActivity() {
             var isTtsActive by remember { mutableStateOf(false) }
             var isTtsPaused by remember { mutableStateOf(false) }
             var ttsControlsVisible by remember { mutableStateOf(readerPreferences.novelTtsControlsVisible.get()) }
+            var narrationAvailable by remember { mutableStateOf(false) }
+            var narrationPreferred by remember { mutableStateOf(readerPreferences.novelNarrationPreferred.get()) }
             // Re-sync the pause/play button on menu open and chapter change. Chapter nav
             // stops TTS without a button tap, so key on chapter id to reset it.
             LaunchedEffect(state.menuVisible, state.novelVisibleChapter?.id) {
@@ -981,6 +994,37 @@ class ReaderActivity : BaseActivity() {
                 isTtsPaused = when (viewer) {
                     is NovelViewer -> viewer.isTtsPaused()
                     is NovelWebViewViewer -> viewer.isTtsPaused()
+                    else -> false
+                }
+                narrationAvailable = when (viewer) {
+                    is NovelWebViewViewer -> viewer.isNarrationAvailable()
+                    is NovelViewer -> viewer.isNarrationAvailable()
+                    else -> false
+                }
+                narrationPreferred = readerPreferences.novelNarrationPreferred.get()
+            }
+
+            val narrationStateTick by narrationStateChanges.collectAsState()
+            LaunchedEffect(narrationStateTick) {
+                if (narrationStateTick == 0) return@LaunchedEffect
+                val viewer = state.viewer
+                isTtsActive = when (viewer) {
+                    is NovelViewer -> viewer.isTtsActive()
+                    is NovelWebViewViewer -> viewer.isTtsActive()
+                    else -> false
+                }
+                if (isTtsActive && ttsNotificationSyncJob == null && readerPreferences.novelTtsBackgroundPlayback.get()) {
+                    startBackgroundTtsIfEnabled()
+                    syncBackgroundTtsState()
+                }
+                isTtsPaused = when (viewer) {
+                    is NovelViewer -> viewer.isTtsPaused()
+                    is NovelWebViewViewer -> viewer.isTtsPaused()
+                    else -> false
+                }
+                narrationAvailable = when (viewer) {
+                    is NovelWebViewViewer -> viewer.isNarrationAvailable()
+                    is NovelViewer -> viewer.isNarrationAvailable()
                     else -> false
                 }
             }
@@ -1181,6 +1225,26 @@ class ReaderActivity : BaseActivity() {
                 onRetranslate = if (state.isTranslating) viewModel::retranslateCurrentChapter else null,
                 isTtsActive = isTtsActive,
                 isTtsPaused = isTtsPaused,
+                narrationAvailable = narrationAvailable,
+                narrationPreferred = narrationPreferred,
+                onToggleNarrationMode = {
+                    val viewer = state.viewer
+                    val preferred = when (viewer) {
+                        is NovelWebViewViewer -> viewer.toggleNarrationMode()
+                        is NovelViewer -> viewer.toggleNarrationMode()
+                        else -> null
+                    }
+                    if (preferred != null) {
+                        narrationPreferred = preferred
+                        isTtsActive = when (viewer) {
+                            is NovelWebViewViewer -> viewer.isTtsActive()
+                            is NovelViewer -> viewer.isTtsActive()
+                            else -> false
+                        }
+                        isTtsPaused = false
+                        if (isTtsActive) syncBackgroundTtsState() else stopBackgroundTtsIfRunning()
+                    }
+                },
                 ttsControlsVisible = ttsControlsVisible,
                 onToggleTtsControls = {
                     val nowVisible = !ttsControlsVisible
@@ -1624,8 +1688,8 @@ class ReaderActivity : BaseActivity() {
 
     private fun stopAnyActiveNovelTts() {
         when (val viewer = viewModel.state.value.viewer) {
-            is NovelViewer -> if (viewer.isTtsSpeaking() || viewer.isTtsPaused()) viewer.stopTts()
-            is NovelWebViewViewer -> if (viewer.isTtsSpeaking() || viewer.isTtsPaused()) viewer.stopTts()
+            is NovelViewer -> viewer.stopTts()
+            is NovelWebViewViewer -> viewer.stopTts()
             else -> Unit
         }
     }
@@ -1840,25 +1904,48 @@ class ReaderActivity : BaseActivity() {
         loadNextChapterInternal()
     }
 
+    private val narrationStateChanges = MutableStateFlow(0)
+
+    /** Narration started, paused, resumed or failed on its own, so the TTS controls re-read the viewer state. */
+    internal fun onNarrationStateChanged() {
+        narrationStateChanges.update { it + 1 }
+    }
+
     /**
      * Loads the next chapter for a TTS auto-advance without stopping TTS. The viewer
      * has set pendingTtsAutoStart and needs it to survive the chapter swap so playback
      * resumes; [loadNextChapter] would clear it via [stopNovelTtsForManualNav].
      */
-    internal fun loadNextChapterForTtsHandoff() {
-        loadNextChapterInternal()
+    internal fun loadNextChapterForTtsHandoff(endedChapterId: Long? = null): Job =
+        // A repeated handoff reuses the load in flight rather than queueing a second next chapter.
+        handoffNavigationJob?.takeIf { it.isActive }
+            ?: loadNextChapterInternal(fromHandoff = true, endedChapterId).also { handoffNavigationJob = it }
+
+    internal fun cancelHandoffNavigation() {
+        handoffNavigationJob?.cancel()
+        handoffNavigationJob = null
+        if (!pendingAdjacentNavFromHandoff) return
+        pendingAdjacentNavDirection = 0
+        pendingAdjacentNavFromHandoff = false
+        pendingHandoffFromChapterId = null
     }
 
-    private fun loadNextChapterInternal() {
-        lifecycleScope.launch {
+    private fun loadNextChapterInternal(fromHandoff: Boolean = false, endedChapterId: Long? = null): Job {
+        return lifecycleScope.launch {
+            val currentId = viewModel.state.value.viewerChapters?.currChapter?.chapter?.id
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 // Don't drop this navigation silently - a paged-mode edge-crossing swipe (or the
                 // toolbar button) racing an in-flight adjacent-chapter load (e.g. TTS auto-play's
                 // own handoff) would otherwise be swallowed with no feedback and leave a paged
                 // edge-crossing latch pending on the unrelated load's completion.
                 pendingAdjacentNavDirection = 1
+                pendingAdjacentNavFromHandoff = fromHandoff
+                pendingHandoffFromChapterId = if (fromHandoff) endedChapterId ?: currentId else null
                 return@launch
             }
+            // A handoff advances from the chapter that ended. If another navigation already
+            // made a different chapter current, loading "next" from there would skip it.
+            if (fromHandoff && endedChapterId != null && currentId != endedChapterId) return@launch
             resetNovelPageInfoIfPaged()
             if (!viewModel.loadNextChapter()) return@launch
             (viewModel.state.value.viewer as? NovelWebViewViewer)?.onChapterNavigate("next")
@@ -1885,11 +1972,18 @@ class ReaderActivity : BaseActivity() {
     // -1 = previous, 0 = none pending. Replayed once that in-flight load finishes (see the
     // isLoadingAdjacentChapter collector in onCreate).
     private var pendingAdjacentNavDirection = 0
+    private var pendingAdjacentNavFromHandoff = false
+
+    // The chapter whose narration ended when a handoff was queued behind another load.
+    private var pendingHandoffFromChapterId: Long? = null
+    private var handoffNavigationJob: Job? = null
 
     private fun loadPreviousChapterInternal() {
         lifecycleScope.launch {
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 pendingAdjacentNavDirection = -1
+                pendingAdjacentNavFromHandoff = false
+                pendingHandoffFromChapterId = null
                 return@launch
             }
             resetNovelPageInfoIfPaged()
