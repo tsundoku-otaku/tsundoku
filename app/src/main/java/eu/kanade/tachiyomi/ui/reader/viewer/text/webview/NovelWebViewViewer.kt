@@ -39,8 +39,8 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
-import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelConfig
+import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelReaderViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ChapterQueue
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentPipeline
@@ -122,7 +122,7 @@ import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.injectLazy
 import kotlin.math.ceil
 
-class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
+class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private companion object {
         const val REMEMBER_MENU_ITEM_ID = 0xBEEF // arbitrary unique ID
@@ -515,8 +515,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     //   ERROR         error placeholder committed; body counts as ready but has no DOM to append onto
     private enum class DocState { LOADING, LOADING_REAL, READY, ERROR }
 
-    /** Emits when edit mode ends without the user leaving it, e.g. the chapter failed to load. */
-    val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    override val supportsEditMode: Boolean get() = true
+
+    // restoreScrollPosition() pushes the new chapter's progress as soon as its document loads.
+    override val reportsChapterProgressOnLoad: Boolean get() = true
     private var docState = DocState.LOADING
 
     // Real content or an error placeholder is committed. Error counts as ready so a failed load
@@ -774,7 +778,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * Searches [query] in the current chapter and jumps to the first match.
      * Reports the result through [ReaderActivity.onNovelFindResult].
      */
-    fun searchInChapter(query: String) {
+    override fun searchInChapter(query: String) {
         val generation = ++findRequestGeneration
         val q = query.trim()
         if (q.isEmpty()) {
@@ -789,11 +793,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun findNext() = stepFind(1, ++findRequestGeneration)
+    override fun findNext() = stepFind(1, ++findRequestGeneration)
 
-    fun findPrevious() = stepFind(-1, ++findRequestGeneration)
+    override fun findPrevious() = stepFind(-1, ++findRequestGeneration)
 
-    fun clearFind() {
+    override fun clearFind() {
         findRequestGeneration++
         val chapterId = currentPage?.chapter?.chapter?.id
         evaluateJavascriptSafe(
@@ -1747,7 +1751,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * Persist the latest live progress immediately. The JS debounce timer can be throttled while
      * the WebView is backgrounded, so the activity's onPause calls this to avoid losing the tail.
      */
-    fun flushProgress() {
+    override fun flushProgress() {
         if (awaitingFirstScrollSample) return
         if (lastSavedProgress > 0f && NovelProgress.progressToPercent(lastSavedProgress) != lastPersistedPercent) {
             saveProgress()
@@ -1806,7 +1810,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (!narration.sessionActive) return
         if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             // The scroll bridge saves foreground positions; a foreground seek must not widen a later background save.
-            narration.dropSeekGrant()
+            narration.seekGrant.clear()
             return
         }
         val chapterId = narration.boundChapterId ?: return
@@ -1816,7 +1820,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val key = chapterId to par
         if (narrationSaveInFlight == key) return
         // A deliberate seek retries its checkpoint even when an earlier save of that par was rejected.
-        if (lastSavedNarrationPar == key && !narration.hasSeekGrant(chapterId)) {
+        if (lastSavedNarrationPar == key && !narration.seekGrant.has(chapterId)) {
             narrationSaveInFlight = null
             narrationSaveSeq++
             return
@@ -1832,7 +1836,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
-            val allowance = if (narration.takeUserSeek(chapterId)) 100 else 10
+            val allowance = if (narration.seekGrant.take(chapterId)) 100 else 10
             activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio), allowance)
         }
     }
@@ -1921,7 +1925,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     override fun getView(): View = container
 
-    fun reloadWithTranslation() {
+    override fun reloadWithTranslation() {
         val page = currentPage ?: return
         val chapter = currentChapters?.currChapter ?: return
         val content = page.text ?: return
@@ -2463,7 +2467,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun onMenuVisibilityChanged(visible: Boolean) {
+    override fun onMenuVisibilityChanged(visible: Boolean) {
         dispatchTsundokuEvent(
             NovelWebViewChapterMeta.EVENT_MENU_VISIBILITY,
             "t.runtime.${NovelWebViewChapterMeta.TSUNDOKU_MENU_VISIBLE_KEY} = $visible; " +
@@ -2472,7 +2476,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun onChapterNavigate(direction: String) {
+    override fun onChapterNavigate(direction: String) {
         dispatchTsundokuEvent(
             NovelWebViewChapterMeta.EVENT_CHAPTER_NAVIGATE,
             "",
@@ -2499,8 +2503,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    /** Called from ReaderActivity when the menu or reader-chrome insets change. */
-    fun onReaderChromeChanged(menuVisible: Boolean, safeTopDp: Float, safeBottomDp: Float) {
+    override fun onReaderChromeChanged(menuVisible: Boolean, safeTopDp: Float, safeBottomDp: Float) {
         chromeSafeTopDp = safeTopDp
         chromeSafeBottomDp = safeBottomDp
         pushReaderChrome()
@@ -2818,7 +2821,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         imm?.hideSoftInputFromWindow(webView.windowToken, 0)
     }
 
-    fun toggleEditMode(isEditing: Boolean, save: Boolean = true): Boolean {
+    override fun toggleEditMode(isEditing: Boolean, save: Boolean): Boolean {
         val blockedReason = when {
             !isEditing -> null
             docState == DocState.ERROR -> TDMR.strings.error_cant_edit_error_page
@@ -3731,7 +3734,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     /**
      * Scroll to the top of the content
      */
-    fun scrollToTop() {
+    override fun scrollToTop() {
         webView.scrollTo(0, 0)
     }
 
@@ -3759,15 +3762,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe("window.scrollBy(0, $sign(window.innerHeight * $fraction));")
     }
 
-    /** True when this viewer's page-turn calls (tap zones, volume keys, bottom-bar arrows) should
-     * turn a page instead of scrolling/changing chapter. Used by ReaderActivity to route the
-     * bottom-bar prev/next chapter arrows through the same page-turn call when active. */
-    fun isPagedModeActive(): Boolean = preferences.novelPagedMode.get()
+    override fun isPagedModeActive(): Boolean = preferences.novelPagedMode.get()
 
-    /** Turns one page forward/back; called by the bottom-bar prev/next arrows when paged mode is
-     * active. Overflow past the first/last page is handled inside paged-reader.js as a chapter
-     * switch, same as tap zones/volume keys. */
-    fun turnPage(forward: Boolean) = pageScrollBy(if (forward) 1 else -1)
+    // Overflow past the first or last page is a chapter switch inside paged-reader.js.
+    override fun turnPage(forward: Boolean) = pageScrollBy(if (forward) 1 else -1)
 
     private var lastPreloadRequestedNextChapterId: Long? = null
     private var lastPreloadRequestedPrevChapterId: Long? = null
@@ -3821,7 +3819,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun toggleAutoScroll() {
+    override fun toggleAutoScroll() {
         if (isAutoScrolling) stopAutoScroll() else startAutoScroll()
     }
 
@@ -3896,7 +3894,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }, AUTO_SCROLL_START_VERIFY_MS)
     }
 
-    fun stopAutoScroll() {
+    override fun stopAutoScroll() {
         isAutoScrolling = false
         ++autoScrollSession
         evaluateJavascriptSafe(
@@ -3910,13 +3908,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun isAutoScrollActive(): Boolean = isAutoScrolling
+    override fun isAutoScrollActive(): Boolean = isAutoScrolling
 
-    fun getProgressPercent(): Int {
+    override fun getProgressPercent(): Int {
         return NovelProgress.progressToPercent(lastSavedProgress)
     }
 
-    fun setProgressPercent(percent: Int) {
+    override fun setProgressPercent(percent: Int) {
         val progress = percent.coerceIn(0, 100)
         lastSavedProgress = progress / 100f
         // An explicit user seek is a real sample, so drop the backward-entry baseline hold or a
@@ -4040,7 +4038,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         dispatchTtsState()
     }
 
-    fun startTts() {
+    override fun startTts() {
         clearPendingTtsResume()
         // Claimed before the lookup wait, so an older drop's callback can't replace this Play.
         ttsPointStartGeneration++
@@ -4156,7 +4154,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         })();
     """.trimIndent()
 
-    fun stopTts() {
+    override fun stopTts() {
         activity.cancelHandoffNavigation()
         narrationHandoffLoadJob?.cancel()
         narrationHandoffLoadJob = null
@@ -4201,7 +4199,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun pauseTts() {
+    override fun pauseTts() {
         ttsPointStartGeneration++
         if (narration.sessionActive) {
             narration.pause()
@@ -4225,7 +4223,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         dispatchTtsState()
     }
 
-    fun resumeTts() {
+    override fun resumeTts() {
         if (narration.sessionActive) {
             narration.resume()
             return
@@ -4245,11 +4243,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         dispatchTtsState()
     }
 
-    fun ttsNextParagraph() {
+    override fun ttsNextParagraph() {
         stepTtsParagraph(1)
     }
 
-    fun ttsPreviousParagraph() {
+    override fun ttsPreviousParagraph() {
         stepTtsParagraph(-1)
     }
 
@@ -4271,12 +4269,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun isNarrationAvailable(): Boolean = narration.available
+    override fun isNarrationAvailable(): Boolean = narration.available
 
     fun isNarrationPreferred(): Boolean = preferences.novelNarrationPreferred.get()
 
     /** Flips between narration and TTS, continuing a running session from its paragraph. Returns the new preference. */
-    fun toggleNarrationMode(): Boolean {
+    override fun toggleNarrationMode(): Boolean {
         // A running session switches away from the engine that owns it, whatever the saved preference says.
         val preferred = if (isTtsActive()) !narration.sessionActive else !preferences.novelNarrationPreferred.get()
         preferences.novelNarrationPreferred.set(preferred)
@@ -4330,10 +4328,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun isTtsPaused(): Boolean =
+    override fun isTtsPaused(): Boolean =
         if (narration.sessionActive) narration.paused else ttsController.isPaused() || pendingTtsResumeStart
 
-    fun isTtsSpeaking(): Boolean = if (narration.sessionActive) !narration.paused else ttsController.isSpeaking()
+    override fun isTtsSpeaking(): Boolean = if (narration.sessionActive) !narration.paused else ttsController.isSpeaking()
 
     /**
      * High-level "TTS session active" flag for the background-notification
@@ -4341,16 +4339,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * `stepParagraph` so the periodic sync doesn't tear down the foreground
      * service mid-step.
      */
-    fun isTtsActive(): Boolean =
+    override fun isTtsActive(): Boolean =
         narration.sessionActive || ttsController.isTtsAutoPlay || ttsController.isSpeaking() ||
             ttsController.isPaused() || ttsController.isStarting()
 
     /** (paragraphIndex, paragraphCount) for the media notification's "paragraph N of M". */
-    fun getTtsParagraphProgress(): Pair<Int, Int> =
+    override fun getTtsParagraphProgress(): Pair<Int, Int> =
         if (narration.sessionActive) narration.progress else ttsController.getParagraphProgress()
 
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
-    fun seekTtsToParagraph(paragraphIndex: Int) {
+    override fun seekTtsToParagraph(paragraphIndex: Int) {
         if (narration.sessionActive) {
             narration.seekToIndex(paragraphIndex)
         } else {
@@ -4358,9 +4356,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun startTtsFromViewport() = readFromPoint(null, null)
+    override fun startTtsFromViewport() = readFromPoint(null, null)
 
-    fun startTtsAt(windowX: Float, windowY: Float) {
+    override fun startTtsAt(windowX: Float, windowY: Float) {
         val origin = IntArray(2)
         webView.getLocationInWindow(origin)
         @Suppress("DEPRECATION")
@@ -4503,14 +4501,22 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     /**
      * Get the current chapter name for quote context
      */
-    fun getCurrentChapterName(): String? {
+    override fun getCurrentChapterName(): String? {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return null
         return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapter_number.toDouble())
     }
 
-    /**
-     * Clear text selection in the WebView
-     */
+    override fun quoteSelectionText(): String? = pendingSelectedText ?: getSelectedText()
+
+    override fun quoteSelectionParagraphIndex(): Int? = pendingParagraphIndex
+
+    override fun clearQuoteSelection() {
+        clearTextSelection()
+        pendingSelectedText = null
+        pendingParagraphIndex = null
+    }
+
+    /** Clears the text selection in the WebView. */
     fun clearTextSelection() {
         evaluateJavascriptSafe(
             """
