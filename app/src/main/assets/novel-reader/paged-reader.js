@@ -149,25 +149,22 @@
         return Math.max(1, Math.ceil(el.scrollWidth / w));
     }
 
-    // Layout-based (offsetLeft/offsetParent chain), not paint-based (getBoundingClientRect):
-    // unaffected by the container's own `transform`.
-    function offsetLeftWithin(el, root) {
-        var x = 0;
-        var node = el;
-        while (node && node !== root) {
-            x += node.offsetLeft || 0;
-            node = node.offsetParent;
-        }
-        return x;
+    // offsetLeft ignores column fragmentation (every block in the multi-column flow reports its
+    // unfragmented position), so the column is read from the element's first box instead. Measured
+    // against the container's own box, the container's `transform` cancels out.
+    function leftWithin(el, root) {
+        var rects = el.getClientRects();
+        var box = rects.length ? rects[0] : el.getBoundingClientRect();
+        return box.left - root.getBoundingClientRect().left;
     }
 
     function pageOfElement(el) {
-        // SVG elements have no offsetLeft, so their nearest HTML ancestor is measured.
+        // SVG elements are measured by their nearest HTML ancestor.
         while (el && !(el instanceof HTMLElement)) el = el.parentNode;
         if (!el) return null;
-        var left = offsetLeftWithin(el, container());
+        var left = leftWithin(el, container());
         var w = pageWidth();
-        return w ? Math.floor(left / w) : 0;
+        return w ? Math.max(0, Math.floor((left + 1) / w)) : 0;
     }
 
     // animate=false (default) suppresses the CSS transition for restore/reflow landings;
