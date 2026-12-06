@@ -357,15 +357,8 @@ class ReaderActivity : BaseActivity() {
                 pendingAdjacentNavDirection = 0
                 pendingAdjacentNavFromHandoff = false
                 pendingHandoffFromChapterId = null
-                // The load that finished already moved past the chapter that ended, so the
-                // handoff lands on the new chapter instead of loading the one after it.
-                if (direction > 0 && fromHandoff && handoffFrom != null &&
-                    viewModel.state.value.viewerChapters?.prevChapter?.chapter?.id == handoffFrom
-                ) {
-                    return@onEach
-                }
                 if (direction > 0) {
-                    val job = loadNextChapterInternal(fromHandoff)
+                    val job = loadNextChapterInternal(fromHandoff, handoffFrom)
                     if (fromHandoff) handoffNavigationJob = job
                 } else {
                     loadPreviousChapterInternal()
@@ -1923,10 +1916,10 @@ class ReaderActivity : BaseActivity() {
      * has set pendingTtsAutoStart and needs it to survive the chapter swap so playback
      * resumes; [loadNextChapter] would clear it via [stopNovelTtsForManualNav].
      */
-    internal fun loadNextChapterForTtsHandoff(): Job =
+    internal fun loadNextChapterForTtsHandoff(endedChapterId: Long? = null): Job =
         // A repeated handoff reuses the load in flight rather than queueing a second next chapter.
         handoffNavigationJob?.takeIf { it.isActive }
-            ?: loadNextChapterInternal(fromHandoff = true).also { handoffNavigationJob = it }
+            ?: loadNextChapterInternal(fromHandoff = true, endedChapterId).also { handoffNavigationJob = it }
 
     internal fun cancelHandoffNavigation() {
         handoffNavigationJob?.cancel()
@@ -1937,8 +1930,9 @@ class ReaderActivity : BaseActivity() {
         pendingHandoffFromChapterId = null
     }
 
-    private fun loadNextChapterInternal(fromHandoff: Boolean = false): Job {
+    private fun loadNextChapterInternal(fromHandoff: Boolean = false, endedChapterId: Long? = null): Job {
         return lifecycleScope.launch {
+            val currentId = viewModel.state.value.viewerChapters?.currChapter?.chapter?.id
             if (viewModel.state.value.isLoadingAdjacentChapter) {
                 // Don't drop this navigation silently - a paged-mode edge-crossing swipe (or the
                 // toolbar button) racing an in-flight adjacent-chapter load (e.g. TTS auto-play's
@@ -1946,10 +1940,12 @@ class ReaderActivity : BaseActivity() {
                 // edge-crossing latch pending on the unrelated load's completion.
                 pendingAdjacentNavDirection = 1
                 pendingAdjacentNavFromHandoff = fromHandoff
-                pendingHandoffFromChapterId =
-                    if (fromHandoff) viewModel.state.value.viewerChapters?.currChapter?.chapter?.id else null
+                pendingHandoffFromChapterId = if (fromHandoff) endedChapterId ?: currentId else null
                 return@launch
             }
+            // A handoff advances from the chapter that ended. If another navigation already
+            // made a different chapter current, loading "next" from there would skip it.
+            if (fromHandoff && endedChapterId != null && currentId != endedChapterId) return@launch
             resetNovelPageInfoIfPaged()
             if (!viewModel.loadNextChapter()) return@launch
             (viewModel.state.value.viewer as? NovelWebViewViewer)?.onChapterNavigate("next")

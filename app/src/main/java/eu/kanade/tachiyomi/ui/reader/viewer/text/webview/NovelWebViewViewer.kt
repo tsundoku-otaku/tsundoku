@@ -2543,7 +2543,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         narration.armAutoPlay()
-        narrationHandoffLoadJob = activity.loadNextChapterForTtsHandoff()
+        narrationHandoffLoadJob = activity.loadNextChapterForTtsHandoff(narration.boundChapterId)
     }
 
     private fun handoffNarrationToAppendedChapter() {

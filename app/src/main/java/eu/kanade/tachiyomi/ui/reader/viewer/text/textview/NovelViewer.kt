@@ -1436,13 +1436,20 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
             return
         }
         val chapters = activity.viewModel.state.value.viewerChapters ?: currentChapters
+        if (chapters != null && chapters.currChapter.chapter.id != endedChapterId &&
+            chapters.prevChapter?.chapter?.id == endedChapterId
+        ) {
+            // A manual Next already committed the following chapter: narrate it once it loads.
+            pendingNarrationChapterId = chapters.currChapter.chapter.id
+            return
+        }
         val next = chapters?.nextChapter?.takeIf { chapters.currChapter.chapter.id == endedChapterId }
         if (next == null) {
             narration.stop()
             return
         }
         pendingNarrationChapterId = next.chapter.id
-        narrationHandoffJob = activity.loadNextChapterForTtsHandoff()
+        narrationHandoffJob = activity.loadNextChapterForTtsHandoff(endedChapterId)
     }
 
     private fun isNarrationBlocked(): Boolean = activity.isTranslationEnabled()
