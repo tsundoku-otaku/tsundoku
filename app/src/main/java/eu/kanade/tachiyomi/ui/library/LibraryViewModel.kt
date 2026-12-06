@@ -1463,7 +1463,8 @@ class LibraryViewModel(
             getLibraryManga.applyBatchMangaDetailUpdates(
                 ids.associateWith { { manga: Manga -> manga.copy(isPinned = pin) } },
             )
-            // Paged mode loads each category in DB order, which now has the pinned entries first.
+            // Experimental paged mode stores the pin and shows the badge but does not reorder entries;
+            // pinned-first ordering applies to the default (non-paged) library only.
             if (getLibraryManga.isPaginationEnabled()) getLibraryManga.refreshForced()
         }
     }

@@ -15,7 +15,8 @@ import kotlin.random.Random
  * @param randomSeed seed for [LibrarySort.Type.Random], so the order is stable until the seed changes.
  * @param pagedTieBreak order like the experimental paged library's SQL (NOCASE titles, ties on id in the
  * sort direction) so a category keeps its order when it moves between SQL and in-memory loads. That SQL
- * does not order by the pin, so neither does this mode.
+ * does not order by the pin, so neither does this mode: in the paged library a pin is stored and badged
+ * but entries are not reordered.
  */
 internal fun List<LibraryItem>.sortedForLibrary(
     sort: LibrarySort,
