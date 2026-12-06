@@ -29,6 +29,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Mangascreen scroll to top/current/bottom buttons have option to move into/out of overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#457](https://github.com/tsundoku-otaku/tsundoku/pull/457)
 - Chapters without a name show "Chapter N" [@mrissaoussama](https://github.com/mrissaoussama) [#486](https://github.com/tsundoku-otaku/tsundoku/pull/486)
 
+### Improved
+- Chapter search and word count read a book once per scan instead of reopening it for every chapter [@RibatTRW](https://github.com/RibatTRW) [#511](https://github.com/tsundoku-otaku/tsundoku/pull/511)
+
 ### Removed
 - Normalize manga URLs and Remove duplicate URL entries maintenance actions [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 
