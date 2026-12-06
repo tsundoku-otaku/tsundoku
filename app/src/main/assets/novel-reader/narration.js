@@ -92,9 +92,15 @@
                 if (added[i] === cls) before = background(el);
                 el.classList.add(added[i]);
             }
+            // A class the markup already carries is measured by lifting it for a moment.
+            if (added.indexOf(cls) < 0) {
+                el.classList.remove(cls);
+                before = background(el);
+                el.classList.add(cls);
+            }
             // A book rule that styles its narration class wins; when the class changes nothing, the
             // paragraph's own background (or none) would hide the mark, so the reader's highlight applies.
-            if ((before === null || background(el) === before) && !el.classList.contains(FALLBACK)) {
+            if (background(el) === before && !el.classList.contains(FALLBACK)) {
                 el.classList.add(FALLBACK);
                 added.push(FALLBACK);
             }

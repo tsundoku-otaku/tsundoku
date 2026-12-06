@@ -1301,10 +1301,17 @@ class NovelViewer(val activity: ReaderActivity) : Viewer {
                 val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return
                 val length = loaded.block.fullText?.length?.takeIf { it > 0 } ?: return
                 val page = loaded.chapter.pages?.firstOrNull() ?: return
-                val percent = scrollProgressOfOffset(loaded, range.first)?.let(NovelProgress::progressToPercent)
-                    ?: (range.first * 100 / length)
+                val progress = scrollProgressOfOffset(loaded, range.first)
+                val percent = (progress?.let(NovelProgress::progressToPercent) ?: (range.first * 100 / length))
+                    .coerceIn(0, 100)
                 val allowance = if (narration.takeUserSeek(chapterId)) 100 else 10
-                activity.saveNovelProgress(page, percent.coerceIn(0, 100), allowance)
+                activity.saveNovelProgress(page, percent, allowance)
+                // A later flush of this chapter must not send the scroll position from before the checkpoint.
+                if (pendingSave?.first?.chapter === page.chapter) {
+                    progressSaveJob?.cancel()
+                    pendingSave = null
+                }
+                if (currentPage?.chapter === page.chapter) lastSavedProgress = progress ?: (percent / 100f)
             }
 
             override fun onChapterEnded(chapterId: Long) = handoffNarrationToNextChapter(chapterId)
