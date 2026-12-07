@@ -26,10 +26,12 @@ private fun CountDownLatch.awaitUninterruptibly() {
 
 class RegexReplacementsProcessorTest {
 
-    private fun prefs(rulesJson: String): ReaderPreferences {
+    private fun prefs(rulesJson: String, categoriesJson: String = "[]"): ReaderPreferences {
         val pref: Preference<String> = mockk { every { get() } returns rulesJson }
+        val categoriesPref: Preference<String> = mockk { every { get() } returns categoriesJson }
         return mockk<ReaderPreferences>().apply {
             every { novelRegexReplacements } returns pref
+            every { novelRegexCategories } returns categoriesPref
         }
     }
 
@@ -52,6 +54,17 @@ class RegexReplacementsProcessorTest {
     }
 
     private fun rulesJson(vararg rules: String): String = rules.joinToString(prefix = "[", postfix = "]")
+
+    @Test
+    fun `rules in a disabled category are skipped`() {
+        val off = rule("cat", "dog").replace("{", "{\"categoryId\":\"off\",")
+        val on = rule("red", "blue").replace("{", "{\"categoryId\":\"on\",")
+        val categories = """[{"id":"off","name":"Off","manuallyEnabled":false},{"id":"on","name":"On"}]"""
+        val result = RegexReplacementsProcessor.apply("red cat", prefs(rulesJson(off, on), categories))
+        assertEquals("blue cat", result)
+        val reenabled = categories.replace("false", "true")
+        assertEquals("blue dog", RegexReplacementsProcessor.apply("red cat", prefs(rulesJson(off, on), reenabled)))
+    }
 
     @Test
     fun `empty rules list returns input unchanged`() {
@@ -228,12 +241,18 @@ class RegexReplacementsProcessorTest {
         val finished = CountDownLatch(2)
         val results = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
         assertThrows(RegexTimeoutException::class.java) {
-            runWithRegexTimeout(20, onLateFinish = { results += it; finished.countDown() }) {
+            runWithRegexTimeout(20, onLateFinish = {
+                results += it
+                finished.countDown()
+            }) {
                 release.awaitUninterruptibly()
             }
         }
         assertThrows(RegexTimeoutException::class.java) {
-            runWithRegexTimeout(20, onLateFinish = { results += it; finished.countDown() }) {
+            runWithRegexTimeout(20, onLateFinish = {
+                results += it
+                finished.countDown()
+            }) {
                 release.awaitUninterruptibly()
                 error("failed")
             }

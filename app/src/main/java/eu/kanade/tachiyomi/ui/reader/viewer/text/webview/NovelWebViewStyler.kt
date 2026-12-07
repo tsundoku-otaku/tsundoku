@@ -4,6 +4,11 @@ import android.view.View
 import android.webkit.WebView
 import androidx.core.net.toUri
 import eu.kanade.presentation.reader.settings.CodeSnippet
+import eu.kanade.presentation.reader.settings.SnippetJson
+import eu.kanade.presentation.reader.settings.categoryGatePasses
+import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
+import eu.kanade.presentation.reader.settings.inDisplayOrder
+import eu.kanade.presentation.reader.settings.withUniqueIds
 import eu.kanade.presentation.reader.settings.safeTitle
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -23,7 +28,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
-import kotlinx.serialization.json.Json
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewHosts.FONT_URL_PREFIX
 import logcat.LogPriority
 import logcat.logcat
 
@@ -74,9 +79,13 @@ internal class NovelWebViewStyler(
         val useOriginalFonts = preferences.novelUseOriginalFonts.get()
 
         val cssSnippetsJson = preferences.novelCustomCssSnippets.get()
+        val cssCategories = decodeCategoriesOrEmpty(preferences.novelCssCategories.get())
         val enabledSnippetsCss = try {
-            val snippets = Json.decodeFromString<List<CodeSnippet>>(cssSnippetsJson)
-            snippets.filter { it.enabled }.joinToString("\n") { it.code }
+            val snippets = SnippetJson.decodeFromString<List<CodeSnippet>>(cssSnippetsJson)
+            snippets
+                .inDisplayOrder(cssCategories) { it.categoryId }
+                .filter { it.enabled && categoryGatePasses(it.categoryId, cssCategories) }
+                .joinToString("\n") { it.code }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Failed to parse CSS snippets: ${e.message}" }
             ""
@@ -286,9 +295,15 @@ internal class NovelWebViewStyler(
         }
 
         val jsSnippetsJson = preferences.novelCustomJsSnippets.get()
+        val jsCategories = decodeCategoriesOrEmpty(preferences.novelJsCategories.get())
         val enabledSnippets = try {
-            Json.decodeFromString<List<CodeSnippet>>(jsSnippetsJson)
-                .filter { it.enabled && (!isAppend || it.runOnAppend) }
+            // Same id repair as the settings sheet, so saving it doesn't make a snippet look new
+            SnippetJson.decodeFromString<List<CodeSnippet>>(jsSnippetsJson)
+                .withUniqueIds({ it.id }) { snippet, id -> snippet.copy(id = id) }
+                .inDisplayOrder(jsCategories) { it.categoryId }
+                .filter {
+                    it.enabled && (!isAppend || it.runOnAppend) && categoryGatePasses(it.categoryId, jsCategories)
+                }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "Failed to parse JS snippets: ${e.message}" }
             emptyList()
@@ -386,10 +401,6 @@ internal class NovelWebViewStyler(
     }
 
     companion object {
-        // Sentinel URL the injected @font-face points at; resolved by interceptFont() in the
-        // WebView's shouldInterceptRequest. Never hits the network.
-        const val FONT_URL_PREFIX = "https://tsundoku.font/custom"
-
         // Collapsed rather than display:none, chapter tracking reads the divider positions
         internal fun hideChapterSeparatorCss(hide: Boolean): String = if (hide) {
             ".$CHAPTER_DIVIDER_CLASS { border: none !important; margin: 0 !important; height: 0 !important; }"
