@@ -25,6 +25,8 @@ internal object LinkOnlyMovementMethod : MovementMethod {
         val x = (event.x.toInt() - widget.totalPaddingLeft + widget.scrollX)
         val y = (event.y.toInt() - widget.totalPaddingTop + widget.scrollY)
         val line = layout.getLineForVertical(y)
+        // Blank space beside a line maps to its nearest offset, which may be a link it doesn't touch.
+        if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return false
         val off = layout.getOffsetForHorizontal(line, x.toFloat())
         val links = buffer.getSpans(off, off, ClickableSpan::class.java)
         if (links.isNotEmpty()) {

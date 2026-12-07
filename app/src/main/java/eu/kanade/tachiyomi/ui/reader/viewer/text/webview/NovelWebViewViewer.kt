@@ -3025,8 +3025,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 return@launch
             }
             val chapterId = chapter.chapter.id ?: return@launch
-            // Another tap may have started loading while this one looked the chapter up.
-            if (docState != DocState.READY || activity.viewModel.state.value.isLoadingAdjacentChapter) return@launch
+            // Another tap may have started loading, or editing may have begun, while this one looked
+            // the chapter up. Loading a chapter now would drop unsaved edits without the save prompt.
+            if (docState != DocState.READY || isEditingMode ||
+                activity.viewModel.state.value.isLoadingAdjacentChapter
+            ) {
+                return@launch
+            }
             val fragment = Uri.parse(url).fragment?.takeIf { it.isNotEmpty() }
             if (chapterId in loadedChapterIds) {
                 activity.stopNovelTtsForManualNav()

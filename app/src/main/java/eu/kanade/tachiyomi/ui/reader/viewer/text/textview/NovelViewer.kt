@@ -169,6 +169,11 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private class PendingLink(val chapterId: Long)
 
+    // Down time of the gesture in progress, and of the last gesture that opened a link. A link opens
+    // on ACTION_UP, before the confirmed tap, so the tap must not also run a tap-zone action.
+    private var touchDownTime = 0L
+    private var linkTapDownTime = -1L
+
     // Latched once the novel has no further chapter to append.
     private var reachedNovelEnd = false
 
@@ -218,6 +223,8 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 if (e.eventTime - e.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) return true
                 // Never toggle menu while text is selected
                 if (loadedChapters.any { it.block.hasSelection() }) return false
+                // The link this tap opened may have jumped away, so the hit test below can't tell.
+                if (e.downTime == linkTapDownTime) return true
                 // Non-selectable text already clicked the link through LinkOnlyMovementMethod.
                 linkSpanAt(e)?.let { (span, view) ->
                     if (preferences.novelTextSelectable.get()) span.onClick(view)
@@ -283,6 +290,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private fun initViews() {
         scrollView = object : NestedScrollView(activity) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) touchDownTime = ev.downTime
                 gestureDetector.onTouchEvent(ev)
                 return super.dispatchTouchEvent(ev)
             }
@@ -2167,10 +2175,17 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     override fun setChapters(chapters: ViewerChapters) {
         renderGeneration++
+        val newChapterId = chapters.currChapter.chapter.id
+        // A move to another chapter abandons a link target still loading. A re-render of the shown
+        // chapter passes it again and keeps the target.
+        if (pendingLink?.chapterId != newChapterId && newChapterId != currentChapters?.currChapter?.chapter?.id) {
+            pendingLink = null
+        }
         // A getPageList failure leaves the chapter in Error state with no pages - must be checked
         // before the null-pages early return below, which would otherwise swallow it silently.
         val chapterLoadError = (chapters.currChapter.state as? ReaderChapter.State.Error)?.error
         if (chapterLoadError != null) {
+            dropPendingLinkFor(newChapterId)
             hideLoadingIndicator()
             abortPendingTtsOnLoadFailure()
             displayError(chapterLoadError)
@@ -2178,7 +2193,6 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
         val page = chapters.currChapter.pages?.firstOrNull() ?: return
 
-        val newChapterId = chapters.currChapter.chapter.id
         val isAlreadyLoaded = loadedChapters.any { it.chapter.chapter.id == newChapterId }
         val clearsQueue = !preferences.novelInfiniteScroll.get() || !isAlreadyLoaded
 
@@ -2231,6 +2245,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val loader = page.chapter.pageLoader
             if (loader == null) {
                 logcat(LogPriority.ERROR) { "NovelViewer: No page loader available" }
+                dropPendingLinkFor(newChapterId)
                 hideLoadingIndicator()
                 abortPendingTtsOnLoadFailure()
                 return@launch
@@ -2243,6 +2258,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
                 }
             } catch (e: TimeoutCancellationException) {
+                dropPendingLinkFor(newChapterId)
                 hideLoadingIndicator()
                 abortPendingTtsOnLoadFailure()
                 displayError(e)
@@ -2256,6 +2272,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)
                 }
                 is Page.State.Error -> {
+                    dropPendingLinkFor(newChapterId)
                     hideLoadingIndicator()
                     abortPendingTtsOnLoadFailure()
                     displayError(state.error)
@@ -2465,8 +2482,8 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 val y = e.rawY - location[1] - view.totalPaddingTop
                 if (y < 0 || y > layout.height || x < 0) continue
                 val line = layout.getLineForVertical(y.toInt())
+                if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) continue
                 val offset = layout.getOffsetForHorizontal(line, x)
-                if (x > layout.getLineRight(line)) continue
                 val span = text.getSpans(offset, offset, ClickableSpan::class.java).firstOrNull {
                     offset >= text.getSpanStart(it) && offset < text.getSpanEnd(it)
                 } ?: return null
@@ -2478,6 +2495,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     // Links to this novel's chapters open in the reader, other sites in the browser.
     private fun onLinkClicked(span: NovelLinkSpan, view: View) {
+        linkTapDownTime = touchDownTime
         val loaded = loadedChapters.firstOrNull { view in it.block.chunkViews } ?: return
         if (activity.viewModel.state.value.isLoadingAdjacentChapter) return
         scope.launch {
@@ -2548,10 +2566,16 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
+    // A failed load of the link target must not make a later normal open of it start at the top.
+    private fun dropPendingLinkFor(chapterId: Long?) {
+        if (pendingLink?.chapterId == chapterId) pendingLink = null
+    }
+
     private fun restoreProgress(page: ReaderPage) {
         // A chapter opened from a link starts at its top, not at its saved position.
+        // Restores of other chapters, such as a re-render while the target loads, keep the target.
         val opensAtLink = pendingLink?.chapterId == page.chapter.chapter.id
-        pendingLink = null
+        if (opensAtLink) pendingLink = null
         val jumpProgress = if (opensAtLink) null else activity.viewModel.takeJumpProgress(page.chapter)
         val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
         val isRead = page.chapter.chapter.read
