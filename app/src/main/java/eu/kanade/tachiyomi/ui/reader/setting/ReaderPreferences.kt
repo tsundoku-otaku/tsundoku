@@ -293,6 +293,11 @@ class ReaderPreferences(
     // Opt-in: kept off in case a WebChromeClient breaks compat on some OEM WebView builds.
     val novelWebViewDevTools: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_webview_devtools", false)
 
+    val novelWebViewStorageEnabled: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_novel_webview_storage_enabled",
+        true,
+    )
+
     val novelConsoleErrorToast: Preference<Boolean> = preferenceStore.getBoolean(
         "pref_novel_console_error_toast",
         false,

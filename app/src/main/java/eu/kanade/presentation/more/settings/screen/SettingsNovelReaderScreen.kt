@@ -563,6 +563,13 @@ object SettingsNovelReaderScreen : SearchableSettings {
                         subtitle = "Allow embedded/source CSS to override reader theme colors",
                     ),
                 )
+                add(
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = readerPreferences.novelWebViewStorageEnabled,
+                        title = stringResource(TDMR.strings.pref_novel_webview_storage_enabled),
+                        subtitle = stringResource(TDMR.strings.pref_novel_webview_storage_enabled_summary),
+                    ),
+                )
             },
         )
     }
