@@ -630,6 +630,7 @@
     <string name="pref_novel_vertical_scrollbar_position">Vertical scrollbar side</string>
     <string name="novel_vertical_scrollbar_left">Vertical left</string>
     <string name="novel_vertical_scrollbar_right">Vertical right</string>
+    <string name="pref_novel_hide_webview_scrollbar">Hide WebView scrollbar</string>
     <string name="pref_novel_css_snippets">CSS Snippets</string>
 
     <!-- Novel Download Throttling (category headers only) -->
