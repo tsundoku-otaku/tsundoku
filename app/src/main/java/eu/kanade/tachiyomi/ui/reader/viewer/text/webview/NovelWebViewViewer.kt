@@ -31,7 +31,11 @@ import android.widget.FrameLayout
 import androidx.annotation.Keep
 import androidx.lifecycle.Lifecycle
 import eu.kanade.presentation.util.chapterTitleOrNumber
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -108,18 +112,25 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
+import okhttp3.CookieJar
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.injectLazy
+import java.io.File
 import kotlin.math.ceil
 
 class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
@@ -378,7 +389,29 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private var attachListener: View.OnAttachStateChangeListener? = null
     private var currentPage: ReaderPage? = null
     private var currentChapters: ViewerChapters? = null
-    private val imageCache = NovelWebViewImageCache(activity.cacheDir, scope)
+    private val imageCache = NovelWebViewImageCache(
+        File(activity.cacheDir, NovelWebViewImageCache.DIR_NAME),
+        scope,
+    )
+    private val networkHelper: NetworkHelper by injectLazy()
+
+    // Images on the source's own site keep its client, rate limit and interceptors. Other hosts are
+    // exempt from source throttling, as WebView's own loads were, so they don't use up the source's budget.
+    private val sourceImageClient by lazy {
+        val base = (activity.viewModel.getSource() as? HttpSource)?.client ?: networkHelper.client
+        NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
+    }
+
+    // No cookie jar: a page fetch may omit credentials, which the intercepted request doesn't reveal.
+    // Images that need cookies get a non-2xx here and fall back to WebView's own loading. Cloudflare
+    // recovery is dropped too: its retry needs the clearance cookie, so it would only delay that fallback.
+    private val otherHostImageClient by lazy {
+        val base = networkHelper.client.rateLimitExempt().newBuilder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .apply { interceptors().removeAll { it is CloudflareInterceptor } }
+            .build()
+        NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
+    }
     private val storage = NovelWebViewStorage.create(activity) { preferences.novelWebViewStorageEnabled.get() }
 
     private var lastSavedProgress = 0f
@@ -1368,6 +1401,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         currentPage?.chapter?.chapter?.id ?: currentChapters?.currChapter?.chapter?.id
                     val fallbackLoader = activity.viewModel.state.value.viewerChapters?.currChapter?.pageLoader
                     imageCache.intercept(url, fallbackChapterId, fallbackLoader)?.let { return it }
+                    interceptRemoteImage(url, request)?.let { return it }
                     return super.shouldInterceptRequest(view, request)
                 }
 
@@ -1537,6 +1571,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             evaluateJs = { js -> evaluateJavascriptSafe(js, null) },
         )
         styler.applyScrollbarSettings()
+        scope.launch {
+            merge(
+                preferences.novelHideWebViewScrollbar.changes().drop(1),
+                preferences.novelShowProgressSlider.changes().drop(1),
+            ).collect { styler.applyScrollbarSettings() }
+        }
 
         val (finalBgColor, _) = getThemeColors(preferences.novelTheme.get())
         webView.setBackgroundColor(finalBgColor)
@@ -2422,6 +2462,61 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
+    // Proxies image requests through a disk-cached OkHttp client for sources whose images fail in WebView's own stack.
+    private fun interceptRemoteImage(
+        url: String,
+        request: android.webkit.WebResourceRequest,
+    ): android.webkit.WebResourceResponse? {
+        if (request.method?.uppercase() != "GET") return null
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        val headers = request.requestHeaders
+        val accept = headers.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value
+        if (accept?.contains("image/", ignoreCase = true) != true) return null
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+            ?: sourceBaseUrl()?.let { "${it.trimEnd('/')}/" }
+
+        val httpUrl = url.toHttpUrlOrNull() ?: return null
+        if (NovelWebViewRemoteImageClient.isPrivateHost(httpUrl.host)) return null
+
+        var response: Response? = null
+        return try {
+            val sourceHost = sourceBaseUrl()?.toHttpUrlOrNull()?.host
+            val onSourceSite = NovelWebViewRemoteImageClient.isSourceHost(httpUrl.host, sourceHost)
+            // The source's own headers (user agent, custom keys) go only to its own site.
+            val sourceHeaders = (activity.viewModel.getSource() as? HttpSource)?.headers
+                ?.takeIf { onSourceSite }
+            val call = Request.Builder().url(httpUrl)
+                .apply { sourceHeaders?.let { headers(it) } }
+                .header("Accept", accept)
+                .apply { referer?.let { header("Referer", it) } }
+                .build()
+            val client = if (onSourceSite) sourceImageClient else otherHostImageClient
+            val result = client.newCall(call).execute().also { response = it }
+            val proxied = NovelWebViewRemoteImageClient.toProxiedImage(
+                statusCode = result.code,
+                message = result.message,
+                contentType = result.header("Content-Type"),
+                headers = result.headers.names().associateWith { result.header(it).orEmpty() },
+            )
+            if (proxied == null) {
+                result.close()
+                return null
+            }
+            android.webkit.WebResourceResponse(
+                proxied.mimeType,
+                null,
+                proxied.statusCode,
+                proxied.reasonPhrase,
+                proxied.headers,
+                result.body.byteStream(),
+            )
+        } catch (e: Exception) {
+            response?.close()
+            logcat(LogPriority.DEBUG) { "NovelWebViewViewer: remote image proxy failed for $url (${e.message})" }
+            null
+        }
+    }
+
     private fun emptyNotFound(): android.webkit.WebResourceResponse =
         android.webkit.WebResourceResponse(
             "text/plain",
@@ -2812,14 +2907,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             }
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (volumeKeysActive) {
-                    if (!isUp) pageScrollBy(1, 0.3)
+                    if (!isUp) pageScrollBy(1, (preferences.novelVolumeKeysScrollFraction() ?: 0.3f).toDouble())
                     return true
                 }
                 return false
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (volumeKeysActive) {
-                    if (!isUp) pageScrollBy(-1, 0.3)
+                    if (!isUp) pageScrollBy(-1, (preferences.novelVolumeKeysScrollFraction() ?: 0.3f).toDouble())
                     return true
                 }
                 return false
