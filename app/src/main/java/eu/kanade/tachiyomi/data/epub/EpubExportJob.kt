@@ -14,6 +14,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import eu.kanade.presentation.reader.settings.CodeSnippet
+import eu.kanade.presentation.reader.settings.SnippetJson
 import eu.kanade.presentation.reader.settings.categoryGatePasses
 import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
@@ -35,7 +36,6 @@ import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
@@ -1406,7 +1406,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
 
     private fun decodeSnippets(json: String, label: String): List<CodeSnippet> {
         return try {
-            Json.decodeFromString<List<CodeSnippet>>(json)
+            SnippetJson.decodeFromString<List<CodeSnippet>>(json)
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "Failed to decode $label snippets for export" }
             emptyList()

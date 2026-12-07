@@ -4,6 +4,7 @@ import android.view.View
 import android.webkit.WebView
 import androidx.core.net.toUri
 import eu.kanade.presentation.reader.settings.CodeSnippet
+import eu.kanade.presentation.reader.settings.SnippetJson
 import eu.kanade.presentation.reader.settings.categoryGatePasses
 import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
 import eu.kanade.presentation.reader.settings.safeTitle
@@ -25,7 +26,6 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
-import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import logcat.logcat
 
@@ -78,7 +78,7 @@ internal class NovelWebViewStyler(
         val cssSnippetsJson = preferences.novelCustomCssSnippets.get()
         val cssCategories = decodeCategoriesOrEmpty(preferences.novelCssCategories.get())
         val enabledSnippetsCss = try {
-            val snippets = Json.decodeFromString<List<CodeSnippet>>(cssSnippetsJson)
+            val snippets = SnippetJson.decodeFromString<List<CodeSnippet>>(cssSnippetsJson)
             snippets
                 .filter { it.enabled && categoryGatePasses(it.categoryId, cssCategories) }
                 .joinToString("\n") { it.code }
@@ -293,7 +293,7 @@ internal class NovelWebViewStyler(
         val jsSnippetsJson = preferences.novelCustomJsSnippets.get()
         val jsCategories = decodeCategoriesOrEmpty(preferences.novelJsCategories.get())
         val enabledSnippets = try {
-            Json.decodeFromString<List<CodeSnippet>>(jsSnippetsJson)
+            SnippetJson.decodeFromString<List<CodeSnippet>>(jsSnippetsJson)
                 .filter {
                     it.enabled && (!isAppend || it.runOnAppend) && categoryGatePasses(it.categoryId, jsCategories)
                 }
