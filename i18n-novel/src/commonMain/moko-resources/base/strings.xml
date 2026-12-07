@@ -485,6 +485,22 @@
     <string name="novel_tag_text">text</string>
     <string name="novel_rule_format">/%1$s/ → %2$s</string>
     <string name="novel_rule_remove">(remove)</string>
+    <string name="novel_category_add_item">Add item here</string>
+    <string name="novel_category_counts">%1$d of %2$d on</string>
+    <string name="novel_category_name">Category name</string>
+    <string name="novel_category_new_option">New category…</string>
+    <string name="novel_category_off_via">Off via %1$s</string>
+    <string name="novel_category_picker_label">Category</string>
+    <string name="novel_delete_category_confirm">Delete this category? Rules/snippets in it become uncategorized.</string>
+    <string name="novel_new_category">New category</string>
+    <string name="novel_rename_category">Rename category</string>
+    <string name="novel_rule_detail_format">%1$s: %2$s -&gt; %3$s%4$s</string>
+    <string name="novel_rule_flag_case_sensitive">case sensitive</string>
+    <string name="novel_rule_flag_whole_word">whole word</string>
+    <string name="novel_rule_flags_format"> (%1$s)</string>
+    <string name="novel_rule_kind_regex">regex</string>
+    <string name="novel_rule_kind_text">text</string>
+    <string name="novel_snippets_load_failed">The saved list could not be read. Editing is disabled so it is not overwritten.</string>
     <string name="novel_no_rules">No rules added. Rules apply to chapter content before rendering.</string>
     <string name="novel_edit_rule">Edit Rule</string>
     <string name="novel_add_rule_title">Add Find &amp; Replace Rule</string>
@@ -573,6 +589,7 @@
     <string name="pref_novel_auto_scroll">Auto scroll</string>
     <string name="pref_novel_auto_scroll_speed">Auto scroll speed</string>
     <string name="pref_novel_volume_keys_scroll">Volume keys scroll</string>
+    <string name="pref_novel_volume_keys_scroll_amount">Volume keys scroll amount</string>
     <string name="pref_novel_tap_to_scroll">Tap to scroll</string>
     <string name="pref_novel_text_selectable">Enable text selection</string>
     <string name="pref_novel_hide_chapter_title">Hide chapter title in content</string>
@@ -614,6 +631,7 @@
     <string name="pref_novel_vertical_scrollbar_position">Vertical scrollbar side</string>
     <string name="novel_vertical_scrollbar_left">Vertical left</string>
     <string name="novel_vertical_scrollbar_right">Vertical right</string>
+    <string name="pref_novel_hide_webview_scrollbar">Hide WebView scrollbar</string>
     <string name="pref_novel_css_snippets">CSS Snippets</string>
 
     <!-- Novel Download Throttling (category headers only) -->
@@ -1071,4 +1089,8 @@
     <string name="filter_preset_delete">Delete preset</string>
     <string name="filter_preset_search_text">Search: %1$s</string>
     <string name="filter_preset_search_not_default">Includes search text, so it can\'t be the default</string>
+    <string name="stepper_clamped">Will be set to %1$s</string>
+    <string name="stepper_decrease">Decrease</string>
+    <string name="stepper_enter_value">Enter value (%1$s to %2$s)</string>
+    <string name="stepper_increase">Increase</string>
 </resources>

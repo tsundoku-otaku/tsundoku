@@ -45,6 +45,7 @@ internal class NovelTextViewPreferenceObserver(
                 preferences.novelParagraphSpacing.changes(),
                 preferences.novelShowRawHtml.changes(),
                 preferences.novelRegexReplacements.changes(),
+                preferences.novelRegexCategories.changes(),
                 preferences.novelAutoSplitText.changes(),
                 preferences.novelAutoSplitWordCount.changes(),
                 preferences.novelBlockMedia.changes(),
@@ -96,7 +97,7 @@ internal class NovelTextViewPreferenceObserver(
     companion object {
         // drop counts = number of merged flows, suppresses initial-emit spurious refresh
         private const val STYLE_PREF_COUNT = 11
-        private const val CONTENT_PREF_COUNT = 7
+        private const val CONTENT_PREF_COUNT = 8
         private const val LOWERCASE_AND_TITLE_PREF_COUNT = 2
         private const val TTS_PREF_COUNT = 3
         private const val STYLE_DEBOUNCE_MS = 120L

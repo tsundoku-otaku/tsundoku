@@ -112,7 +112,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1567,6 +1569,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             evaluateJs = { js -> evaluateJavascriptSafe(js, null) },
         )
         styler.applyScrollbarSettings()
+        scope.launch {
+            merge(
+                preferences.novelHideWebViewScrollbar.changes().drop(1),
+                preferences.novelShowProgressSlider.changes().drop(1),
+            ).collect { styler.applyScrollbarSettings() }
+        }
 
         val (finalBgColor, _) = getThemeColors(preferences.novelTheme.get())
         webView.setBackgroundColor(finalBgColor)
@@ -2890,14 +2898,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             }
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (volumeKeysActive) {
-                    if (!isUp) pageScrollBy(1, 0.3)
+                    if (!isUp) pageScrollBy(1, (preferences.novelVolumeKeysScrollFraction() ?: 0.3f).toDouble())
                     return true
                 }
                 return false
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (volumeKeysActive) {
-                    if (!isUp) pageScrollBy(-1, 0.3)
+                    if (!isUp) pageScrollBy(-1, (preferences.novelVolumeKeysScrollFraction() ?: 0.3f).toDouble())
                     return true
                 }
                 return false

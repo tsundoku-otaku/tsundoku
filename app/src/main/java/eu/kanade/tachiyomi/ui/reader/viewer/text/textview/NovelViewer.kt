@@ -264,6 +264,16 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         setupScrollListener()
     }
 
+    private fun volumeScroll(down: Boolean) {
+        val fraction = preferences.novelVolumeKeysScrollFraction()
+        if (fraction == null) {
+            scrollView.pageScroll(if (down) View.FOCUS_DOWN else View.FOCUS_UP)
+        } else {
+            val px = (scrollView.height * fraction).toInt()
+            scrollView.smoothScrollBy(0, if (down) px else -px)
+        }
+    }
+
     private fun initViews() {
         scrollView = object : NestedScrollView(activity) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -2955,14 +2965,14 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             }
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (preferences.novelVolumeKeysScroll.get() && !activity.viewModel.state.value.menuVisible) {
-                    if (!isUp) scrollView.pageScroll(View.FOCUS_DOWN)
+                    if (!isUp) volumeScroll(down = true)
                     return true
                 }
                 return false
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (preferences.novelVolumeKeysScroll.get() && !activity.viewModel.state.value.menuVisible) {
-                    if (!isUp) scrollView.pageScroll(View.FOCUS_UP)
+                    if (!isUp) volumeScroll(down = false)
                     return true
                 }
                 return false
