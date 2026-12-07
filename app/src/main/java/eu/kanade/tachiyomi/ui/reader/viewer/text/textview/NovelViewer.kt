@@ -164,7 +164,10 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private var chapterEntryTime = 0L
 
     // Chapter a tapped link is loading; it opens at its start instead of its saved position.
-    private var pendingLinkChapterId: Long? = null
+    // Compared by identity, so a failed later tap can't clear an earlier tap's target.
+    private var pendingLink: PendingLink? = null
+
+    private class PendingLink(val chapterId: Long)
 
     // Latched once the novel has no further chapter to append.
     private var reachedNovelEnd = false
@@ -2488,6 +2491,8 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 return@launch
             }
             val chapterId = chapter.chapter.id ?: return@launch
+            // Another tap may have started loading while this one looked the chapter up.
+            if (activity.viewModel.state.value.isLoadingAdjacentChapter) return@launch
             val targetIndex = loadedChapters.indexOfFirst { it.chapter.chapter.id == chapterId }
             if (targetIndex >= 0) {
                 activity.stopNovelTtsForManualNav()
@@ -2502,8 +2507,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 scrollView.scrollTo(0, loadedChapters[targetIndex].block.container.top.coerceAtLeast(0))
                 return@launch
             }
-            pendingLinkChapterId = chapterId
-            if (!activity.loadNovelChapterFromLink(chapter)) pendingLinkChapterId = null
+            val link = PendingLink(chapterId)
+            pendingLink = link
+            if (!activity.loadNovelChapterFromLink(chapter) && pendingLink === link) pendingLink = null
         }
     }
 
@@ -2544,8 +2550,8 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private fun restoreProgress(page: ReaderPage) {
         // A chapter opened from a link starts at its top, not at its saved position.
-        val opensAtLink = pendingLinkChapterId != null && pendingLinkChapterId == page.chapter.chapter.id
-        pendingLinkChapterId = null
+        val opensAtLink = pendingLink?.chapterId == page.chapter.chapter.id
+        pendingLink = null
         val jumpProgress = if (opensAtLink) null else activity.viewModel.takeJumpProgress(page.chapter)
         val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
         val isRead = page.chapter.chapter.read

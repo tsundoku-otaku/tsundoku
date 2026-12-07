@@ -3025,16 +3025,60 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 return@launch
             }
             val chapterId = chapter.chapter.id ?: return@launch
+            // Another tap may have started loading while this one looked the chapter up.
+            if (docState != DocState.READY || activity.viewModel.state.value.isLoadingAdjacentChapter) return@launch
             val fragment = Uri.parse(url).fragment?.takeIf { it.isNotEmpty() }
             if (chapterId in loadedChapterIds) {
                 activity.stopNovelTtsForManualNav()
+                // Switch first without saving, so the scroll below isn't read as moving past chapters.
+                selectLoadedChapter(chapterQueue.indexOf(chapterId), persist = false)
                 revealLinkFragment(chapterId, fragment, wait = false)
                 onChapterNavigate("link")
                 return@launch
             }
-            pendingLinkAnchor = PendingLinkAnchor(chapterId, fragment)
-            if (!activity.loadNovelChapterFromLink(chapter)) pendingLinkAnchor = null
+            val anchor = PendingLinkAnchor(chapterId, fragment)
+            pendingLinkAnchor = anchor
+            if (!activity.loadNovelChapterFromLink(chapter) && pendingLinkAnchor === anchor) pendingLinkAnchor = null
         }
+    }
+
+    // Makes a loaded chapter the current one. [persist] false is a jump, not reading: the chapters
+    // passed are not marked read and the switch saves nothing.
+    private fun selectLoadedChapter(chapterIndex: Int, persist: Boolean) {
+        if (chapterIndex == currentChapterIndex || chapterIndex < 0) return
+        // Skip if the target has no page yet: advancing the index without currentPage
+        // would persist the new chapter's progress against the old page.
+        val newPage = loadedChapters.getOrNull(chapterIndex)?.pages?.firstOrNull() ?: return
+        val oldIndex = currentChapterIndex
+        currentChapterIndex = chapterIndex
+
+        // Moving forward marks the outgoing chapter (and any skipped) read, per-chapter
+        // progress never snaps to 100 in the DOM so onScrollProgress can't.
+        if (persist) {
+            NovelProgress.forwardChaptersToMarkRead(oldIndex, chapterIndex, loadedChapters.size)
+                .forEach { idx ->
+                    loadedChapters.getOrNull(idx)?.pages?.firstOrNull()?.let { page ->
+                        activity.saveNovelProgress(page, 100)
+                        logcat(LogPriority.DEBUG) {
+                            "NovelWebViewViewer: Marking chapter index $idx as 100% (moved forward)"
+                        }
+                    }
+                }
+        }
+
+        activity.viewModel.setNovelVisibleChapter(loadedChapters.getOrNull(chapterIndex)?.chapter)
+
+        currentPage = newPage
+        activity.onPageSelected(newPage, persistProgress = persist)
+
+        // Directional baseline so a flush before the next scroll event isn't wrong.
+        // The next onScrollUpdate replaces it with the real position. A jump lands at the start.
+        lastSavedProgress = if (!persist || chapterIndex > oldIndex) 0f else 1f
+        lastPersistedPercent = -1
+        awaitingFirstScrollSample = true
+
+        updateChapterMetaJs()
+        if (!narration.sessionActive && !narration.awaitingLookup) bindNarrationToReadingChapter()
     }
 
     private fun revealPendingLinkAnchor() {
@@ -3160,39 +3204,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 // id, not index: DOM boundaries and chapterQueue briefly disagree after a prepend.
                 val id = chapterId.toLongOrNull() ?: return@runOnUiThread
                 val chapterIndex = loadedChapters.indexOfFirst { it.chapter.id == id }
-                if (chapterIndex != currentChapterIndex && chapterIndex >= 0) {
-                    // Skip if the target has no page yet: advancing the index without currentPage
-                    // would persist the new chapter's progress against the old page.
-                    val newPage = loadedChapters.getOrNull(chapterIndex)?.pages?.firstOrNull() ?: return@runOnUiThread
-                    val oldIndex = currentChapterIndex
-                    currentChapterIndex = chapterIndex
-
-                    // Moving forward marks the outgoing chapter (and any skipped) read, per-chapter
-                    // progress never snaps to 100 in the DOM so onScrollProgress can't.
-                    NovelProgress.forwardChaptersToMarkRead(oldIndex, chapterIndex, loadedChapters.size)
-                        .forEach { idx ->
-                            loadedChapters.getOrNull(idx)?.pages?.firstOrNull()?.let { page ->
-                                activity.saveNovelProgress(page, 100)
-                                logcat(LogPriority.DEBUG) {
-                                    "NovelWebViewViewer: Marking chapter index $idx as 100% (moved forward)"
-                                }
-                            }
-                        }
-
-                    activity.viewModel.setNovelVisibleChapter(loadedChapters.getOrNull(chapterIndex)?.chapter)
-
-                    currentPage = newPage
-                    activity.onPageSelected(newPage)
-
-                    // Directional baseline so a flush before the next scroll event isn't wrong.
-                    // The next onScrollUpdate replaces it with the real position.
-                    lastSavedProgress = if (chapterIndex > oldIndex) 0f else 1f
-                    lastPersistedPercent = -1
-                    awaitingFirstScrollSample = true
-
-                    updateChapterMetaJs()
-                    if (!narration.sessionActive && !narration.awaitingLookup) bindNarrationToReadingChapter()
-                }
+                selectLoadedChapter(chapterIndex, persist = true)
             }
         }
 
