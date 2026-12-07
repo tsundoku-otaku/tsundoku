@@ -2453,15 +2453,17 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
         var response: Response? = null
         return try {
-            val call = Request.Builder().url(httpUrl).header("Accept", accept)
+            val sourceHost = sourceBaseUrl()?.toHttpUrlOrNull()?.host
+            val onSourceSite = NovelWebViewRemoteImageClient.isSourceHost(httpUrl.host, sourceHost)
+            // The source's own headers (user agent, custom keys) go only to its own site.
+            val sourceHeaders = (activity.viewModel.getSource() as? HttpSource)?.headers
+                ?.takeIf { onSourceSite }
+            val call = Request.Builder().url(httpUrl)
+                .apply { sourceHeaders?.let { headers(it) } }
+                .header("Accept", accept)
                 .apply { referer?.let { header("Referer", it) } }
                 .build()
-            val sourceHost = sourceBaseUrl()?.toHttpUrlOrNull()?.host
-            val client = if (NovelWebViewRemoteImageClient.isSourceHost(httpUrl.host, sourceHost)) {
-                sourceImageClient
-            } else {
-                otherHostImageClient
-            }
+            val client = if (onSourceSite) sourceImageClient else otherHostImageClient
             val result = client.newCall(call).execute().also { response = it }
             val proxied = NovelWebViewRemoteImageClient.toProxiedImage(
                 statusCode = result.code,

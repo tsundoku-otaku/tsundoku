@@ -67,7 +67,7 @@ class NovelWebViewRemoteImageClientTest {
     }
 
     @Test
-    fun `toProxiedImage passes image responses and adds CORS`() {
+    fun `toProxiedImage passes image responses without adding CORS`() {
         val out = NovelWebViewRemoteImageClient.toProxiedImage(
             200,
             "",
@@ -78,7 +78,7 @@ class NovelWebViewRemoteImageClientTest {
         assertEquals("image/png", out!!.mimeType)
         assertEquals(200, out.statusCode)
         assertEquals("OK", out.reasonPhrase)
-        assertEquals("*", out.headers["Access-Control-Allow-Origin"])
+        assertNull(out.headers["Access-Control-Allow-Origin"])
         assertEquals("1", out.headers["X-A"])
     }
 
@@ -90,7 +90,8 @@ class NovelWebViewRemoteImageClientTest {
             "image/jpeg",
             mapOf("access-control-allow-origin" to "https://example.com"),
         )
-        assertEquals(1, out!!.headers.keys.count { it.equals("Access-Control-Allow-Origin", true) })
+        assertEquals("https://example.com", out!!.headers["access-control-allow-origin"])
+        assertEquals(1, out.headers.keys.count { it.equals("Access-Control-Allow-Origin", true) })
     }
 
     @Test
@@ -108,8 +109,9 @@ class NovelWebViewRemoteImageClientTest {
         listOf(
             "localhost", "LOCALHOST.", "a.localhost", "printer.local", "10.1.2.3", "127.0.0.1", "192.168.0.5",
             "172.16.0.1", "172.31.255.255", "169.254.1.1", "100.64.0.1", "0.0.0.0", "[::1]", "fd00::1", "fe80::1",
+            "fe90::1", "febf::1",
         ).forEach { assertTrue(NovelWebViewRemoteImageClient.isPrivateHost(it), it) }
-        listOf("example.com", "172.32.0.1", "8.8.8.8", "100.128.0.1", "cdn.example.com").forEach {
+        listOf("example.com", "172.32.0.1", "8.8.8.8", "100.128.0.1", "cdn.example.com", "fec0::1").forEach {
             assertFalse(NovelWebViewRemoteImageClient.isPrivateHost(it), it)
         }
     }

@@ -25,12 +25,13 @@ internal object NovelWebViewRemoteImageClient {
     fun get(base: OkHttpClient, cacheDir: File): OkHttpClient = build(base, cache(cacheDir))
 
     // Returns the bytes freed. Deleting files under an open Cache corrupts its journal, so evict through it.
-    fun clear(cacheDir: File): Long {
+    // Locked with cache() so the first image request can't open the cache mid-delete.
+    fun clear(cacheDir: File): Long = synchronized(this) {
         val dir = File(cacheDir, DIR_NAME)
         val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val open = cache
         if (open != null) open.evictAll() else dir.deleteRecursively()
-        return size
+        size
     }
 
     fun build(base: OkHttpClient, dir: File, maxSize: Long): OkHttpClient = build(base, Cache(dir, maxSize))
@@ -48,8 +49,8 @@ internal object NovelWebViewRemoteImageClient {
         val headers: Map<String, String>,
     )
 
-    // Only real image responses are handed to the page, with CORS added only then, so page scripts
-    // cannot use the proxy to read other content through the cookie-carrying client.
+    // Only real image responses are handed to the page. The origin's own CORS headers pass through
+    // unchanged, so page scripts can't read cookie-authenticated images WebView would keep from them.
     fun toProxiedImage(
         statusCode: Int,
         message: String,
@@ -59,11 +60,7 @@ internal object NovelWebViewRemoteImageClient {
         if (statusCode !in 200..299) return null
         val mime = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
         if (!mime.startsWith("image/") || mime.length == "image/".length) return null
-        val mapped = headers.toMutableMap()
-        if (mapped.keys.none { it.equals("Access-Control-Allow-Origin", ignoreCase = true) }) {
-            mapped["Access-Control-Allow-Origin"] = "*"
-        }
-        return ProxiedImage(mime, statusCode, message.ifBlank { "OK" }, mapped)
+        return ProxiedImage(mime, statusCode, message.ifBlank { "OK" }, headers)
     }
 
     // Same site as the source (subdomains included), so its images keep the source's own client.
@@ -75,6 +72,9 @@ internal object NovelWebViewRemoteImageClient {
         val domain = b.topPrivateDomainOrNull() ?: return false
         return a.topPrivateDomainOrNull() == domain
     }
+
+    // fe80::/10 covers fe80 through febf.
+    private val LINK_LOCAL_V6 = Regex("^fe[89ab][0-9a-f]:")
 
     private val ipv4Regex = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
 
@@ -91,7 +91,7 @@ internal object NovelWebViewRemoteImageClient {
         }
         if (h.contains(':')) {
             return h == "::1" || h == "::" || h.startsWith("fc") || h.startsWith("fd") ||
-                h.startsWith("fe80") || h.startsWith("::ffff:")
+                LINK_LOCAL_V6.containsMatchIn(h) || h.startsWith("::ffff:")
         }
         return false
     }
