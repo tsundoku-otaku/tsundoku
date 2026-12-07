@@ -38,7 +38,9 @@ class NovelWebViewRemoteImageClientTest {
                 val type = if (exchange.requestURI.path.endsWith(".png")) "image/png" else "text/html"
                 val body = "body".toByteArray()
                 exchange.responseHeaders.add("Content-Type", type)
-                exchange.responseHeaders.add("Cache-Control", "no-cache, no-store")
+                val cacheable = exchange.requestURI.path.startsWith("/private")
+                val cacheControl = if (cacheable) "private, max-age=3600" else "no-cache, no-store"
+                exchange.responseHeaders.add("Cache-Control", cacheControl)
                 exchange.sendResponseHeaders(200, body.size.toLong())
                 exchange.responseBody.use { it.write(body) }
             }
@@ -64,6 +66,18 @@ class NovelWebViewRemoteImageClientTest {
     @Test
     fun `images fetched with cookies are not force-cached`() {
         fetchTwice("/a.png", cookie = "session=1")
+        assertEquals(2, hits.get())
+    }
+
+    @Test
+    fun `cacheable images fetched with cookies are not stored`() {
+        val client = NovelWebViewRemoteImageClient.build(OkHttpClient(), File(tempDir, "cache"), 1024 * 1024)
+        val url = "http://127.0.0.1:${server.address.port}/private.png"
+        val withCookie = Request.Builder().url(url).header("Cookie", "session=1").build()
+        client.newCall(withCookie).execute().use { it.body.bytes() }
+        // Cookie removed: the image must come from the server, not from the earlier cookie-bearing response.
+        client.newCall(Request.Builder().url(url).build()).execute().use { it.body.bytes() }
+        client.cache?.close()
         assertEquals(2, hits.get())
     }
 
@@ -139,23 +153,31 @@ class NovelWebViewRemoteImageClientTest {
         }
     }
 
+    // Stand-in for the Public Suffix List, which JVM unit tests can't load from the Android build of OkHttp.
+    private val psl: (String) -> String? = { host ->
+        val labels = host.split('.')
+        val suffix = if (labels.takeLast(2).joinToString(".") in setOf("github.io", "com.cn")) 2 else 1
+        labels.takeIf { it.size > suffix }?.takeLast(suffix + 1)?.joinToString(".")
+    }
+
     @Test
     fun `isSourceHost matches the source site and its subdomains only`() {
         val source = "www.novelsite.com"
         listOf("novelsite.com", "www.novelsite.com", "cdn.novelsite.com", "IMG.NovelSite.com").forEach {
-            assertTrue(NovelWebViewRemoteImageClient.isSourceHost(it, source), it)
+            assertTrue(NovelWebViewRemoteImageClient.isSourceHost(it, source, psl), it)
         }
         listOf("i.imgur.com", "novelsite.com.evil.net", "othersite.com").forEach {
-            assertFalse(NovelWebViewRemoteImageClient.isSourceHost(it, source), it)
+            assertFalse(NovelWebViewRemoteImageClient.isSourceHost(it, source, psl), it)
         }
-        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("other.github.io", "novels.github.io"))
-        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("novelsite.com", null))
+        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("other.github.io", "novels.github.io", psl))
+        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("attacker.github.io", "www.github.io", psl))
+        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("novelsite.com", null, psl))
     }
 
     @Test
     fun `isSourceHost keeps hosts under a multi-part suffix apart`() {
-        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("pictures.com.cn", "novels.com.cn"))
-        assertTrue(NovelWebViewRemoteImageClient.isSourceHost("img.novels.com.cn", "novels.com.cn"))
+        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("pictures.com.cn", "novels.com.cn", psl))
+        assertTrue(NovelWebViewRemoteImageClient.isSourceHost("img.novels.com.cn", "novels.com.cn", psl))
     }
 
     @Test

@@ -118,6 +118,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
+import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
@@ -397,8 +398,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val base = (activity.viewModel.getSource() as? HttpSource)?.client ?: networkHelper.client
         NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
     }
+    // No cookie jar: a page fetch may omit credentials, which the intercepted request doesn't reveal.
+    // Images that need cookies get a non-2xx here and fall back to WebView's own loading.
     private val otherHostImageClient by lazy {
-        NovelWebViewRemoteImageClient.get(networkHelper.client.rateLimitExempt(), activity.cacheDir)
+        val base = networkHelper.client.rateLimitExempt().newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+        NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
     }
 
     private var lastSavedProgress = 0f

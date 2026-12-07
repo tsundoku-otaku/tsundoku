@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
-import eu.kanade.tachiyomi.network.interceptor.normalizedRateLimitHost
 import okhttp3.Cache
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -75,8 +74,9 @@ internal object NovelWebViewRemoteImageClient {
         registrableDomain: (String) -> String? = ::publicSuffixDomain,
     ): Boolean {
         if (sourceHost.isNullOrBlank()) return false
-        val a = host.normalizedRateLimitHost()
-        val b = sourceHost.normalizedRateLimitHost()
+        // www. is kept: on a shared suffix such as github.io, stripping it would widen the source to every tenant.
+        val a = host.trim().trimEnd('.').lowercase()
+        val b = sourceHost.trim().trimEnd('.').lowercase()
         if (a == b || a.endsWith(".$b")) return true
         val domain = registrableDomain(b) ?: return false
         return registrableDomain(a) == domain
@@ -109,12 +109,14 @@ internal object NovelWebViewRemoteImageClient {
     }
 
     // Image hosts often send no-cache or nothing at all; images rarely change, so keep them for a week.
-    // Requests carrying cookies keep the server's own caching, so a cookie-gated image isn't served
+    // Responses to requests carrying cookies are never stored, so a cookie-gated image can't be served
     // from disk after its cookies are cleared or replaced.
     object ForceImageCacheInterceptor : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val response = chain.proceed(chain.request())
-            if (chain.request().header("Cookie") != null) return response
+            if (chain.request().header("Cookie") != null) {
+                return response.newBuilder().header("Cache-Control", "no-store").build()
+            }
             if (!response.isSuccessful) return response
             val type = response.header("Content-Type") ?: return response
             if (!type.trim().startsWith("image/", ignoreCase = true)) return response
