@@ -4,6 +4,7 @@ import eu.kanade.presentation.reader.settings.RegexReplacement
 import eu.kanade.presentation.reader.settings.SnippetJson
 import eu.kanade.presentation.reader.settings.categoryGatePasses
 import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
+import eu.kanade.presentation.reader.settings.inDisplayOrder
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import logcat.LogPriority
 import logcat.logcat
@@ -144,7 +145,7 @@ object RegexReplacementsProcessor {
         return try {
             val rules: List<RegexReplacement> = SnippetJson.decodeFromString(json)
             val categories = decodeCategoriesOrEmpty(categoriesJson)
-            rules.mapNotNull { rule ->
+            rules.inDisplayOrder(categories) { it.categoryId }.mapNotNull { rule ->
                 if (!rule.enabled || rule.pattern.isBlank()) return@mapNotNull null
                 if (!categoryGatePasses(rule.categoryId, categories)) return@mapNotNull null
                 try {

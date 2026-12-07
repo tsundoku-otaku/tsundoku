@@ -17,6 +17,7 @@ import eu.kanade.presentation.reader.settings.CodeSnippet
 import eu.kanade.presentation.reader.settings.SnippetJson
 import eu.kanade.presentation.reader.settings.categoryGatePasses
 import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
+import eu.kanade.presentation.reader.settings.inDisplayOrder
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -1369,6 +1370,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
 
         val cssCategories = decodeCategoriesOrEmpty(readerPreferences.novelCssCategories.get())
         decodeSnippets(readerPreferences.novelCustomCssSnippets.get(), "CSS")
+            .inDisplayOrder(cssCategories) { it.categoryId }
             .filter { it.enabled && it.code.isNotBlank() && categoryGatePasses(it.categoryId, cssCategories) }
             .forEach { snippet ->
                 pieces += "/* @snippet: ${snippet.title.ifBlank { "untitled" }} */\n${snippet.code}"
@@ -1393,6 +1395,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
 
         val jsCategories = decodeCategoriesOrEmpty(readerPreferences.novelJsCategories.get())
         decodeSnippets(readerPreferences.novelCustomJsSnippets.get(), "JS")
+            .inDisplayOrder(jsCategories) { it.categoryId }
             .filter { it.enabled && it.code.isNotBlank() && categoryGatePasses(it.categoryId, jsCategories) }
             .forEach { snippet ->
                 pieces += wrapJsPiece(

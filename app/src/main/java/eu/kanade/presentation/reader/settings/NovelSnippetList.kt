@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -216,7 +217,17 @@ internal fun CategorizedSection(
         }
     }
 
-    if (showNewCategory) {
+    // Dialogs write the whole list, so none may stay open over a list that can't be read
+    LaunchedEffect(loadFailed) {
+        if (loadFailed) {
+            showNewCategory = false
+            renamingCategory = null
+            pendingDeleteEntry = null
+            pendingDeleteCategory = null
+        }
+    }
+
+    if (showNewCategory && !loadFailed) {
         CategoryNameDialog(
             title = stringResource(TDMR.strings.novel_new_category),
             initialName = "",
@@ -230,7 +241,7 @@ internal fun CategorizedSection(
         )
     }
 
-    renamingCategory?.let { category ->
+    renamingCategory?.takeUnless { loadFailed }?.let { category ->
         CategoryNameDialog(
             title = stringResource(TDMR.strings.novel_rename_category),
             initialName = category.name,
@@ -244,7 +255,7 @@ internal fun CategorizedSection(
         )
     }
 
-    pendingDeleteEntry?.let { id ->
+    pendingDeleteEntry?.takeUnless { loadFailed }?.let { id ->
         ConfirmDeleteDialog(
             text = deleteConfirmText,
             onDismiss = { pendingDeleteEntry = null },
@@ -255,7 +266,7 @@ internal fun CategorizedSection(
         )
     }
 
-    pendingDeleteCategory?.let { id ->
+    pendingDeleteCategory?.takeUnless { loadFailed }?.let { id ->
         ConfirmDeleteDialog(
             text = stringResource(TDMR.strings.novel_delete_category_confirm),
             onDismiss = { pendingDeleteCategory = null },
@@ -314,6 +325,8 @@ private fun CategoryRow(
                     else -> ToggleableState.Indeterminate
                 },
                 onClick = onToggleEnabled,
+                // Nothing to switch until the category holds an item
+                enabled = totalCount > 0,
             )
             Icon(
                 imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,

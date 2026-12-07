@@ -7,6 +7,8 @@ import eu.kanade.presentation.reader.settings.CodeSnippet
 import eu.kanade.presentation.reader.settings.SnippetJson
 import eu.kanade.presentation.reader.settings.categoryGatePasses
 import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
+import eu.kanade.presentation.reader.settings.inDisplayOrder
+import eu.kanade.presentation.reader.settings.withUniqueIds
 import eu.kanade.presentation.reader.settings.safeTitle
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -80,6 +82,7 @@ internal class NovelWebViewStyler(
         val enabledSnippetsCss = try {
             val snippets = SnippetJson.decodeFromString<List<CodeSnippet>>(cssSnippetsJson)
             snippets
+                .inDisplayOrder(cssCategories) { it.categoryId }
                 .filter { it.enabled && categoryGatePasses(it.categoryId, cssCategories) }
                 .joinToString("\n") { it.code }
         } catch (e: Exception) {
@@ -293,7 +296,10 @@ internal class NovelWebViewStyler(
         val jsSnippetsJson = preferences.novelCustomJsSnippets.get()
         val jsCategories = decodeCategoriesOrEmpty(preferences.novelJsCategories.get())
         val enabledSnippets = try {
+            // Same id repair as the settings sheet, so saving it doesn't make a snippet look new
             SnippetJson.decodeFromString<List<CodeSnippet>>(jsSnippetsJson)
+                .withUniqueIds({ it.id }) { snippet, id -> snippet.copy(id = id) }
+                .inDisplayOrder(jsCategories) { it.categoryId }
                 .filter {
                     it.enabled && (!isAppend || it.runOnAppend) && categoryGatePasses(it.categoryId, jsCategories)
                 }

@@ -157,4 +157,34 @@ class NovelSnippetModelsTest {
         assertEquals(3, snippets.map { it.id }.toSet().size)
         assertEquals(CodeSnippet(title = "t", code = "c").id, snippets[0].id)
     }
+
+    @Test
+    fun `repaired ids are the same on every decode`() {
+        val json = """[{"title":"t","code":"c"},{"title":"t","code":"c"}]"""
+        assertEquals(decodeSnippetsOrNull(json)!!.map { it.id }, decodeSnippetsOrNull(json)!!.map { it.id })
+    }
+
+    @Test
+    fun `repaired ids skip ids already in the list`() {
+        val ids = listOf("a", "a", "a-2").withUniqueIds({ it }) { _, id -> id }
+        assertEquals(listOf("a", "a-3", "a-2"), ids)
+    }
+
+    @Test
+    fun `display order puts categories in order, then the rest`() {
+        val categories = listOf(category("x", true), category("y", true))
+        val items = listOf("none" to null, "y1" to "y", "gone" to "missing", "x1" to "x", "y2" to "y")
+        val ordered = items.inDisplayOrder(categories) { it.second }.map { it.first }
+        assertEquals(listOf("x1", "y1", "y2", "none", "gone"), ordered)
+    }
+
+    @Test
+    fun `new item starts off in a category whose items are all off`() {
+        val categories = listOf(category("x", true))
+        val items = listOf("x" to false, "x" to false)
+        assertFalse(newItemEnabled("x", items, categories, { it.first }) { it.second })
+        assertTrue(newItemEnabled("x", items + ("x" to true), categories, { it.first }) { it.second })
+        assertTrue(newItemEnabled("x", emptyList<Pair<String, Boolean>>(), categories, { it.first }) { it.second })
+        assertTrue(newItemEnabled(null, items, categories, { it.first }) { it.second })
+    }
 }

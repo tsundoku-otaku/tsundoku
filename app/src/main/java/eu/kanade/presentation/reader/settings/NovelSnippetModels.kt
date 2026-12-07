@@ -67,10 +67,29 @@ fun decodeRegexRulesOrNull(json: String): List<RegexReplacement>? =
     decodeListOrNull<RegexReplacement>(json)?.withUniqueIds({ it.id }) { rule, id -> rule.copy(id = id) }
 
 // Older snippets get their id from title and code, so saved duplicates share one. Actions find
-// items by id, so every repeat gets a fresh one.
+// items by id, so every repeat gets its own. The new id depends only on the list, so the reader
+// and the settings sheet derive the same one before it is ever saved.
 internal fun <T> List<T>.withUniqueIds(idOf: (T) -> String, withId: (T, String) -> T): List<T> {
+    val taken = mapTo(HashSet(), idOf)
     val seen = HashSet<String>()
-    return map { if (seen.add(idOf(it))) it else withId(it, java.util.UUID.randomUUID().toString()) }
+    return map { item ->
+        val id = idOf(item)
+        if (seen.add(id)) return@map item
+        var n = 2
+        while ("$id-$n" in taken) n++
+        val fresh = "$id-$n"
+        taken += fresh
+        seen += fresh
+        withId(item, fresh)
+    }
+}
+
+// The order the settings list shows: each category in turn, then items with no known category.
+// The reader applies items in this order too, so a later item wins where two conflict.
+fun <T> List<T>.inDisplayOrder(categories: List<SnippetCategory>, categoryOf: (T) -> String?): List<T> {
+    if (categories.isEmpty()) return this
+    val rank = categories.withIndex().associate { (i, c) -> c.id to i }
+    return sortedBy { item -> categoryOf(item)?.let(rank::get) ?: categories.size }
 }
 
 private inline fun <reified T> decodeListOrNull(json: String): List<T>? {
@@ -80,6 +99,19 @@ private inline fun <reified T> decodeListOrNull(json: String): List<T>? {
     } catch (e: Exception) {
         null
     }
+}
+
+// Switching a category off turns all its items off, so an item added to it then starts off too.
+internal fun <T> newItemEnabled(
+    categoryId: String?,
+    items: List<T>,
+    categories: List<SnippetCategory>,
+    categoryOf: (T) -> String?,
+    enabledOf: (T) -> Boolean,
+): Boolean {
+    if (categoryId == null || categories.none { it.id == categoryId }) return true
+    val siblings = items.filter { categoryOf(it) == categoryId }
+    return siblings.isEmpty() || siblings.any(enabledOf)
 }
 
 internal fun toggleCategoryEnabled(categories: List<SnippetCategory>, id: String): List<SnippetCategory> =

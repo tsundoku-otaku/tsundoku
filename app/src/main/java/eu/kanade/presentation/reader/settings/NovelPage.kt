@@ -945,6 +945,8 @@ private fun SnippetSection(
     val decodedCategories = remember(categoriesJson) { decodeCategoriesOrNull(categoriesJson) }
     val categories = decodedCategories.orEmpty()
 
+    val loadFailed = decoded == null || decodedCategories == null
+
     var showDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CodeSnippet?>(null) }
     var newInCategory by remember { mutableStateOf<String?>(null) }
@@ -987,11 +989,12 @@ private fun SnippetSection(
         emptyText = stringResource(TDMR.strings.novel_no_snippets),
         addContentDescription = stringResource(TDMR.strings.novel_add_snippet),
         deleteConfirmText = stringResource(TDMR.strings.novel_delete_snippet_confirm),
-        loadFailed = decoded == null || decodedCategories == null,
+        loadFailed = loadFailed,
         actions = actions,
     )
 
-    if (showDialog || editing != null) {
+    // A list that can't be read must not be saved over with just the edited item
+    if ((showDialog || editing != null) && !loadFailed) {
         val current = editing
         SnippetEditDialog(
             title = stringResource(
@@ -1020,7 +1023,9 @@ private fun SnippetSection(
                 val updated = if (current != null) {
                     snippets.map { if (it.id == current.id) snippet else it }
                 } else {
-                    snippets + snippet
+                    val enabled =
+                        newItemEnabled(snippet.categoryId, snippets, categories, { it.categoryId }) { it.enabled }
+                    snippets + snippet.copy(enabled = enabled)
                 }
                 snippetsPref.set(SnippetJson.encodeToString(updated))
                 showDialog = false
@@ -1062,7 +1067,7 @@ private fun SnippetEditDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = snippetTitle,
                     onValueChange = { snippetTitle = it },
@@ -1152,6 +1157,8 @@ private fun RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
     val decodedCategories = remember(categoriesJson) { decodeCategoriesOrNull(categoriesJson) }
     val categories = decodedCategories.orEmpty()
 
+    val loadFailed = decoded == null || decodedCategories == null
+
     var showDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<RegexReplacement?>(null) }
     var newInCategory by remember { mutableStateOf<String?>(null) }
@@ -1211,11 +1218,12 @@ private fun RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
         emptyText = stringResource(TDMR.strings.novel_no_rules),
         addContentDescription = stringResource(TDMR.strings.novel_add_rule),
         deleteConfirmText = stringResource(TDMR.strings.novel_delete_rule_confirm),
-        loadFailed = decoded == null || decodedCategories == null,
+        loadFailed = loadFailed,
         actions = actions,
     )
 
-    if (showDialog || editing != null) {
+    // A list that can't be read must not be saved over with just the edited item
+    if ((showDialog || editing != null) && !loadFailed) {
         val current = editing
         RegexEditDialog(
             initialRule = current,
@@ -1231,7 +1239,8 @@ private fun RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
                 val updated = if (current != null) {
                     rules.map { if (it.id == current.id) rule else it }
                 } else {
-                    rules + rule
+                    val enabled = newItemEnabled(rule.categoryId, rules, categories, { it.categoryId }) { it.enabled }
+                    rules + rule.copy(enabled = enabled)
                 }
                 rulesPref.set(SnippetJson.encodeToString(updated))
                 showDialog = false
