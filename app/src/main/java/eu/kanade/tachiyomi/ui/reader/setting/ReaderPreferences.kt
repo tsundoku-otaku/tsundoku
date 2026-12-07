@@ -242,7 +242,8 @@ class ReaderPreferences(
     val novelAutoScrollSpeed: Preference<Int> = preferenceStore.getInt("pref_novel_auto_scroll_speed_half", 6)
 
     // Resolve the stored half-step Int to the speed level the viewers scroll at (1.0..10.0).
-    fun novelAutoScrollLevel(): Float = novelAutoScrollSpeed.get().coerceIn(2, 20) / 2f
+    fun novelAutoScrollLevel(): Float = novelAutoScrollSpeed.get().coerceIn(NovelReaderLimits.AUTO_SCROLL_HALF_STEPS) /
+        NovelReaderLimits.AUTO_SCROLL_SCALE.toFloat()
     val novelVolumeKeysScroll: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_volume_keys_scroll", false)
     val novelTapToScroll: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_tap_to_scroll", false)
     val novelTextSelectable: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_text_selectable", true)
@@ -292,6 +293,9 @@ class ReaderPreferences(
     val novelCustomJs: Preference<String> = preferenceStore.getString("pref_novel_custom_js", "")
     val novelCustomCssSnippets: Preference<String> = preferenceStore.getString("pref_novel_css_snippets", "[]")
     val novelCustomJsSnippets: Preference<String> = preferenceStore.getString("pref_novel_js_snippets", "[]")
+    val novelCssCategories: Preference<String> = preferenceStore.getString("pref_novel_css_categories", "[]")
+    val novelJsCategories: Preference<String> = preferenceStore.getString("pref_novel_js_categories", "[]")
+    val novelRegexCategories: Preference<String> = preferenceStore.getString("pref_novel_regex_categories", "[]")
 
     // Global CSS/JS presets stored as JSON array of {name, css, js} objects
     val novelGlobalPresets: Preference<String> = preferenceStore.getString("pref_novel_global_presets", "[]")

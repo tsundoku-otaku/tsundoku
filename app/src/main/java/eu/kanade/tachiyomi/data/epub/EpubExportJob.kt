@@ -14,6 +14,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import eu.kanade.presentation.reader.settings.CodeSnippet
+import eu.kanade.presentation.reader.settings.SnippetJson
+import eu.kanade.presentation.reader.settings.categoryGatePasses
+import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
+import eu.kanade.presentation.reader.settings.inDisplayOrder
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -33,7 +37,6 @@ import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
@@ -1365,8 +1368,10 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             .takeIf { it.isNotBlank() }
             ?.let { pieces += "/* @custom-css */\n$it" }
 
+        val cssCategories = decodeCategoriesOrEmpty(readerPreferences.novelCssCategories.get())
         decodeSnippets(readerPreferences.novelCustomCssSnippets.get(), "CSS")
-            .filter { it.enabled && it.code.isNotBlank() }
+            .inDisplayOrder(cssCategories) { it.categoryId }
+            .filter { it.enabled && it.code.isNotBlank() && categoryGatePasses(it.categoryId, cssCategories) }
             .forEach { snippet ->
                 pieces += "/* @snippet: ${snippet.title.ifBlank { "untitled" }} */\n${snippet.code}"
             }
@@ -1388,8 +1393,10 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             .takeIf { it.isNotBlank() }
             ?.let { pieces += wrapJsPiece(title = "custom-js", code = it) }
 
+        val jsCategories = decodeCategoriesOrEmpty(readerPreferences.novelJsCategories.get())
         decodeSnippets(readerPreferences.novelCustomJsSnippets.get(), "JS")
-            .filter { it.enabled && it.code.isNotBlank() }
+            .inDisplayOrder(jsCategories) { it.categoryId }
+            .filter { it.enabled && it.code.isNotBlank() && categoryGatePasses(it.categoryId, jsCategories) }
             .forEach { snippet ->
                 pieces += wrapJsPiece(
                     title = snippet.title.ifBlank { "untitled" },
@@ -1402,7 +1409,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
 
     private fun decodeSnippets(json: String, label: String): List<CodeSnippet> {
         return try {
-            Json.decodeFromString<List<CodeSnippet>>(json)
+            SnippetJson.decodeFromString<List<CodeSnippet>>(json)
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "Failed to decode $label snippets for export" }
             emptyList()
