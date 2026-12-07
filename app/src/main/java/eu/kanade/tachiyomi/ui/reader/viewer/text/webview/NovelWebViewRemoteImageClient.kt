@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
 import eu.kanade.tachiyomi.network.interceptor.normalizedRateLimitHost
-import eu.kanade.tachiyomi.network.interceptor.topPrivateDomainOrNull
 import okhttp3.Cache
+import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -36,9 +36,13 @@ internal object NovelWebViewRemoteImageClient {
 
     fun build(base: OkHttpClient, dir: File, maxSize: Long): OkHttpClient = build(base, Cache(dir, maxSize))
 
+    // Redirects aren't followed: OkHttp keeps custom headers across hosts, so source headers could
+    // reach the target. A 3xx falls back to WebView like any other non-2xx response.
     private fun build(base: OkHttpClient, cache: Cache): OkHttpClient =
         base.newBuilder()
             .cache(cache)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .addNetworkInterceptor(ForceImageCacheInterceptor)
             .build()
 
@@ -63,15 +67,23 @@ internal object NovelWebViewRemoteImageClient {
         return ProxiedImage(mime, statusCode, message.ifBlank { "OK" }, headers)
     }
 
-    // Same site as the source (subdomains included), so its images keep the source's own client.
-    fun isSourceHost(host: String, sourceHost: String?): Boolean {
+    // Same site as the source (subdomains included), so its images keep the source's own client and headers.
+    // Sites are compared by Public Suffix List domain; without one, only the source host and its subdomains match.
+    fun isSourceHost(
+        host: String,
+        sourceHost: String?,
+        registrableDomain: (String) -> String? = ::publicSuffixDomain,
+    ): Boolean {
         if (sourceHost.isNullOrBlank()) return false
         val a = host.normalizedRateLimitHost()
         val b = sourceHost.normalizedRateLimitHost()
-        if (a == b) return true
-        val domain = b.topPrivateDomainOrNull() ?: return false
-        return a.topPrivateDomainOrNull() == domain
+        if (a == b || a.endsWith(".$b")) return true
+        val domain = registrableDomain(b) ?: return false
+        return registrableDomain(a) == domain
     }
+
+    private fun publicSuffixDomain(host: String): String? =
+        runCatching { HttpUrl.Builder().scheme("https").host(host).build().topPrivateDomain() }.getOrNull()
 
     // fe80::/10 covers fe80 through febf.
     private val LINK_LOCAL_V6 = Regex("^fe[89ab][0-9a-f]:")
@@ -97,9 +109,12 @@ internal object NovelWebViewRemoteImageClient {
     }
 
     // Image hosts often send no-cache or nothing at all; images rarely change, so keep them for a week.
+    // Requests carrying cookies keep the server's own caching, so a cookie-gated image isn't served
+    // from disk after its cookies are cleared or replaced.
     object ForceImageCacheInterceptor : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val response = chain.proceed(chain.request())
+            if (chain.request().header("Cookie") != null) return response
             if (!response.isSuccessful) return response
             val type = response.header("Content-Type") ?: return response
             if (!type.trim().startsWith("image/", ignoreCase = true)) return response

@@ -2444,7 +2444,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return null
         val headers = request.requestHeaders
         val accept = headers.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value
-        if (accept?.contains("image/") != true) return null
+        if (accept?.contains("image/", ignoreCase = true) != true) return null
         val referer = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
             ?: sourceBaseUrl()?.let { "${it.trimEnd('/')}/" }
 

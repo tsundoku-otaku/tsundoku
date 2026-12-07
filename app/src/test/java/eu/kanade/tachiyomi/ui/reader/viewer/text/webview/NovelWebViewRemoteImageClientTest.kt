@@ -29,6 +29,12 @@ class NovelWebViewRemoteImageClientTest {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/") { exchange ->
                 hits.incrementAndGet()
+                if (exchange.requestURI.path == "/moved.png") {
+                    exchange.responseHeaders.add("Location", "/target.png")
+                    exchange.sendResponseHeaders(302, -1)
+                    exchange.close()
+                    return@createContext
+                }
                 val type = if (exchange.requestURI.path.endsWith(".png")) "image/png" else "text/html"
                 val body = "body".toByteArray()
                 exchange.responseHeaders.add("Content-Type", type)
@@ -45,13 +51,30 @@ class NovelWebViewRemoteImageClientTest {
         server.stop(0)
     }
 
-    private fun fetchTwice(path: String) {
+    private fun fetchTwice(path: String, cookie: String? = null) {
         val client = NovelWebViewRemoteImageClient.build(OkHttpClient(), File(tempDir, "cache"), 1024 * 1024)
         val url = "http://127.0.0.1:${server.address.port}$path"
         repeat(2) {
-            client.newCall(Request.Builder().url(url).build()).execute().use { it.body.bytes() }
+            val request = Request.Builder().url(url).apply { cookie?.let { header("Cookie", it) } }.build()
+            client.newCall(request).execute().use { it.body.bytes() }
         }
         client.cache?.close()
+    }
+
+    @Test
+    fun `images fetched with cookies are not force-cached`() {
+        fetchTwice("/a.png", cookie = "session=1")
+        assertEquals(2, hits.get())
+    }
+
+    @Test
+    fun `redirects are not followed`() {
+        val client = NovelWebViewRemoteImageClient.build(OkHttpClient(), File(tempDir, "cache"), 1024 * 1024)
+        val url = "http://127.0.0.1:${server.address.port}/moved.png"
+        val code = client.newCall(Request.Builder().url(url).build()).execute().use { it.code }
+        client.cache?.close()
+        assertEquals(302, code)
+        assertEquals(1, hits.get())
     }
 
     @Test
@@ -127,5 +150,19 @@ class NovelWebViewRemoteImageClientTest {
         }
         assertFalse(NovelWebViewRemoteImageClient.isSourceHost("other.github.io", "novels.github.io"))
         assertFalse(NovelWebViewRemoteImageClient.isSourceHost("novelsite.com", null))
+    }
+
+    @Test
+    fun `isSourceHost keeps hosts under a multi-part suffix apart`() {
+        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("pictures.com.cn", "novels.com.cn"))
+        assertTrue(NovelWebViewRemoteImageClient.isSourceHost("img.novels.com.cn", "novels.com.cn"))
+    }
+
+    @Test
+    fun `isSourceHost uses the registrable domain for sibling subdomains`() {
+        val site: (String) -> String? = { "novelsite.com".takeIf { _ -> it.endsWith(".novelsite.com") } }
+        assertTrue(NovelWebViewRemoteImageClient.isSourceHost("cdn.novelsite.com", "read.novelsite.com", site))
+        // Without a suffix list only the source host and its own subdomains match.
+        assertFalse(NovelWebViewRemoteImageClient.isSourceHost("cdn.novelsite.com", "read.novelsite.com") { null })
     }
 }
