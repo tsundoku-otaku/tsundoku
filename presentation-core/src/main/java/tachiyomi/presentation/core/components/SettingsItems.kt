@@ -65,6 +65,8 @@ import dev.icerock.moko.resources.StringResource
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.preference.toggle
+import tachiyomi.i18n.MR
+import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
 import tachiyomi.presentation.core.components.material.Slider
 import tachiyomi.presentation.core.components.material.padding
@@ -276,6 +278,7 @@ fun <T> RadioSelectItem(
     }
 }
 
+// [value] is in 1/[scale] units of the displayed number (scale 10 shows 15 as "1.5").
 @Composable
 fun StepperItem(
     label: String,
@@ -285,6 +288,9 @@ fun StepperItem(
     step: Int = 1,
     defaultValue: Int? = null,
     verticalPadOverride: Int = 8,
+    scale: Int = 1,
+    unit: String = "",
+    subtitle: String? = null,
 ) {
     var showDialog by remember { mutableStateOf(false) }
 
@@ -293,9 +299,11 @@ fun StepperItem(
             value = value,
             valueRange = valueRange,
             defaultValue = defaultValue,
+            scale = scale,
+            unit = unit,
             onDismiss = { showDialog = false },
             onConfirm = {
-                onChange(it)
+                onChange(it.coerceIn(valueRange))
                 showDialog = false
             },
         )
@@ -311,31 +319,39 @@ fun StepperItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.secondaryItemAlpha(),
+                )
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
-                onClick = { if (value - step >= valueRange.first) onChange(value - step) },
+                onClick = { onChange((value - step).coerceIn(valueRange)) },
                 enabled = value > valueRange.first,
             ) {
-                Icon(Icons.Outlined.Remove, contentDescription = "Decrease")
+                Icon(Icons.Outlined.Remove, contentDescription = stringResource(TDMR.strings.stepper_decrease))
             }
             Text(
-                text = value.toString(),
+                text = formatStepperValue(value, scale, unit),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
-                    .widthIn(min = 32.dp)
+                    .widthIn(min = 48.dp)
                     .clickable { showDialog = true },
                 textAlign = TextAlign.Center,
             )
             IconButton(
-                onClick = { if (value + step <= valueRange.last) onChange(value + step) },
+                onClick = { onChange((value + step).coerceIn(valueRange)) },
                 enabled = value < valueRange.last,
             ) {
-                Icon(Icons.Outlined.Add, contentDescription = "Increase")
+                Icon(Icons.Outlined.Add, contentDescription = stringResource(TDMR.strings.stepper_increase))
             }
         }
     }
@@ -348,6 +364,7 @@ fun StepperItem(
     valueRange: IntRange,
     step: Int = 1,
     verticalPadOverride: Int = 8,
+    unit: String = "",
 ) {
     val value by pref.collectAsState()
     StepperItem(
@@ -358,6 +375,7 @@ fun StepperItem(
         step = step,
         defaultValue = pref.defaultValue(),
         verticalPadOverride = verticalPadOverride,
+        unit = unit,
     )
 }
 
@@ -369,65 +387,137 @@ fun StepperItem(
     step: Int = 1,
     multiplier: Int,
     verticalPadOverride: Int = 8,
+    unit: String = "",
 ) {
     val value by pref.collectAsState()
     StepperItem(
         label = label,
-        value = (value * multiplier).toInt(),
+        value = Math.round(value * multiplier),
         onChange = { pref.set(it / multiplier.toFloat()) },
         valueRange = valueRange,
         step = step,
-        defaultValue = (pref.defaultValue() * multiplier).toInt(),
+        defaultValue = Math.round(pref.defaultValue() * multiplier),
         verticalPadOverride = verticalPadOverride,
+        scale = multiplier,
+        unit = unit,
     )
+}
+
+private const val MAX_STEPPER_DECIMALS = 3
+
+// Smallest d where 1/scale is exact in d decimals, so scale 2 gives 1 and scale 4 gives 2.
+fun stepperDecimals(scale: Int): Int {
+    if (scale <= 1) return 0
+    var decimals = 0
+    var power = 1L
+    while (decimals < MAX_STEPPER_DECIMALS && power % scale != 0L) {
+        power *= 10
+        decimals++
+    }
+    return decimals
+}
+
+fun formatStepperValue(value: Int, scale: Int = 1, unit: String = ""): String {
+    if (scale <= 1) return "$value$unit"
+    val decimals = stepperDecimals(scale)
+    var power = 1L
+    repeat(decimals) { power *= 10 }
+    val scaled = Math.round(kotlin.math.abs(value.toLong()) * power.toDouble() / scale)
+    val sign = if (value < 0) "-" else ""
+    if (decimals == 0) return "$sign$scaled$unit"
+    return "$sign${scaled / power}.${(scaled % power).toString().padStart(decimals, '0')}$unit"
+}
+
+fun parseStepperValue(input: String, scale: Int = 1): Int? {
+    val number = input.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+    return Math.round(number * scale.coerceAtLeast(1))
+        .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+        .toInt()
+}
+
+fun filterStepperInput(raw: String, allowDecimal: Boolean, allowNegative: Boolean): String {
+    var seenDot = false
+    val builder = StringBuilder()
+    raw.replace(',', '.').forEach { c ->
+        val keep = when {
+            c.isDigit() -> true
+            c == '-' -> allowNegative && builder.isEmpty()
+            c == '.' && allowDecimal && !seenDot -> {
+                seenDot = true
+                true
+            }
+            else -> false
+        }
+        if (keep) builder.append(c)
+    }
+    return builder.toString()
 }
 
 @Composable
 private fun StepperInputDialog(
     value: Int,
     valueRange: IntRange,
+    scale: Int,
+    unit: String,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
     defaultValue: Int? = null,
 ) {
-    var input by remember { mutableStateOf(value.toString()) }
-    val parsed = input.toIntOrNull()
-    val isValid = parsed != null && parsed in valueRange
+    var input by remember { mutableStateOf(formatStepperValue(value, scale)) }
+    val parsed = parseStepperValue(input, scale)
+    val clamped = parsed?.coerceIn(valueRange)
+    val allowDecimal = scale > 1
+    val allowNegative = valueRange.first < 0
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Enter value (${valueRange.first}–${valueRange.last})") },
+        title = {
+            Text(
+                stringResource(
+                    TDMR.strings.stepper_enter_value,
+                    formatStepperValue(valueRange.first, scale, unit),
+                    formatStepperValue(valueRange.last, scale, unit),
+                ),
+            )
+        },
         text = {
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it.filter { c -> c.isDigit() } },
+                onValueChange = { raw -> input = filterStepperInput(raw, allowDecimal, allowNegative) },
                 singleLine = true,
-                isError = !isValid,
-                supportingText = if (!isValid) {
-                    { Text("Must be between ${valueRange.first} and ${valueRange.last}") }
+                isError = parsed == null,
+                supportingText = if (parsed != null && clamped != parsed) {
+                    { Text(stringResource(TDMR.strings.stepper_clamped, formatStepperValue(clamped!!, scale, unit))) }
                 } else {
                     null
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                suffix = if (unit.isNotEmpty()) {
+                    { Text(unit) }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (allowDecimal) KeyboardType.Decimal else KeyboardType.Number,
+                ),
             )
         },
         confirmButton = {
             TextButton(
-                onClick = { if (isValid) onConfirm(parsed!!) },
-                enabled = isValid,
+                onClick = { clamped?.let(onConfirm) },
+                enabled = clamped != null,
             ) {
-                Text("OK")
+                Text(stringResource(MR.strings.action_ok))
             }
         },
         dismissButton = {
             Row {
                 if (defaultValue != null) {
                     TextButton(onClick = { onConfirm(defaultValue) }) {
-                        Text("Default")
+                        Text(stringResource(MR.strings.label_default))
                     }
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("Cancel")
+                    Text(stringResource(MR.strings.action_cancel))
                 }
             }
         },
