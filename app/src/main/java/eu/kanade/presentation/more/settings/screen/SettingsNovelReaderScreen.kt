@@ -1,6 +1,7 @@
 package eu.kanade.presentation.more.settings.screen
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -50,6 +51,10 @@ object SettingsNovelReaderScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val readerPref = remember { Injekt.get<ReaderPreferences>() }
         val navigator = LocalNavigator.currentOrThrow
+        LaunchedEffect(Unit) {
+            // Older installs may have saved 0, which the readers treat as the 95% default.
+            if (readerPref.novelAutoLoadNextChapterAt.get() <= 0) readerPref.novelAutoLoadNextChapterAt.set(95)
+        }
 
         return listOf(
             getDisplayGroup(readerPref),

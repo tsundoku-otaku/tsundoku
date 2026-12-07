@@ -18,7 +18,8 @@ internal object NovelReaderLimits {
     val BOTTOM_ZONE_HEIGHT_PERCENT = 5..50
     val PAGED_DRAG_COMMIT_PERCENT = 5..50
 
-    val AUTO_SPLIT_WORD_COUNT = 5..5000
+    // TextSplitter never splits below 20 words.
+    val AUTO_SPLIT_WORD_COUNT = 20..5000
     const val AUTO_SPLIT_WORD_COUNT_STEP = 5
 
     val TTS_SPEED_TENTHS = 1..100
