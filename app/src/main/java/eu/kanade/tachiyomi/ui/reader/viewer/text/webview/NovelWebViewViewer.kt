@@ -2416,8 +2416,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         NovelWebViewChapterMeta.resolveWebViewBaseUrl(chapterUrl, resolvedMangaUrl(), sourceBaseUrl())
 
     private fun interceptStorageAsset(url: String): android.webkit.WebResourceResponse? {
-        val (mime, file) = storage.openAsset(url) ?: return null
-        return android.webkit.WebResourceResponse(mime, null, file.inputStream()).apply {
+        val (mime, input) = storage.openAsset(url) ?: return null
+        return android.webkit.WebResourceResponse(mime, null, input).apply {
             responseHeaders = mapOf("Access-Control-Allow-Origin" to "*")
         }
     }

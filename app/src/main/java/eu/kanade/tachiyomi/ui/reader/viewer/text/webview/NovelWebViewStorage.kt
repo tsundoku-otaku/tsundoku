@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 import android.content.Context
 import android.content.SharedPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewHosts.ASSET_URL_PREFIX
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -51,21 +52,24 @@ internal class NovelWebViewStorage(
         true
     }
 
+    // Each asset file holds its mime type on the first line, then the bytes, so both are replaced together.
     fun putAsset(key: String, dataUrl: String): String? = synchronized(LOCK) {
         if (!enabled || !isValidAssetKey(key)) return null
+        val mime = dataUrlMime(dataUrl) ?: return null
         assetDir.mkdirs()
         assetDir.listFiles { f -> f.name.endsWith(TMP_SUFFIX) }?.forEach { it.delete() }
         val name = fileName(key)
         val tmp = File(assetDir, "$name$TMP_SUFFIX")
-        val mimeFile = File(assetDir, "$name$MIME_SUFFIX")
+        val header = "$mime\n".toByteArray(Charsets.US_ASCII)
         try {
-            val mime = tmp.outputStream().use { decodeDataUrl(dataUrl, it, MAX_ASSET_BYTES) } ?: return null
+            tmp.outputStream().use { out ->
+                out.write(header)
+                decodeDataUrl(dataUrl, out, MAX_ASSET_BYTES)
+            } ?: return null
             val size = tmp.length()
-            if (size == 0L) return null
+            if (size == header.size.toLong()) return null
             val target = File(assetDir, name)
-            val others = assetDir.listFiles { f ->
-                f.isFile && !f.name.endsWith(MIME_SUFFIX) && f != target && f != tmp
-            }?.sumOf { it.length() } ?: 0L
+            val others = assetDir.listFiles { f -> f.isFile && f != target && f != tmp }?.sumOf { it.length() } ?: 0L
             if (others + size > maxTotalAssetBytes) return null
             // Replaces the old file in one step, so a failed write keeps the previous asset.
             try {
@@ -78,7 +82,8 @@ internal class NovelWebViewStorage(
             } catch (_: IOException) {
                 return null
             }
-            mimeFile.writeText(mime)
+        } catch (_: IOException) {
+            return null
         } finally {
             tmp.delete()
         }
@@ -93,20 +98,43 @@ internal class NovelWebViewStorage(
 
     fun removeAsset(key: String): Unit = synchronized(LOCK) {
         if (!enabled || !isValidAssetKey(key)) return
-        val name = fileName(key)
-        File(assetDir, name).delete()
-        File(assetDir, "$name$MIME_SUFFIX").delete()
+        File(assetDir, fileName(key)).delete()
     }
 
-    fun openAsset(url: String): Pair<String, File>? {
+    // Opened under the lock so a concurrent removal can't land between the check and the open.
+    // Returns the mime type and a stream positioned at the asset's bytes; the caller closes it.
+    fun openAsset(url: String): Pair<String, InputStream>? = synchronized(LOCK) {
         if (!enabled || !url.startsWith(ASSET_URL_PREFIX)) return null
         val key = url.removePrefix(ASSET_URL_PREFIX).substringBefore('?').substringBefore('#')
         if (!isValidAssetKey(key)) return null
-        val name = fileName(key)
-        val file = File(assetDir, name).takeIf { it.isFile } ?: return null
-        val mime = File(assetDir, "$name$MIME_SUFFIX").takeIf { it.isFile }?.readText()?.ifBlank { null }
-            ?: DEFAULT_MIME
-        return mime to file
+        val file = File(assetDir, fileName(key)).takeIf { it.isFile } ?: return null
+        val input = try {
+            BufferedInputStream(file.inputStream())
+        } catch (_: IOException) {
+            return null
+        }
+        try {
+            val mime = readHeader(input)?.takeIf { MIME_REGEX.matches(it) }
+            if (mime == null) {
+                input.close()
+                return null
+            }
+            mime to input
+        } catch (_: IOException) {
+            input.close()
+            null
+        }
+    }
+
+    private fun readHeader(input: InputStream): String? {
+        val header = StringBuilder()
+        while (header.length <= MAX_MIME_CHARS) {
+            val b = input.read()
+            if (b < 0) return null
+            if (b == '\n'.code) return header.toString()
+            header.append(b.toChar())
+        }
+        return null
     }
 
     companion object {
@@ -118,7 +146,7 @@ internal class NovelWebViewStorage(
         const val MAX_ASSET_BYTES = 2 * 1024 * 1024
         const val MAX_TOTAL_ASSET_BYTES = 20L * 1024 * 1024
         private const val TMP_SUFFIX = ".tmp"
-        private const val MIME_SUFFIX = ".mime"
+        private const val MAX_MIME_CHARS = 129
         private val LOCK = Any()
         private const val DEFAULT_MIME = "application/octet-stream"
         private val ASSET_KEY_REGEX = Regex("[A-Za-z0-9._:-]{1,128}")
@@ -174,14 +202,21 @@ internal class NovelWebViewStorage(
             return true
         }
 
-        // Writes the decoded body to [out] and returns the mime type, or null when invalid or over
-        // [maxBytes]. Base64 is decoded straight from the string, never as one byte array.
-        fun decodeDataUrl(dataUrl: String, out: OutputStream, maxBytes: Int): String? {
+        // Mime type a data URL declares, or null when it isn't a data URL.
+        private fun dataUrlMime(dataUrl: String): String? {
             if (!dataUrl.startsWith("data:", ignoreCase = true)) return null
             val comma = dataUrl.indexOf(',')
             if (comma < 0) return null
+            return dataUrl.substring(5, comma).substringBefore(';').trim().takeIf { MIME_REGEX.matches(it) }
+                ?: DEFAULT_MIME
+        }
+
+        // Writes the decoded body to [out] and returns the mime type, or null when invalid or over
+        // [maxBytes]. Base64 is decoded straight from the string, never as one byte array.
+        fun decodeDataUrl(dataUrl: String, out: OutputStream, maxBytes: Int): String? {
+            val mime = dataUrlMime(dataUrl) ?: return null
+            val comma = dataUrl.indexOf(',')
             val header = dataUrl.substring(5, comma)
-            val mime = header.substringBefore(';').trim().takeIf { MIME_REGEX.matches(it) } ?: DEFAULT_MIME
             if (!header.endsWith(";base64", ignoreCase = true)) {
                 return if (decodePercent(dataUrl, comma + 1, out, maxBytes)) mime else null
             }

@@ -63,7 +63,8 @@ class NovelWebViewStorageTest {
 
     @Test
     fun `total asset quota rejects new assets but allows replacing one`() {
-        val s = storage(maxTotalAssetBytes = 10)
+        // Each stored file is the 6 bytes plus a 25-byte "application/octet-stream\n" header.
+        val s = storage(maxTotalAssetBytes = 40)
         val six = "data:application/octet-stream;base64," + Base64.getEncoder().encodeToString(ByteArray(6) { 1 })
         assertNotNull(s.putAsset("a", six))
         assertNull(s.putAsset("b", six))
@@ -72,13 +73,15 @@ class NovelWebViewStorageTest {
     }
 
     @Test
-    fun `putAsset writes the mime sidecar and sweeps stale temp files`() {
+    fun `putAsset stores the mime type and sweeps stale temp files`() {
         val s = storage()
         val dir = File(tempDir, "assets").apply { mkdirs() }
         val stale = File(dir, "deadbeef.tmp").apply { writeText("x") }
         s.putAsset("bg", "data:image/png;base64,AQI=")
         assertFalse(stale.exists())
-        assertEquals("image/png", s.openAsset(NovelWebViewHosts.ASSET_URL_PREFIX + "bg")!!.first)
+        val (mime, input) = s.openAsset(NovelWebViewHosts.ASSET_URL_PREFIX + "bg")!!
+        input.close()
+        assertEquals("image/png", mime)
         assertTrue(dir.listFiles()!!.none { it.name.endsWith(".tmp") })
     }
 
@@ -93,10 +96,28 @@ class NovelWebViewStorageTest {
         assertNotNull(url)
         assertTrue(url!!.startsWith(NovelWebViewHosts.ASSET_URL_PREFIX + "tsundoku:bg?v="))
         assertEquals(url, s.assetUrl("tsundoku:bg"))
-        val (mime, file) = s.openAsset(url)!!
+        val (mime, input) = s.openAsset(url)!!
         assertEquals("image/png", mime)
-        assertArrayEquals(bytes, file.readBytes())
-        assertNotNull(s.openAsset(NovelWebViewHosts.ASSET_URL_PREFIX + "tsundoku:bg"))
+        assertArrayEquals(bytes, input.use { it.readBytes() })
+        assertNotNull(s.openAsset(NovelWebViewHosts.ASSET_URL_PREFIX + "tsundoku:bg")?.also { it.second.close() })
+    }
+
+    @Test
+    fun `a failed replacement keeps the previous asset and its mime type`() {
+        val s = storage()
+        s.putAsset("bg", "data:image/png;base64,AQI=")
+        assertNull(s.putAsset("bg", "data:text/css;base64,@@@"))
+        val (mime, input) = s.openAsset(NovelWebViewHosts.ASSET_URL_PREFIX + "bg")!!
+        assertEquals("image/png", mime)
+        assertArrayEquals(byteArrayOf(1, 2), input.use { it.readBytes() })
+    }
+
+    @Test
+    fun `openAsset returns null for a file without a mime header`() {
+        val s = storage()
+        s.putAsset("bg", "data:image/png;base64,AQI=")
+        File(tempDir, "assets").listFiles()!!.single().writeBytes(byteArrayOf(1, 2))
+        assertNull(s.openAsset(NovelWebViewHosts.ASSET_URL_PREFIX + "bg"))
     }
 
     @Test
@@ -180,7 +201,7 @@ class NovelWebViewStorageTest {
 
         assertEquals("1", s.get("a"))
         assertEquals(listOf("a"), s.keys())
-        assertNotNull(s.openAsset(url))
+        assertNotNull(s.openAsset(url)?.also { it.second.close() })
     }
 
     @Test
