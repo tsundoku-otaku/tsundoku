@@ -251,4 +251,34 @@ class EpubReaderTocParseTest {
 
         assertEquals("One", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
     }
+
+    @Test
+    fun `toc token is found when epub type is separated by a tab`() {
+        val doc = Jsoup.parse(
+            "<html xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>" +
+                "<nav epub:type=\"landmarks\"><ol><li><a href=\"cover.xhtml\">Cover</a></li></ol></nav>" +
+                "<nav epub:type=\"toc&#x9;bodymatter\"><ol><li><a href=\"c1.xhtml\">Tabbed</a></li></ol></nav>" +
+                "</body></html>",
+            "",
+            Parser.xmlParser(),
+        )
+
+        assertEquals("Tabbed", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
+    }
+
+    @Test
+    fun `id toc nav with a list wins over a typed toc nav without one`() {
+        val doc = Jsoup.parse(
+            """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+              <nav id="toc"><ol><li><a href="c1.xhtml">Listed</a></li></ol></nav>
+              <nav epub:type="toc"><p>No list here</p></nav>
+            </body></html>
+            """.trimIndent(),
+            "",
+            Parser.xmlParser(),
+        )
+
+        assertEquals("Listed", EpubReader.findTocNav(doc)?.selectFirst("a")?.text())
+    }
 }

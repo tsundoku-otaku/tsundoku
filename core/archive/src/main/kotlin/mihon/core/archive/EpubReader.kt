@@ -883,13 +883,19 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         fun findNavHref(document: Document): String =
             document.select("manifest > item[properties*=nav]").attr("href")
 
+        private val XML_SPACE = Regex("[ \t\r\n]+")
+
         fun findTocNav(document: Document): Element? {
             val navs = document.select("nav")
-            return navs.firstOrNull { nav ->
+            val typed = navs.filter { nav ->
                 nav.attributes().any { attr ->
-                    (attr.key == "type" || attr.key.endsWith(":type")) && "toc" in attr.value.split(' ')
+                    (attr.key == "type" || attr.key.endsWith(":type")) && "toc" in attr.value.trim().split(XML_SPACE)
                 }
-            } ?: navs.firstOrNull { it.id() == "toc" }
+            }
+            // A typed nav without a list yields no chapters, so an id="toc" nav that has one wins.
+            return typed.firstOrNull { it.selectFirst("ol") != null }
+                ?: navs.firstOrNull { it.id() == "toc" }
+                ?: typed.firstOrNull()
         }
 
         /** Returns the manifest item href for the EPUB 2 NCX document, or empty if absent. */
