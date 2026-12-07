@@ -1793,7 +1793,7 @@ class ReaderActivity : BaseActivity() {
      * `loadNextChapterForTts` instead of this code path, so it's safe to
      * unconditionally cut TTS here without disturbing automatic advancement.
      */
-    private fun stopNovelTtsForManualNav() {
+    internal fun stopNovelTtsForManualNav() {
         (viewModel.state.value.viewer as? NovelReaderViewer)?.stopTts()
     }
 

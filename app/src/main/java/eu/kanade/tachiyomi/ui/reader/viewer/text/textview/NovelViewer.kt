@@ -2473,6 +2473,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     // Links to this novel's chapters open in the reader, other sites in the browser.
     private fun onLinkClicked(span: NovelLinkSpan, view: View) {
         val loaded = loadedChapters.firstOrNull { view in it.block.chunkViews } ?: return
+        if (activity.viewModel.state.value.isLoadingAdjacentChapter) return
         scope.launch {
             val base = withContext(Dispatchers.IO) {
                 activity.viewModel.getSource()?.getChapterUrlOrNull(loaded.chapter.chapter)
@@ -2486,6 +2487,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val chapterId = chapter.chapter.id ?: return@launch
             val inView = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId }
             if (inView != null) {
+                activity.stopNovelTtsForManualNav()
                 scrollView.scrollTo(0, inView.block.container.top.coerceAtLeast(0))
                 return@launch
             }

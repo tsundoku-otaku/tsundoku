@@ -32,6 +32,7 @@ internal object NovelChapterLinks {
 
     private fun webKey(url: HttpUrl): String = buildString {
         append(url.host.removePrefix("www."))
+        if (url.port != HttpUrl.defaultPort(url.scheme)) append(':').append(url.port)
         append(url.encodedPath.trimEnd('/'))
         url.encodedQuery?.let { append('?').append(it) }
     }

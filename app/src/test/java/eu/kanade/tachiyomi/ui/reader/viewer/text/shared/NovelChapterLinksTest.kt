@@ -38,6 +38,12 @@ class NovelChapterLinksTest {
     }
 
     @Test
+    fun `same host on another port does not match`() {
+        findWeb("https://example.com:8443/novel/a/chapter-1") shouldBe null
+        findWeb("https://example.com:443/novel/a/chapter-1") shouldBe "/novel/a/chapter-1"
+    }
+
+    @Test
     fun `other site does not match`() {
         findWeb("https://other.example.org/novel/a/chapter-1") shouldBe null
     }

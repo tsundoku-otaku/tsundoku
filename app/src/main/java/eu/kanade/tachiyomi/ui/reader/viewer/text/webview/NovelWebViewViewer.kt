@@ -3013,6 +3013,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     // Relative links in local chapters resolve under the app origin; leaving it would blank the reader.
     private fun openLink(url: String) {
         if (docState != DocState.READY || isEditingMode) return
+        if (activity.viewModel.state.value.isLoadingAdjacentChapter) return
         scope.launch {
             val chapter = activity.viewModel.findNovelChapterByLink(url)
             if (chapter == null) {
@@ -3022,6 +3023,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val chapterId = chapter.chapter.id ?: return@launch
             val fragment = Uri.parse(url).fragment?.takeIf { it.isNotEmpty() }
             if (chapterId in loadedChapterIds) {
+                activity.stopNovelTtsForManualNav()
                 revealLinkFragment(chapterId, fragment, wait = false)
                 return@launch
             }

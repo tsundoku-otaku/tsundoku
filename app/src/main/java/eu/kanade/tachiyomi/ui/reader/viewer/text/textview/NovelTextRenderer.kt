@@ -169,6 +169,9 @@ internal class NovelTextRenderer(
         text.getSpans(0, text.length, URLSpan::class.java).forEach { span ->
             val url = span.url.orEmpty()
             if (url.isBlank() || url.startsWith("#")) return@forEach
+            // mailto:, tel: and the like keep their own handler; only web and relative links are ours.
+            val scheme = SCHEME_REGEX.find(url)?.groupValues?.get(1)?.lowercase()
+            if (scheme != null && scheme != "http" && scheme != "https") return@forEach
             val start = text.getSpanStart(span)
             val end = text.getSpanEnd(span)
             val flags = text.getSpanFlags(span)
@@ -242,6 +245,7 @@ internal class NovelTextRenderer(
     }
 
     companion object {
+        private val SCHEME_REGEX = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):")
         private const val CHUNK_TARGET_CHARS = 6_000
 
         // <source> is void; Html.fromHtml corrupts the rest of the document without one.
