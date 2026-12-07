@@ -87,6 +87,8 @@ import eu.kanade.tachiyomi.network.PREF_DOH_QUAD9
 import eu.kanade.tachiyomi.network.PREF_DOH_SHECAN
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewImageCache
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient
 import eu.kanade.tachiyomi.util.CrashLogUtil
 import eu.kanade.tachiyomi.util.system.GLUtil
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -1012,6 +1014,10 @@ object SettingsAdvancedScreen : SearchableSettings {
                                         networkCacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
                                     networkCacheDir.deleteRecursively()
                                 }
+                                clearedSize += NovelWebViewRemoteImageClient.clear(context.cacheDir)
+                                val chapterImages = File(context.cacheDir, NovelWebViewImageCache.DIR_NAME)
+                                clearedSize += chapterImages.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                                chapterImages.deleteRecursively()
 
                                 // Clear epub export temp files
                                 context.cacheDir.listFiles()?.filter { it.name.startsWith("epub_export_") }?.forEach {
