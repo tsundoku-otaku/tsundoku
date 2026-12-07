@@ -53,11 +53,14 @@ class NovelWebViewRemoteImageClientTest {
         server.stop(0)
     }
 
-    private fun fetchTwice(path: String, cookie: String? = null) {
+    private fun fetchTwice(path: String, cookie: String? = null, headers: Map<String, String> = emptyMap()) {
         val client = NovelWebViewRemoteImageClient.build(OkHttpClient(), File(tempDir, "cache"), 1024 * 1024)
         val url = "http://127.0.0.1:${server.address.port}$path"
         repeat(2) {
-            val request = Request.Builder().url(url).apply { cookie?.let { header("Cookie", it) } }.build()
+            val request = Request.Builder().url(url)
+                .apply { cookie?.let { header("Cookie", it) } }
+                .apply { headers.forEach { (name, value) -> header(name, value) } }
+                .build()
             client.newCall(request).execute().use { it.body.bytes() }
         }
         client.cache?.close()
@@ -67,6 +70,18 @@ class NovelWebViewRemoteImageClientTest {
     fun `images fetched with cookies are not force-cached`() {
         fetchTwice("/a.png", cookie = "session=1")
         assertEquals(2, hits.get())
+    }
+
+    @Test
+    fun `images fetched with a custom source key are not force-cached`() {
+        fetchTwice("/a.png", headers = mapOf("X-API-Key" to "secret"))
+        assertEquals(2, hits.get())
+    }
+
+    @Test
+    fun `images fetched with plain source headers are still cached`() {
+        fetchTwice("/a.png", headers = mapOf("User-Agent" to "tsundoku", "Referer" to "https://example.org/"))
+        assertEquals(1, hits.get())
     }
 
     @Test

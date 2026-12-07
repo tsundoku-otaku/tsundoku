@@ -32,6 +32,7 @@ import androidx.annotation.Keep
 import androidx.lifecycle.Lifecycle
 import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -398,10 +399,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val base = (activity.viewModel.getSource() as? HttpSource)?.client ?: networkHelper.client
         NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
     }
+
     // No cookie jar: a page fetch may omit credentials, which the intercepted request doesn't reveal.
-    // Images that need cookies get a non-2xx here and fall back to WebView's own loading.
+    // Images that need cookies get a non-2xx here and fall back to WebView's own loading. Cloudflare
+    // recovery is dropped too: its retry needs the clearance cookie, so it would only delay that fallback.
     private val otherHostImageClient by lazy {
-        val base = networkHelper.client.rateLimitExempt().newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+        val base = networkHelper.client.rateLimitExempt().newBuilder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .apply { interceptors().removeAll { it is CloudflareInterceptor } }
+            .build()
         NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
     }
 

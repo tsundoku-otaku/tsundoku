@@ -4,6 +4,7 @@ import okhttp3.Cache
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 
@@ -108,13 +109,24 @@ internal object NovelWebViewRemoteImageClient {
         return false
     }
 
+    // Headers that carry no credentials: OkHttp's own, conditional requests, and the ones the viewer sets.
+    private val PLAIN_REQUEST_HEADERS = setOf(
+        "accept", "accept-encoding", "accept-language", "connection", "host", "if-modified-since",
+        "if-none-match", "referer", "user-agent",
+    )
+
+    // Cookies, Authorization or a source's custom key (X-API-Key...) may gate the image. The cache key is
+    // the URL alone, so a stored copy would reach requests without them.
+    fun hasCredentials(request: Request): Boolean =
+        request.headers.names().any { it.lowercase() !in PLAIN_REQUEST_HEADERS }
+
     // Image hosts often send no-cache or nothing at all; images rarely change, so keep them for a week.
-    // Responses to requests carrying cookies are never stored, so a cookie-gated image can't be served
-    // from disk after its cookies are cleared or replaced.
+    // Responses to requests carrying credentials are never stored, so a gated image can't be served
+    // from disk after its credentials are cleared or to a request without them.
     object ForceImageCacheInterceptor : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val response = chain.proceed(chain.request())
-            if (chain.request().header("Cookie") != null) {
+            if (hasCredentials(chain.request())) {
                 return response.newBuilder().header("Cache-Control", "no-store").build()
             }
             if (!response.isSuccessful) return response
