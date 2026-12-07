@@ -56,6 +56,19 @@ class NovelChapterLinksTest {
     }
 
     @Test
+    fun `local link on another port does not match`() {
+        val chapters = listOf("My Novel/02 next.md")
+        findLocal("https://$localHost:8443/02%20next.md", chapters) shouldBe null
+        findLocal("https://$localHost:443/02%20next.md", chapters) shouldBe "My Novel/02 next.md"
+    }
+
+    @Test
+    fun `local link matches a file whose folder name holds a hash`() {
+        val chapters = listOf("Rank #1/01.html", "Rank #1/02.html")
+        findLocal("https://$localHost/02.html", chapters) shouldBe "Rank #1/02.html"
+    }
+
+    @Test
     fun `local link never matches an epub chapter`() {
         val chapters = listOf("My Novel/book.epub#Text/ch1.xhtml")
         findLocal("https://$localHost/ch1.xhtml", chapters) shouldBe null

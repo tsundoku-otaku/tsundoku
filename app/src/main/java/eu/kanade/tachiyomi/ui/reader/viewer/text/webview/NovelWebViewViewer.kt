@@ -424,10 +424,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private var isDestroyed = false
     private var isEditingMode = false
 
-    // Fragment of a tapped link into a chapter that is still loading, revealed once it renders.
+    // Target of a tapped link into a chapter that is still loading, revealed once it renders. It
+    // replaces the saved-position restore, so the chapter opens at the fragment or its start.
     private var pendingLinkAnchor: PendingLinkAnchor? = null
 
-    private data class PendingLinkAnchor(val chapterId: Long, val fragment: String)
+    private data class PendingLinkAnchor(val chapterId: Long, val fragment: String?)
 
     // Debounces paged mode's next/prev bridge calls, which skip the isLoadingNext guard below.
     // Cleared once the new chapter's document commits (DocState.READY/ERROR).
@@ -1614,11 +1615,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             isRestoringScroll = false
             return
         }
-        val jumpProgress = activity.viewModel.takeJumpProgress(page.chapter)
+        val opensAtLink = pendingLinkAnchor?.chapterId == page.chapter.chapter.id
+        val jumpProgress = if (opensAtLink) null else activity.viewModel.takeJumpProgress(page.chapter)
         val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
         val isRead = page.chapter.chapter.read
 
-        val shouldRestore = if (jumpProgress != null) {
+        val shouldRestore = if (opensAtLink) {
+            false
+        } else if (jumpProgress != null) {
             true
         } else if (!isRead) {
             savedProgress > 0 && savedProgress <= 100
@@ -3025,9 +3029,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             if (chapterId in loadedChapterIds) {
                 activity.stopNovelTtsForManualNav()
                 revealLinkFragment(chapterId, fragment, wait = false)
+                onChapterNavigate("link")
                 return@launch
             }
-            pendingLinkAnchor = fragment?.let { PendingLinkAnchor(chapterId, it) }
+            pendingLinkAnchor = PendingLinkAnchor(chapterId, fragment)
             if (!activity.loadNovelChapterFromLink(chapter)) pendingLinkAnchor = null
         }
     }

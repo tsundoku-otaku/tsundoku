@@ -19,16 +19,21 @@ internal object NovelChapterLinks {
     ): T? {
         val link = url.toHttpUrlOrNull() ?: return null
         if (link.host == localHost) {
+            // The local origin is served on the default port only; another port is some other server.
+            if (link.port != HttpUrl.defaultPort(link.scheme)) return null
             val segments = link.pathSegments.filter { it.isNotEmpty() }
             val name = segments.lastOrNull() ?: return null
             val fullPath = segments.joinToString("/")
-            val files = chapters.filter { '#' !in storedUrl(it) }
+            // EPUB chapters are "<folder>/<file>.epub#<entry>"; a '#' elsewhere is part of a file name.
+            val files = chapters.filter { !EPUB_ENTRY.containsMatchIn(storedUrl(it)) }
             return files.firstOrNull { storedUrl(it).trimStart('/') == fullPath }
                 ?: files.firstOrNull { storedUrl(it).substringAfterLast('/') == name }
         }
         val key = webKey(link)
         return chapters.firstOrNull { chapter -> webUrl(chapter)?.toHttpUrlOrNull()?.let(::webKey) == key }
     }
+
+    private val EPUB_ENTRY = Regex("""\.epub#""", RegexOption.IGNORE_CASE)
 
     private fun webKey(url: HttpUrl): String = buildString {
         append(url.host.removePrefix("www."))

@@ -163,6 +163,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     //      layout coordinates, causing a ~50% reading.
     private var chapterEntryTime = 0L
 
+    // Chapter a tapped link is loading; it opens at its start instead of its saved position.
+    private var pendingLinkChapterId: Long? = null
+
     // Latched once the novel has no further chapter to append.
     private var reachedNovelEnd = false
 
@@ -2485,13 +2488,22 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 return@launch
             }
             val chapterId = chapter.chapter.id ?: return@launch
-            val inView = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId }
-            if (inView != null) {
+            val targetIndex = loadedChapters.indexOfFirst { it.chapter.chapter.id == chapterId }
+            if (targetIndex >= 0) {
                 activity.stopNovelTtsForManualNav()
-                scrollView.scrollTo(0, inView.block.container.top.coerceAtLeast(0))
+                // Select the target first without saving: the scroll is a jump, not reading, so the
+                // chapters it passes must not be marked read. The entry grace then skips detection.
+                if (targetIndex != currentChapterIndex) {
+                    lastChapterSwitchTime = 0L
+                    onChapterChanged(oldIndex = currentChapterIndex, newIndex = targetIndex, persist = false)
+                }
+                lastSavedProgress = 0f
+                activity.onNovelProgressChanged(0f)
+                scrollView.scrollTo(0, loadedChapters[targetIndex].block.container.top.coerceAtLeast(0))
                 return@launch
             }
-            activity.loadNovelChapterFromLink(chapter)
+            pendingLinkChapterId = chapterId
+            if (!activity.loadNovelChapterFromLink(chapter)) pendingLinkChapterId = null
         }
     }
 
@@ -2531,14 +2543,19 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
 
     private fun restoreProgress(page: ReaderPage) {
-        val jumpProgress = activity.viewModel.takeJumpProgress(page.chapter)
+        // A chapter opened from a link starts at its top, not at its saved position.
+        val opensAtLink = pendingLinkChapterId != null && pendingLinkChapterId == page.chapter.chapter.id
+        pendingLinkChapterId = null
+        val jumpProgress = if (opensAtLink) null else activity.viewModel.takeJumpProgress(page.chapter)
         val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
         val isRead = page.chapter.chapter.read
         logcat(LogPriority.DEBUG) {
             "NovelViewer: Restoring progress, savedProgress=$savedProgress, isRead=$isRead for ${page.chapter.chapter.name}"
         }
 
-        val shouldRestore = if (jumpProgress != null) {
+        val shouldRestore = if (opensAtLink) {
+            false
+        } else if (jumpProgress != null) {
             true
         } else if (!isRead) {
             savedProgress in 1..100
