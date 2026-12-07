@@ -2811,14 +2811,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             }
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (volumeKeysActive) {
-                    if (!isUp) pageScrollBy(1, 0.3)
+                    if (!isUp) pageScrollBy(1, (preferences.novelVolumeKeysScrollFraction() ?: 0.3f).toDouble())
                     return true
                 }
                 return false
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (volumeKeysActive) {
-                    if (!isUp) pageScrollBy(-1, 0.3)
+                    if (!isUp) pageScrollBy(-1, (preferences.novelVolumeKeysScrollFraction() ?: 0.3f).toDouble())
                     return true
                 }
                 return false

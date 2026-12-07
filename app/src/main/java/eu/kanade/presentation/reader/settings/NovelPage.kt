@@ -66,6 +66,7 @@ import eu.kanade.tachiyomi.data.font.FontManager
 import eu.kanade.tachiyomi.ui.reader.setting.NovelReaderLimits
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
+import eu.kanade.tachiyomi.ui.reader.setting.VOLUME_KEYS_SCROLL_AMOUNT_RANGE
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexDisabledException
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcessor
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexTimeoutException
@@ -550,10 +551,26 @@ internal fun ColumnScope.NovelControlsTab(viewModel: ReaderSettingsViewModel, re
     }
 
     // Volume Keys to Scroll
+    val volumeKeysScroll by viewModel.preferences.novelVolumeKeysScroll.collectAsState()
     CheckboxItem(
         label = stringResource(TDMR.strings.pref_novel_volume_keys_scroll),
         pref = viewModel.preferences.novelVolumeKeysScroll,
     )
+    // Paged mode always turns exactly one page per volume-key press regardless of this amount.
+    if (volumeKeysScroll && !isWebviewPaged) {
+        val volumeKeysScrollAmount by viewModel.preferences.novelVolumeKeysScrollAmount.collectAsState()
+        SliderItem(
+            label = stringResource(TDMR.strings.pref_novel_volume_keys_scroll_amount),
+            value = volumeKeysScrollAmount,
+            valueRange = VOLUME_KEYS_SCROLL_AMOUNT_RANGE,
+            valueString = if (volumeKeysScrollAmount <= 0) {
+                stringResource(MR.strings.label_default)
+            } else {
+                "${volumeKeysScrollAmount * 10}%"
+            },
+            onChange = { viewModel.preferences.novelVolumeKeysScrollAmount.set(it) },
+        )
+    }
 
     // Tap-zone navigation settings for novel viewer
     val navigationModeNovel by viewModel.preferences.navigationModeNovel.collectAsState()
