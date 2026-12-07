@@ -1336,8 +1336,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 builtInZoomControls = false
                 displayZoomControls = false
                 cacheMode = WebSettings.LOAD_DEFAULT
-                // Local chapters load under an https origin; keep their plain http images loading.
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 val shouldBlock = preferences.novelBlockMedia.get()
                 blockNetworkImage = shouldBlock
                 loadsImagesAutomatically = !shouldBlock
@@ -2390,7 +2388,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         // chapters via the toolbar (instead of tapping the inline retry banner) destroys the banner
         // DOM but leaves the flag set, permanently disabling infinite-scroll auto-append.
         nextLoadRequiresManualRetry = false
-        val baseUrl = resolveWebViewBaseUrl(chapterPath) ?: NovelWebViewHosts.LOCAL_BASE_URL
+        val siteBaseUrl = resolveWebViewBaseUrl(chapterPath)
+        val baseUrl = siteBaseUrl ?: NovelWebViewHosts.LOCAL_BASE_URL
+        // Local chapters sit under the app's https origin but may hold plain http images, which the
+        // default mode blocks. Remote chapters keep the default, since settings outlive one document.
+        webView.settings.mixedContentMode = if (siteBaseUrl == null) {
+            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        } else {
+            WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
         webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
     }
 
