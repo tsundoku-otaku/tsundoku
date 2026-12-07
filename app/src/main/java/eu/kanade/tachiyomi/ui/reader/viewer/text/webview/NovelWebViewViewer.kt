@@ -1336,6 +1336,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 builtInZoomControls = false
                 displayZoomControls = false
                 cacheMode = WebSettings.LOAD_DEFAULT
+                // Local chapters load under an https origin; keep their plain http images loading.
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 val shouldBlock = preferences.novelBlockMedia.get()
                 blockNetworkImage = shouldBlock
                 loadsImagesAutomatically = !shouldBlock
