@@ -5,6 +5,8 @@ import android.text.Selection
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.style.URLSpan
+import android.view.View
 import android.widget.TextView
 import androidx.core.text.PrecomputedTextCompat
 import androidx.core.widget.TextViewCompat
@@ -21,6 +23,7 @@ internal class NovelTextRenderer(
     private val activity: ReaderActivity,
     private val preferences: ReaderPreferences,
     private val scope: CoroutineScope,
+    private val onLink: (NovelLinkSpan, View) -> Unit,
 ) {
 
     fun render(
@@ -69,7 +72,7 @@ internal class NovelTextRenderer(
                     val cleanHtmlContent = normalizeHtmlForRendering(processedContent)
                     Html.fromHtml(cleanHtmlContent, Html.FROM_HTML_MODE_LEGACY, imageGetter, null)
                 }
-                SpannableStringBuilder(spanned)
+                SpannableStringBuilder(spanned).also { if (!plainTextMode) replaceLinkSpans(it) }
             }
 
             val spacingPx = (paragraphSpacing * fontSize * density).toInt()
@@ -162,6 +165,21 @@ internal class NovelTextRenderer(
         return content
     }
 
+    private fun replaceLinkSpans(text: SpannableStringBuilder) {
+        text.getSpans(0, text.length, URLSpan::class.java).forEach { span ->
+            val url = span.url.orEmpty()
+            if (url.isBlank() || url.startsWith("#")) return@forEach
+            // mailto:, tel: and the like keep their own handler; only web and relative links are ours.
+            val scheme = SCHEME_REGEX.find(url)?.groupValues?.get(1)?.lowercase()
+            if (scheme != null && scheme != "http" && scheme != "https") return@forEach
+            val start = text.getSpanStart(span)
+            val end = text.getSpanEnd(span)
+            val flags = text.getSpanFlags(span)
+            text.removeSpan(span)
+            text.setSpan(NovelLinkSpan(url, onLink), start, end, flags)
+        }
+    }
+
     private fun normalizeHtmlForRendering(html: String): String {
         return try {
             val doc = org.jsoup.Jsoup.parse(html)
@@ -227,6 +245,7 @@ internal class NovelTextRenderer(
     }
 
     companion object {
+        private val SCHEME_REGEX = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):")
         private const val CHUNK_TARGET_CHARS = 6_000
 
         // <source> is void; Html.fromHtml corrupts the rest of the document without one.

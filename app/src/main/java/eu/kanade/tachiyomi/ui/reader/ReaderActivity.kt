@@ -1593,6 +1593,17 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    /** Opens the chapter a tapped link points to; false when it was not loaded. */
+    internal suspend fun loadNovelChapterFromLink(chapter: ReaderChapter): Boolean {
+        if (viewModel.state.value.isLoadingAdjacentChapter) return false
+        stopNovelTtsForManualNav()
+        resetNovelPageInfoIfPaged()
+        if (!viewModel.loadLinkedNovelChapter(chapter)) return false
+        (viewModel.state.value.viewer as? NovelReaderViewer)?.onChapterNavigate("link")
+        if (!readerPreferences.novelInfiniteScroll.get()) moveToPageIndex(0)
+        return true
+    }
+
     private fun openChapterInBrowser() {
         assistUrl?.let {
             openInBrowser(it.toUri(), forceDefaultBrowser = false)
@@ -1782,7 +1793,7 @@ class ReaderActivity : BaseActivity() {
      * `loadNextChapterForTts` instead of this code path, so it's safe to
      * unconditionally cut TTS here without disturbing automatic advancement.
      */
-    private fun stopNovelTtsForManualNav() {
+    internal fun stopNovelTtsForManualNav() {
         (viewModel.state.value.viewer as? NovelReaderViewer)?.stopTts()
     }
 
