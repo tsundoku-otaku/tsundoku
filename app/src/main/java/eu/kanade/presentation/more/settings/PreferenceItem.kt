@@ -29,6 +29,7 @@ import eu.kanade.presentation.more.settings.widget.TitleFontSize
 import eu.kanade.presentation.more.settings.widget.TrackingPreferenceWidget
 import kotlinx.coroutines.launch
 import tachiyomi.presentation.core.components.BaseSliderItem
+import tachiyomi.presentation.core.components.StepperItem
 import tachiyomi.presentation.core.util.collectAsState
 
 val LocalPreferenceHighlighted = compositionLocalOf(structuralEqualityPolicy()) { false }
@@ -100,6 +101,20 @@ internal fun PreferenceItem(
                         horizontal = PrefsHorizontalPadding,
                         vertical = PrefsVerticalPadding,
                     ),
+                )
+            }
+            is Preference.PreferenceItem.StepperPreference -> {
+                StepperItem(
+                    label = item.title,
+                    subtitle = item.subtitle,
+                    value = item.value,
+                    valueRange = item.valueRange,
+                    step = item.step,
+                    scale = item.scale,
+                    unit = item.unit,
+                    defaultValue = item.defaultValue,
+                    onChange = { scope.launch { item.onValueChanged(it) } },
+                    verticalPadOverride = 4,
                 )
             }
             is Preference.PreferenceItem.ListPreference<*> -> {

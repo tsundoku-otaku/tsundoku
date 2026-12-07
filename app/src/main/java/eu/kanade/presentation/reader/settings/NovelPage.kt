@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.font.FontManager
+import eu.kanade.tachiyomi.ui.reader.setting.NovelReaderLimits
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexDisabledException
@@ -149,7 +150,6 @@ internal fun ColumnScope.NovelReadingTab(viewModel: ReaderSettingsViewModel, ren
     val fontFamily by viewModel.preferences.novelFontFamily.collectAsState()
     val textAlign by viewModel.preferences.novelTextAlign.collectAsState()
     val autoSplitEnabled by viewModel.preferences.novelAutoSplitText.collectAsState()
-    val autoSplitWordCount by viewModel.preferences.novelAutoSplitWordCount.collectAsState()
 
     // Load custom fonts from FontManager
     val fontManager = remember { FontManager(context) }
@@ -209,55 +209,62 @@ internal fun ColumnScope.NovelReadingTab(viewModel: ReaderSettingsViewModel, ren
     StepperItem(
         label = stringResource(TDMR.strings.pref_font_size),
         pref = viewModel.preferences.novelFontSize,
-        valueRange = 10..40,
+        valueRange = NovelReaderLimits.FONT_SIZE,
+        unit = "px",
     )
 
-    // Line Height — 1..50 / 10 = 0.1x..5.0x. Below ~0.5x both TextView and
-    // WebView collapse lines so they overlap (text becomes unreadable but
-    // not crashy). Negative not exposed (pref is Int-backed via multiplier).
+    // Line Height: below ~0.5x both TextView and WebView collapse lines so they
+    // overlap (text becomes unreadable but not crashy).
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_line_height),
         pref = viewModel.preferences.novelLineHeight,
-        valueRange = 1..50,
-        multiplier = 10,
+        valueRange = NovelReaderLimits.LINE_HEIGHT_TENTHS,
+        multiplier = NovelReaderLimits.SCALE_TENTHS,
+        unit = "x",
     )
 
     // Paragraph Indentation
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_paragraph_indent),
         pref = viewModel.preferences.novelParagraphIndent,
-        valueRange = 0..100,
-        multiplier = 10,
+        valueRange = NovelReaderLimits.PARAGRAPH_INDENT_TENTHS,
+        multiplier = NovelReaderLimits.SCALE_TENTHS,
+        unit = "em",
     )
 
     // Paragraph Spacing
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_paragraph_spacing),
         pref = viewModel.preferences.novelParagraphSpacing,
-        valueRange = 0..30,
-        multiplier = 10,
+        valueRange = NovelReaderLimits.PARAGRAPH_SPACING_TENTHS,
+        multiplier = NovelReaderLimits.SCALE_TENTHS,
+        unit = "em",
     )
 
     // Margins
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_margin_left),
         pref = viewModel.preferences.novelMarginLeft,
-        valueRange = 0..100,
+        valueRange = NovelReaderLimits.MARGIN_HORIZONTAL,
+        unit = "dp",
     )
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_margin_right),
         pref = viewModel.preferences.novelMarginRight,
-        valueRange = 0..100,
+        valueRange = NovelReaderLimits.MARGIN_HORIZONTAL,
+        unit = "dp",
     )
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_margin_top),
         pref = viewModel.preferences.novelMarginTop,
-        valueRange = 0..300,
+        valueRange = NovelReaderLimits.MARGIN_VERTICAL,
+        unit = "dp",
     )
     StepperItem(
         label = stringResource(TDMR.strings.pref_novel_margin_bottom),
         pref = viewModel.preferences.novelMarginBottom,
-        valueRange = 0..300,
+        valueRange = NovelReaderLimits.MARGIN_VERTICAL,
+        unit = "dp",
     )
 
     HorizontalDivider()
@@ -270,11 +277,11 @@ internal fun ColumnScope.NovelReadingTab(viewModel: ReaderSettingsViewModel, ren
 
     // Word count threshold (only shown when enabled)
     if (autoSplitEnabled) {
-        SliderItem(
+        StepperItem(
             label = stringResource(TDMR.strings.novel_split_word_count),
-            value = autoSplitWordCount.coerceAtLeast(20),
-            valueRange = 20..2000,
-            onChange = { viewModel.preferences.novelAutoSplitWordCount.set(it.coerceAtLeast(20)) },
+            pref = viewModel.preferences.novelAutoSplitWordCount,
+            valueRange = NovelReaderLimits.AUTO_SPLIT_WORD_COUNT,
+            step = NovelReaderLimits.AUTO_SPLIT_WORD_COUNT_STEP,
         )
     }
 }
@@ -494,7 +501,7 @@ internal fun ColumnScope.NovelAppearanceTab(viewModel: ReaderSettingsViewModel, 
         val novelCustomBrightnessValue by viewModel.preferences.novelCustomBrightnessValue.collectAsState()
         SliderItem(
             value = novelCustomBrightnessValue,
-            valueRange = -75..100,
+            valueRange = NovelReaderLimits.BRIGHTNESS,
             steps = 0,
             label = stringResource(MR.strings.pref_custom_brightness),
             onChange = { viewModel.preferences.novelCustomBrightnessValue.set(it) },
@@ -531,12 +538,14 @@ internal fun ColumnScope.NovelControlsTab(viewModel: ReaderSettingsViewModel, re
     // Auto-scroll has no paged-mode equivalent (continuous scroll vs. discrete page turns), so
     // hide it rather than leave a control that does nothing while paged mode is on.
     if (!isWebviewPaged) {
-        SliderItem(
+        StepperItem(
             label = stringResource(TDMR.strings.pref_novel_auto_scroll_speed),
             value = autoScrollSpeed,
-            valueRange = 2..20,
-            valueString = "${autoScrollSpeed / 2f}",
             onChange = { viewModel.preferences.novelAutoScrollSpeed.set(it) },
+            valueRange = NovelReaderLimits.AUTO_SCROLL_HALF_STEPS,
+            defaultValue = viewModel.preferences.novelAutoScrollSpeed.defaultValue(),
+            scale = NovelReaderLimits.AUTO_SCROLL_SCALE,
+            unit = "x",
         )
     }
 
@@ -613,13 +622,11 @@ internal fun ColumnScope.NovelControlsTab(viewModel: ReaderSettingsViewModel, re
     }
 
     if (navigationModeNovel == ReaderPreferences.TAPZONE_BOTTOM_INDEX) {
-        val bottomZoneHeight by viewModel.preferences.novelBottomZoneHeight.collectAsState()
-        SliderItem(
+        StepperItem(
             label = stringResource(TDMR.strings.novel_nav_zone_height),
-            value = bottomZoneHeight,
-            valueRange = 5..50,
-            valueString = "$bottomZoneHeight%",
-            onChange = { viewModel.preferences.novelBottomZoneHeight.set(it) },
+            pref = viewModel.preferences.novelBottomZoneHeight,
+            valueRange = NovelReaderLimits.BOTTOM_ZONE_HEIGHT_PERCENT,
+            unit = "%",
         )
     }
 
@@ -746,17 +753,12 @@ internal fun ColumnScope.NovelControlsTab(viewModel: ReaderSettingsViewModel, re
         }
     }
     if (infiniteScrollEnabled && !isWebviewPaged) {
-        val effectiveAutoLoadAt = if (autoLoadAt > 0) autoLoadAt else 95
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(stringResource(TDMR.strings.pref_novel_auto_load_next_at), style = MaterialTheme.typography.bodyMedium)
-            SliderItem(
-                label = "",
-                value = effectiveAutoLoadAt,
-                valueRange = 1..99,
-                valueString = "$effectiveAutoLoadAt%",
-                onChange = { viewModel.preferences.novelAutoLoadNextChapterAt.set(it) },
-            )
-        }
+        StepperItem(
+            label = stringResource(TDMR.strings.pref_novel_auto_load_next_at),
+            pref = viewModel.preferences.novelAutoLoadNextChapterAt,
+            valueRange = NovelReaderLimits.AUTO_LOAD_NEXT_PERCENT,
+            unit = "%",
+        )
     }
 
     // Status Bar
@@ -1537,8 +1539,6 @@ private fun RegexEditDialog(
 @Composable
 internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel) {
     val context = LocalContext.current
-    val ttsSpeed by viewModel.preferences.novelTtsSpeed.collectAsState()
-    val ttsPitch by viewModel.preferences.novelTtsPitch.collectAsState()
     val ttsVoice by viewModel.preferences.novelTtsVoice.collectAsState()
     val ttsEnableHighlight by viewModel.preferences.novelTtsEnableHighlight.collectAsState()
     val ttsHighlightStyle by viewModel.preferences.novelTtsHighlightStyle.collectAsState()
@@ -1647,22 +1647,19 @@ internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel) {
         }
     }
 
-    // Speech Speed Slider (0.5x to 6.0x)
-    SliderItem(
+    StepperItem(
         label = stringResource(TDMR.strings.pref_novel_tts_speed),
-        value = (ttsSpeed * 10).toInt(),
-        valueRange = 5..60,
-        onChange = { viewModel.preferences.novelTtsSpeed.set(it / 10f) },
-        valueString = String.format("%.1fx", ttsSpeed),
+        pref = viewModel.preferences.novelTtsSpeed,
+        valueRange = NovelReaderLimits.TTS_SPEED_TENTHS,
+        multiplier = NovelReaderLimits.SCALE_TENTHS,
+        unit = "x",
     )
-
-    // Speech Pitch Slider (0.5x to 6.0x)
-    SliderItem(
+    StepperItem(
         label = stringResource(TDMR.strings.pref_novel_tts_pitch),
-        value = (ttsPitch * 10).toInt(),
-        valueRange = 5..60,
-        onChange = { viewModel.preferences.novelTtsPitch.set(it / 10f) },
-        valueString = String.format("%.1fx", ttsPitch),
+        pref = viewModel.preferences.novelTtsPitch,
+        valueRange = NovelReaderLimits.TTS_PITCH_TENTHS,
+        multiplier = NovelReaderLimits.SCALE_TENTHS,
+        unit = "x",
     )
 
     // Auto-play next chapter

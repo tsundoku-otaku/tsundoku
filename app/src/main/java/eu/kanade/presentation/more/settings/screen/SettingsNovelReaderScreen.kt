@@ -1,13 +1,16 @@
 package eu.kanade.presentation.more.settings.screen
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.tachiyomi.ui.reader.setting.NovelReaderLimits
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import tachiyomi.core.common.preference.Preference as PreferenceData
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -20,7 +23,7 @@ object SettingsNovelReaderScreen : SearchableSettings {
     override val supportsReset: Boolean get() = true
 
     @Composable
-    override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
+    override fun getAdditionalResetPreferences(): List<PreferenceData<*>> {
         val readerPref = remember { Injekt.get<ReaderPreferences>() }
         return listOf(
             readerPref.novelFontSize,
@@ -48,6 +51,10 @@ object SettingsNovelReaderScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val readerPref = remember { Injekt.get<ReaderPreferences>() }
         val navigator = LocalNavigator.currentOrThrow
+        LaunchedEffect(Unit) {
+            // Older installs may have saved 0, which the readers treat as the 95% default.
+            if (readerPref.novelAutoLoadNextChapterAt.get() <= 0) readerPref.novelAutoLoadNextChapterAt.set(95)
+        }
 
         return listOf(
             getDisplayGroup(readerPref),
@@ -132,6 +139,48 @@ object SettingsNovelReaderScreen : SearchableSettings {
     }
 
     @Composable
+    private fun intStepper(
+        pref: PreferenceData<Int>,
+        title: String,
+        range: IntRange,
+        unit: String = "",
+        subtitle: String? = null,
+    ): Preference.PreferenceItem.StepperPreference {
+        val value = pref.collectAsState().value
+        return Preference.PreferenceItem.StepperPreference(
+            value = value,
+            title = title,
+            subtitle = subtitle,
+            valueRange = range,
+            unit = unit,
+            defaultValue = pref.defaultValue(),
+            onValueChanged = { pref.set(it) },
+            preference = pref,
+        )
+    }
+
+    @Composable
+    private fun floatStepper(
+        pref: PreferenceData<Float>,
+        title: String,
+        range: IntRange,
+        unit: String = "",
+    ): Preference.PreferenceItem.StepperPreference {
+        val scale = NovelReaderLimits.SCALE_TENTHS
+        val value = pref.collectAsState().value
+        return Preference.PreferenceItem.StepperPreference(
+            value = Math.round(value * scale),
+            title = title,
+            valueRange = range,
+            scale = scale,
+            unit = unit,
+            defaultValue = Math.round(pref.defaultValue() * scale),
+            onValueChanged = { pref.set(it / scale.toFloat()) },
+            preference = pref,
+        )
+    }
+
+    @Composable
     private fun getDisplayGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_display),
@@ -182,20 +231,14 @@ object SettingsNovelReaderScreen : SearchableSettings {
         readerPreferences: ReaderPreferences,
         navigator: cafe.adriel.voyager.navigator.Navigator,
     ): Preference.PreferenceGroup {
-        val fontSize = readerPreferences.novelFontSize.collectAsState().value
-        val lineHeight = readerPreferences.novelLineHeight.collectAsState().value
-
         return Preference.PreferenceGroup(
             title = "Text",
             preferenceItems = listOf(
-                Preference.PreferenceItem.SliderPreference(
-                    value = fontSize,
-                    valueRange = 10..40,
+                intStepper(
+                    pref = readerPreferences.novelFontSize,
                     title = stringResource(TDMR.strings.pref_font_size),
-                    valueString = "${fontSize}px",
-                    onValueChanged = {
-                        readerPreferences.novelFontSize.set(it)
-                    },
+                    range = NovelReaderLimits.FONT_SIZE,
+                    unit = "px",
                 ),
                 Preference.PreferenceItem.ListPreference(
                     preference = readerPreferences.novelFontFamily,
@@ -214,14 +257,11 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     subtitle = "Download or import custom fonts",
                     onClick = { navigator.push(FontManagerScreen()) },
                 ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = (lineHeight * 10).toInt(),
-                    valueRange = 10..30,
+                floatStepper(
+                    pref = readerPreferences.novelLineHeight,
                     title = stringResource(TDMR.strings.pref_novel_line_height),
-                    valueString = "${lineHeight}x",
-                    onValueChanged = {
-                        readerPreferences.novelLineHeight.set(it / 10f)
-                    },
+                    range = NovelReaderLimits.LINE_HEIGHT_TENTHS,
+                    unit = "x",
                 ),
                 Preference.PreferenceItem.ListPreference(
                     preference = readerPreferences.novelTextAlign,
@@ -275,19 +315,21 @@ object SettingsNovelReaderScreen : SearchableSettings {
 
     @Composable
     private fun getAutoScrollGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
-        val autoScrollSpeed = readerPreferences.novelAutoScrollSpeed.collectAsState().value
+        val pref = readerPreferences.novelAutoScrollSpeed
+        val speed = pref.collectAsState().value
 
         return Preference.PreferenceGroup(
             title = stringResource(TDMR.strings.pref_novel_auto_scroll),
             preferenceItems = listOf(
-                Preference.PreferenceItem.SliderPreference(
-                    value = autoScrollSpeed,
-                    valueRange = 2..20,
+                Preference.PreferenceItem.StepperPreference(
+                    value = speed,
                     title = stringResource(TDMR.strings.pref_novel_auto_scroll_speed),
-                    valueString = "${autoScrollSpeed / 2f}",
-                    onValueChanged = {
-                        readerPreferences.novelAutoScrollSpeed.set(it)
-                    },
+                    valueRange = NovelReaderLimits.AUTO_SCROLL_HALF_STEPS,
+                    scale = NovelReaderLimits.AUTO_SCROLL_SCALE,
+                    unit = "x",
+                    defaultValue = pref.defaultValue(),
+                    onValueChanged = { pref.set(it) },
+                    preference = pref,
                 ),
             ),
         )
@@ -295,57 +337,44 @@ object SettingsNovelReaderScreen : SearchableSettings {
 
     @Composable
     private fun getFormattingGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
-        val paragraphIndent = readerPreferences.novelParagraphIndent.collectAsState().value
-        val paragraphSpacing = readerPreferences.novelParagraphSpacing.collectAsState().value
-        val marginLeft = readerPreferences.novelMarginLeft.collectAsState().value
-        val marginRight = readerPreferences.novelMarginRight.collectAsState().value
-        val marginTop = readerPreferences.novelMarginTop.collectAsState().value
-        val marginBottom = readerPreferences.novelMarginBottom.collectAsState().value
-
         return Preference.PreferenceGroup(
             title = "Formatting",
             preferenceItems = listOf(
-                Preference.PreferenceItem.SliderPreference(
-                    value = (paragraphIndent * 10).toInt(),
-                    valueRange = 0..50,
+                floatStepper(
+                    pref = readerPreferences.novelParagraphIndent,
                     title = "Paragraph indent",
-                    valueString = "${paragraphIndent}em",
-                    onValueChanged = { readerPreferences.novelParagraphIndent.set(it / 10f) },
+                    range = NovelReaderLimits.PARAGRAPH_INDENT_TENTHS,
+                    unit = "em",
                 ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = (paragraphSpacing * 10).toInt(),
-                    valueRange = 0..30,
+                floatStepper(
+                    pref = readerPreferences.novelParagraphSpacing,
                     title = "Paragraph spacing",
-                    valueString = "${paragraphSpacing}em",
-                    onValueChanged = { readerPreferences.novelParagraphSpacing.set(it / 10f) },
+                    range = NovelReaderLimits.PARAGRAPH_SPACING_TENTHS,
+                    unit = "em",
                 ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = marginLeft,
-                    valueRange = 0..64,
+                intStepper(
+                    pref = readerPreferences.novelMarginLeft,
                     title = "Margin left",
-                    valueString = "${marginLeft}dp",
-                    onValueChanged = { readerPreferences.novelMarginLeft.set(it) },
+                    range = NovelReaderLimits.MARGIN_HORIZONTAL,
+                    unit = "dp",
                 ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = marginRight,
-                    valueRange = 0..64,
+                intStepper(
+                    pref = readerPreferences.novelMarginRight,
                     title = "Margin right",
-                    valueString = "${marginRight}dp",
-                    onValueChanged = { readerPreferences.novelMarginRight.set(it) },
+                    range = NovelReaderLimits.MARGIN_HORIZONTAL,
+                    unit = "dp",
                 ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = marginTop,
-                    valueRange = 0..64,
+                intStepper(
+                    pref = readerPreferences.novelMarginTop,
                     title = "Margin top",
-                    valueString = "${marginTop}dp",
-                    onValueChanged = { readerPreferences.novelMarginTop.set(it) },
+                    range = NovelReaderLimits.MARGIN_VERTICAL,
+                    unit = "dp",
                 ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = marginBottom,
-                    valueRange = 0..64,
+                intStepper(
+                    pref = readerPreferences.novelMarginBottom,
                     title = "Margin bottom",
-                    valueString = "${marginBottom}dp",
-                    onValueChanged = { readerPreferences.novelMarginBottom.set(it) },
+                    range = NovelReaderLimits.MARGIN_VERTICAL,
+                    unit = "dp",
                 ),
             ),
         )
@@ -353,11 +382,8 @@ object SettingsNovelReaderScreen : SearchableSettings {
 
     @Composable
     private fun getContentGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
-        val autoLoadNextAt = readerPreferences.novelAutoLoadNextChapterAt.collectAsState().value
-        val markAsReadThreshold = readerPreferences.novelMarkAsReadThreshold.collectAsState().value
         val infiniteScrollEnabled = readerPreferences.novelInfiniteScroll.collectAsState().value
         val pagedModeEnabled = readerPreferences.novelPagedMode.collectAsState().value
-        val pagedDragCommitPercent = readerPreferences.novelPagedDragCommitPercent.collectAsState().value
 
         return Preference.PreferenceGroup(
             title = "Content",
@@ -398,32 +424,29 @@ object SettingsNovelReaderScreen : SearchableSettings {
                         ),
                     )
                     add(
-                        Preference.PreferenceItem.SliderPreference(
-                            value = pagedDragCommitPercent,
-                            valueRange = 5..50,
+                        intStepper(
+                            pref = readerPreferences.novelPagedDragCommitPercent,
                             title = stringResource(TDMR.strings.pref_novel_paged_drag_commit),
                             subtitle = stringResource(TDMR.strings.pref_novel_paged_drag_commit_summary),
-                            valueString = "$pagedDragCommitPercent%",
-                            onValueChanged = { readerPreferences.novelPagedDragCommitPercent.set(it) },
+                            range = NovelReaderLimits.PAGED_DRAG_COMMIT_PERCENT,
+                            unit = "%",
                         ),
                     )
                 }
                 add(
-                    Preference.PreferenceItem.SliderPreference(
-                        value = autoLoadNextAt,
-                        valueRange = 50..100,
+                    intStepper(
+                        pref = readerPreferences.novelAutoLoadNextChapterAt,
                         title = "Auto-load next chapter at",
-                        valueString = "$autoLoadNextAt%",
-                        onValueChanged = { readerPreferences.novelAutoLoadNextChapterAt.set(it) },
+                        range = NovelReaderLimits.AUTO_LOAD_NEXT_PERCENT,
+                        unit = "%",
                     ),
                 )
                 add(
-                    Preference.PreferenceItem.SliderPreference(
-                        value = markAsReadThreshold,
-                        valueRange = 50..100,
+                    intStepper(
+                        pref = readerPreferences.novelMarkAsReadThreshold,
                         title = "Mark chapter as read at",
-                        valueString = "$markAsReadThreshold%",
-                        onValueChanged = { readerPreferences.novelMarkAsReadThreshold.set(it) },
+                        range = NovelReaderLimits.MARK_AS_READ_PERCENT,
+                        unit = "%",
                     ),
                 )
                 add(
@@ -481,25 +504,20 @@ object SettingsNovelReaderScreen : SearchableSettings {
 
     @Composable
     private fun getTtsGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
-        val ttsSpeed = readerPreferences.novelTtsSpeed.collectAsState().value
-        val ttsPitch = readerPreferences.novelTtsPitch.collectAsState().value
-
         return Preference.PreferenceGroup(
             title = "Text-to-Speech",
             preferenceItems = listOf(
-                Preference.PreferenceItem.SliderPreference(
-                    value = (ttsSpeed * 10).toInt(),
-                    valueRange = 1..30,
+                floatStepper(
+                    pref = readerPreferences.novelTtsSpeed,
                     title = "TTS speed",
-                    valueString = "${ttsSpeed}x",
-                    onValueChanged = { readerPreferences.novelTtsSpeed.set(it / 10f) },
+                    range = NovelReaderLimits.TTS_SPEED_TENTHS,
+                    unit = "x",
                 ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = (ttsPitch * 10).toInt(),
-                    valueRange = 1..30,
+                floatStepper(
+                    pref = readerPreferences.novelTtsPitch,
                     title = "TTS pitch",
-                    valueString = "${ttsPitch}x",
-                    onValueChanged = { readerPreferences.novelTtsPitch.set(it / 10f) },
+                    range = NovelReaderLimits.TTS_PITCH_TENTHS,
+                    unit = "x",
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelTtsAutoNextChapter,

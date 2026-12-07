@@ -1087,4 +1087,8 @@
     <string name="filter_preset_delete">Delete preset</string>
     <string name="filter_preset_search_text">Search: %1$s</string>
     <string name="filter_preset_search_not_default">Includes search text, so it can\'t be the default</string>
+    <string name="stepper_clamped">Will be set to %1$s</string>
+    <string name="stepper_decrease">Decrease</string>
+    <string name="stepper_enter_value">Enter value (%1$s to %2$s)</string>
+    <string name="stepper_increase">Increase</string>
 </resources>
