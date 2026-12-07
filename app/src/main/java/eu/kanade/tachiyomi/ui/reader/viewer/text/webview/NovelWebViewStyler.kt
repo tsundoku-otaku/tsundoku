@@ -28,6 +28,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewHosts.FONT_URL_PREFIX
 import logcat.LogPriority
 import logcat.logcat
 
@@ -400,10 +401,6 @@ internal class NovelWebViewStyler(
     }
 
     companion object {
-        // Sentinel URL the injected @font-face points at; resolved by interceptFont() in the
-        // WebView's shouldInterceptRequest. Never hits the network.
-        const val FONT_URL_PREFIX = "https://tsundoku.font/custom"
-
         // Collapsed rather than display:none, chapter tracking reads the divider positions
         internal fun hideChapterSeparatorCss(hide: Boolean): String = if (hide) {
             ".$CHAPTER_DIVIDER_CLASS { border: none !important; margin: 0 !important; height: 0 !important; }"
