@@ -254,8 +254,10 @@ object SettingsAdvancedScreen : SearchableSettings {
                     TextButton(
                         onClick = {
                             clearScope.launch {
-                                withIOContext { NovelWebViewStorage.create(context).clearAll() }
-                                context.toast(TDMR.strings.webview_reader_data_cleared)
+                                val cleared = withIOContext { NovelWebViewStorage.create(context).clearAll() }
+                                context.toast(
+                                    if (cleared) TDMR.strings.webview_reader_data_cleared else MR.strings.unknown_error,
+                                )
                             }
                             showClearReaderDataDialog = false
                         },

@@ -7,7 +7,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.URLDecoder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -43,9 +44,11 @@ internal class NovelWebViewStorage(
 
     fun keys(): List<String> = if (enabled) prefs.all.keys.sorted() else emptyList()
 
-    fun clearAll(): Unit = synchronized(LOCK) {
+    // Assets go first, so values are only cleared once the files are gone.
+    fun clearAll(): Boolean = synchronized(LOCK) {
+        if (!assetDir.deleteRecursively()) return false
         prefs.edit().clear().apply()
-        assetDir.deleteRecursively()
+        true
     }
 
     fun putAsset(key: String, dataUrl: String): String? = synchronized(LOCK) {
@@ -64,12 +67,18 @@ internal class NovelWebViewStorage(
                 f.isFile && !f.name.endsWith(MIME_SUFFIX) && f != target && f != tmp
             }?.sumOf { it.length() } ?: 0L
             if (others + size > maxTotalAssetBytes) return null
-            mimeFile.writeText(mime)
-            target.delete()
-            if (!tmp.renameTo(target)) {
-                mimeFile.delete()
+            // Replaces the old file in one step, so a failed write keeps the previous asset.
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: IOException) {
                 return null
             }
+            mimeFile.writeText(mime)
         } finally {
             tmp.delete()
         }
@@ -113,6 +122,7 @@ internal class NovelWebViewStorage(
         private val LOCK = Any()
         private const val DEFAULT_MIME = "application/octet-stream"
         private val ASSET_KEY_REGEX = Regex("[A-Za-z0-9._:-]{1,128}")
+        private val MIME_REGEX = Regex("[A-Za-z0-9.+-]{1,64}/[A-Za-z0-9.+-]{1,64}")
 
         fun create(context: Context, isEnabled: () -> Boolean = { true }) = NovelWebViewStorage(
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
@@ -120,12 +130,49 @@ internal class NovelWebViewStorage(
             isEnabled = isEnabled,
         )
 
-        fun isValidAssetKey(key: String): Boolean = ASSET_KEY_REGEX.matches(key)
+        // "." and ".." would be read as dot segments in the asset URL path.
+        fun isValidAssetKey(key: String): Boolean = key != "." && key != ".." && ASSET_KEY_REGEX.matches(key)
 
         // Keys may hold ':', which isn't a legal file name everywhere.
         private fun fileName(key: String): String =
             MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
                 .joinToString("") { "%02x".format(it) }
+
+        // Writes percent-decoded bytes as-is, so binary bodies aren't mangled by a UTF-8 round trip,
+        // and stops once [maxBytes] is passed instead of decoding the whole body first.
+        private fun decodePercent(source: String, start: Int, out: OutputStream, maxBytes: Int): Boolean {
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var used = 0
+            var total = 0L
+            fun put(b: Int): Boolean {
+                if (++total > maxBytes) return false
+                if (used == buffer.size) {
+                    out.write(buffer, 0, used)
+                    used = 0
+                }
+                buffer[used++] = b.toByte()
+                return true
+            }
+            var i = start
+            while (i < source.length) {
+                val c = source[i]
+                if (c == '%') {
+                    if (i + 2 >= source.length) return false
+                    val hi = Character.digit(source[i + 1], 16)
+                    val lo = Character.digit(source[i + 2], 16)
+                    if (hi < 0 || lo < 0 || !put((hi shl 4) or lo)) return false
+                    i += 3
+                } else {
+                    val end = if (Character.isHighSurrogate(c) && i + 1 < source.length) i + 2 else i + 1
+                    for (b in source.substring(i, end).toByteArray(Charsets.UTF_8)) {
+                        if (!put(b.toInt())) return false
+                    }
+                    i = end
+                }
+            }
+            out.write(buffer, 0, used)
+            return true
+        }
 
         // Writes the decoded body to [out] and returns the mime type, or null when invalid or over
         // [maxBytes]. Base64 is decoded straight from the string, never as one byte array.
@@ -134,17 +181,9 @@ internal class NovelWebViewStorage(
             val comma = dataUrl.indexOf(',')
             if (comma < 0) return null
             val header = dataUrl.substring(5, comma)
-            val mime = header.substringBefore(';').trim().ifEmpty { DEFAULT_MIME }
+            val mime = header.substringBefore(';').trim().takeIf { MIME_REGEX.matches(it) } ?: DEFAULT_MIME
             if (!header.endsWith(";base64", ignoreCase = true)) {
-                val bytes = try {
-                    URLDecoder.decode(dataUrl.substring(comma + 1).replace("+", "%2B"), Charsets.UTF_8.name())
-                        .toByteArray()
-                } catch (_: IllegalArgumentException) {
-                    return null
-                }
-                if (bytes.size > maxBytes) return null
-                out.write(bytes)
-                return mime
+                return if (decodePercent(dataUrl, comma + 1, out, maxBytes)) mime else null
             }
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             var total = 0L

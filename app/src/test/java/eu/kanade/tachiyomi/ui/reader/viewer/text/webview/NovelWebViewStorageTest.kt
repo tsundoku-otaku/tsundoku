@@ -113,6 +113,8 @@ class NovelWebViewStorageTest {
         val s = storage()
         assertNull(s.putAsset("../x", "data:text/plain,hi"))
         assertNull(s.putAsset("a b", "data:text/plain,hi"))
+        assertNull(s.putAsset(".", "data:text/plain,hi"))
+        assertNull(s.putAsset("..", "data:text/plain,hi"))
         assertNull(s.putAsset("bg", "https://example.com/x.png"))
         assertNull(s.putAsset("bg", "data:image/png;base64,@@@"))
         assertNull(s.openAsset(NovelWebViewHosts.ASSET_URL_PREFIX + "..%2Fx"))
@@ -179,6 +181,21 @@ class NovelWebViewStorageTest {
         assertEquals("1", s.get("a"))
         assertEquals(listOf("a"), s.keys())
         assertNotNull(s.openAsset(url))
+    }
+
+    @Test
+    fun `decodeDataUrl keeps percent-encoded binary bytes and stops past the limit`() {
+        val out = ByteArrayOutputStream()
+        assertEquals("application/octet-stream", NovelWebViewStorage.decodeDataUrl("data:,%FF%00%80", out, 1024))
+        assertArrayEquals(byteArrayOf(-1, 0, -128), out.toByteArray())
+        assertNull(NovelWebViewStorage.decodeDataUrl("data:,%41%42%43", ByteArrayOutputStream(), 2))
+        assertNull(NovelWebViewStorage.decodeDataUrl("data:,%4", ByteArrayOutputStream(), 1024))
+    }
+
+    @Test
+    fun `decodeDataUrl ignores an invalid mime type`() {
+        val mime = NovelWebViewStorage.decodeDataUrl("data:${"x".repeat(500)},hi", ByteArrayOutputStream(), 1024)
+        assertEquals("application/octet-stream", mime)
     }
 
     private class FakePrefs : SharedPreferences {
