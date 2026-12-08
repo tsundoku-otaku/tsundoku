@@ -19,7 +19,6 @@ import eu.kanade.tachiyomi.data.download.ChapterContentReader
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -236,56 +235,52 @@ class ChapterSearchScreen(
                 }
 
                 val permits = Semaphore(SEARCH_PARALLELISM)
-                coroutineScope {
-                    chapters.mapIndexed { index, chapter ->
-                        async {
-                            permits.withPermit {
-                                context.ensureActive()
-                                val matches = try {
-                                    readContent(manga, source, chapter)?.let { content ->
-                                        val text = ChapterTextSearch.toPlainText(content)
-                                        if (isLiteral) {
-                                            ChapterTextSearch.findLiteralMatches(
-                                                text,
-                                                query,
-                                                ignoreCase,
-                                                isActive = { context.isActive },
-                                            )
-                                        } else {
-                                            ChapterTextSearch.findMatches(
-                                                text = text,
-                                                regex = regex,
-                                                isActive = { context.isActive },
-                                            )
+                val readsLocally = source.isLocal() || manga.isLocalNovel()
+                // Closed only once every chapter's read has returned, cancelled or not.
+                contentReader.openChapterTextReader(manga, source, readsLocally).use { reader ->
+                    coroutineScope {
+                        chapters.mapIndexed { index, chapter ->
+                            async {
+                                permits.withPermit {
+                                    context.ensureActive()
+                                    val matches = try {
+                                        reader.read(chapter)?.let { content ->
+                                            val text = ChapterTextSearch.toPlainText(content)
+                                            if (isLiteral) {
+                                                ChapterTextSearch.findLiteralMatches(
+                                                    text,
+                                                    query,
+                                                    ignoreCase,
+                                                    isActive = { context.isActive },
+                                                )
+                                            } else {
+                                                ChapterTextSearch.findMatches(
+                                                    text = text,
+                                                    regex = regex,
+                                                    isActive = { context.isActive },
+                                                )
+                                            }
                                         }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        logcat(LogPriority.ERROR, e) { "Chapter search failed to read ${chapter.name}" }
+                                        null
                                     }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    logcat(LogPriority.ERROR, e) { "Chapter search failed to read ${chapter.name}" }
-                                    null
+                                    if (matches == null) failed.incrementAndGet()
+                                    if (matches != null && matches.count > 0) {
+                                        found[index] = ChapterSearchResult(chapter, matches.count, matches.snippets)
+                                    }
+                                    val done = searched.incrementAndGet()
+                                    val changed = matches == null || matches.count > 0
+                                    val due = System.currentTimeMillis() - lastPublish.get() >= PUBLISH_INTERVAL_MS
+                                    if ((changed && due) || done % PROGRESS_STEP == 0) publish(finished = false)
                                 }
-                                if (matches == null) failed.incrementAndGet()
-                                if (matches != null && matches.count > 0) {
-                                    found[index] = ChapterSearchResult(chapter, matches.count, matches.snippets)
-                                }
-                                val done = searched.incrementAndGet()
-                                val changed = matches == null || matches.count > 0
-                                val due = System.currentTimeMillis() - lastPublish.get() >= PUBLISH_INTERVAL_MS
-                                if ((changed && due) || done % PROGRESS_STEP == 0) publish(finished = false)
                             }
-                        }
-                    }.awaitAll()
+                        }.awaitAll()
+                    }
                 }
                 publish(finished = true)
-            }
-        }
-
-        private suspend fun readContent(manga: Manga, source: Source, chapter: Chapter): String? {
-            return if (source.isLocal() || manga.isLocalNovel()) {
-                source.fetchPageText(Page(0, chapter.url))
-            } else {
-                contentReader.readDownloadedContent(manga, chapter, source)
             }
         }
 

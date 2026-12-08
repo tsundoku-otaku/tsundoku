@@ -2,12 +2,15 @@ package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import eu.kanade.tachiyomi.source.model.Page
 import logcat.LogPriority
 import mihon.core.archive.ArchiveReader
 import mihon.core.archive.rewriteResolvedAssetRefs
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.source.local.LocalNovelSource
+import java.io.Closeable
 
 /**
  * Shared utility for reading text content (HTML / TXT) from downloaded chapters.
@@ -48,6 +51,100 @@ class ChapterContentReader(
         }
     }
 
+    /**
+     * Opens a reader for the text of many chapters of [manga], for whole-entry scans such as chapter
+     * search and word count. When [readsLocally], each read returns what [source]'s `fetchPageText`
+     * returns for the chapter, otherwise what [readDownloadedContent] returns. Reading one chapter at a
+     * time looks the entry's storage up again for every chapter (and reopens a local EPUB); this reader
+     * does that once for the whole scan.
+     *
+     * It can be shared between concurrent coroutines. Close it only after every read has returned.
+     */
+    fun openChapterTextReader(
+        manga: Manga,
+        source: eu.kanade.tachiyomi.source.Source,
+        readsLocally: Boolean,
+    ): ChapterTextReader = when {
+        readsLocally && source is LocalNovelSource -> {
+            val reader = source.openChapterTextReader()
+            ChapterTextReader(readChapter = { reader.read(it.url) }, onClose = reader::close)
+        }
+        readsLocally -> ChapterTextReader(readChapter = { source.fetchPageText(Page(0, it.url)) }, onClose = {})
+        else -> {
+            val chapterFiles = lazy { listMangaDir(manga, source) }
+            ChapterTextReader(readChapter = {
+                readDownloadedContent(manga, it, source, chapterFiles.value)
+            }, onClose = {})
+        }
+    }
+
+    /**
+     * Reads chapter text for one scan. [close] releases what the reader holds once no read is running:
+     * a read still running when it is called finishes first, and later reads are refused.
+     */
+    class ChapterTextReader internal constructor(
+        private val readChapter: suspend (Chapter) -> String?,
+        private val onClose: () -> Unit,
+    ) : Closeable {
+        private val lock = Any()
+        private var activeReads = 0
+        private var closeRequested = false
+        private var closed = false
+
+        /** The text of [chapter], `null` if it has none; throws when a local chapter cannot be read. */
+        suspend fun read(chapter: Chapter): String? {
+            synchronized(lock) {
+                check(!closeRequested) { "Chapter text reader is closed" }
+                activeReads++
+            }
+            try {
+                return readChapter(chapter)
+            } finally {
+                val closeNow = synchronized(lock) {
+                    activeReads--
+                    (closeRequested && activeReads == 0 && !closed).also { if (it) closed = true }
+                }
+                if (closeNow) onClose()
+            }
+        }
+
+        override fun close() {
+            val closeNow = synchronized(lock) {
+                closeRequested = true
+                (activeReads == 0 && !closed).also { if (it) closed = true }
+            }
+            if (closeNow) onClose()
+        }
+    }
+
+    /** The files of [manga]'s download directory by name. */
+    private fun listMangaDir(manga: Manga, source: eu.kanade.tachiyomi.source.Source): Map<String, UniFile> =
+        downloadProvider.findMangaDir(manga.title, source)?.listFiles().orEmpty()
+            .mapNotNull { file -> file.name?.let { name -> name to file } }
+            .toMap()
+
+    /** [readDownloadedContent] for one chapter, finding its files in a listing of the download directory. */
+    private fun readDownloadedContent(
+        manga: Manga,
+        chapter: Chapter,
+        source: eu.kanade.tachiyomi.source.Source,
+        mangaDirFiles: Map<String, UniFile>,
+    ): String? {
+        val chapterDirOrCbz = downloadProvider
+            .getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
+            .firstNotNullOfOrNull { mangaDirFiles[it] }
+        val content = chapterDirOrCbz?.let {
+            try {
+                readChapterDirOrCbz(it)
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Failed to read downloaded chapter: ${chapter.name}" }
+                null
+            }
+        }
+        // Anything the listing cannot answer goes through the regular per-chapter lookup.
+        return content ?: readDownloadedContent(manga, chapter, source)
+    }
+
     // ── Internals ───────────────────────────────────────────────────
 
     private fun readFromChapterDir(
@@ -63,6 +160,10 @@ class ChapterContentReader(
             source,
         ) ?: return null
 
+        return readChapterDirOrCbz(chapterDirOrCbz)
+    }
+
+    private fun readChapterDirOrCbz(chapterDirOrCbz: UniFile): String? {
         val isCbz = chapterDirOrCbz.name?.let { it.endsWith(".cbz") || it.endsWith(".zip") } == true
 
         return if (isCbz) {

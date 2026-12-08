@@ -43,7 +43,6 @@ import eu.kanade.tachiyomi.data.translation.TranslationJob
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
-import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.rateLimitHost
 import eu.kanade.tachiyomi.ui.category.failureMessage
 import eu.kanade.tachiyomi.ui.reader.quote.QuoteManager
@@ -1674,37 +1673,36 @@ class MangaViewModel(
             val countedCounter = AtomicInteger()
             val checkedCounter = AtomicInteger()
             val permits = Semaphore(WORD_COUNT_PARALLELISM)
-            coroutineScope {
-                chapters.map { chapter ->
-                    async {
-                        permits.withPermit {
-                            ensureActive()
-                            val content = try {
-                                if (isLocalEntry) {
-                                    source.fetchPageText(Page(0, chapter.url))
-                                } else {
-                                    contentReader.readDownloadedContent(manga, chapter, source)
+            // Closed only once every chapter's read has returned, cancelled or not.
+            contentReader.openChapterTextReader(manga, source, isLocalEntry).use { reader ->
+                coroutineScope {
+                    chapters.map { chapter ->
+                        async {
+                            permits.withPermit {
+                                ensureActive()
+                                val content = try {
+                                    reader.read(chapter)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    logcat(LogPriority.WARN, e) { "Word count: failed to read chapter ${chapter.name}" }
+                                    null
                                 }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                logcat(LogPriority.WARN, e) { "Word count: failed to read chapter ${chapter.name}" }
-                                null
-                            }
-                            if (content != null) {
-                                totalWordsCounter.addAndGet(WordDensity.countWords(content).toLong())
-                                countedCounter.incrementAndGet()
-                            }
-                            val checked = checkedCounter.incrementAndGet()
-                            ensureActive()
-                            if (checked % WORD_COUNT_PROGRESS_STEP == 0 || checked == chapters.size) {
-                                updateWordCountDialog(runId) {
-                                    it.copy(checkedChapters = maxOf(it.checkedChapters, checked))
+                                if (content != null) {
+                                    totalWordsCounter.addAndGet(WordDensity.countWords(content).toLong())
+                                    countedCounter.incrementAndGet()
+                                }
+                                val checked = checkedCounter.incrementAndGet()
+                                ensureActive()
+                                if (checked % WORD_COUNT_PROGRESS_STEP == 0 || checked == chapters.size) {
+                                    updateWordCountDialog(runId) {
+                                        it.copy(checkedChapters = maxOf(it.checkedChapters, checked))
+                                    }
                                 }
                             }
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
             }
             val totalWords = totalWordsCounter.get()
             val countedChapters = countedCounter.get()

@@ -36,6 +36,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Novel reader number settings use steppers with the same limits in the reader and in settings, and accept typed values [@mrissaoussama](https://github.com/mrissaoussama) [#517](https://github.com/tsundoku-otaku/tsundoku/pull/517)
 - Novel reader settings reopen on the last used tab [@mrissaoussama](https://github.com/mrissaoussama) [#515](https://github.com/tsundoku-otaku/tsundoku/pull/515)
 
+### Improved
+- Chapter search and word count read a book once per scan instead of reopening it for every chapter [@RibatTRW](https://github.com/RibatTRW) [#511](https://github.com/tsundoku-otaku/tsundoku/pull/511)
+
 ### Removed
 - Normalize manga URLs and Remove duplicate URL entries maintenance actions [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 
