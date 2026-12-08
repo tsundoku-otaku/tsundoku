@@ -1,17 +1,19 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.model.JsPluginRepository
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
-import mihon.core.viewmodel.StateViewModel
 import mihon.domain.extension.interactor.AddExtensionStore
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.interactor.RemoveExtensionStore
@@ -30,7 +32,10 @@ class NovelExtensionReposViewModel(
     private val updateExtensionStores: UpdateExtensionStores = Injekt.get(),
     private val extensionManager: ExtensionManager = Injekt.get(),
     private val sourcePreferences: SourcePreferences = Injekt.get(),
-) : StateViewModel<NovelRepoScreenState>(NovelRepoScreenState.Loading) {
+) : ViewModel() {
+
+    val state: StateFlow<NovelRepoScreenState>
+        field = MutableStateFlow<NovelRepoScreenState>(NovelRepoScreenState.Loading)
 
     private val _events: Channel<NovelRepoEvent> = Channel(Int.MAX_VALUE)
     val events = _events.receiveAsFlow()
@@ -47,9 +52,9 @@ class NovelExtensionReposViewModel(
                     kotlinRepos = kotlinRepos.toSet(),
                     disabledKotlinRepos = disabledKotlinRepos.toSet(),
                 )
-            }.collectLatest { state ->
-                mutableState.update {
-                    state.copy(dialog = (it as? NovelRepoScreenState.Success)?.dialog)
+            }.collectLatest { newState ->
+                state.update {
+                    newState.copy(dialog = (it as? NovelRepoScreenState.Success)?.dialog)
                 }
             }
         }
@@ -120,7 +125,7 @@ class NovelExtensionReposViewModel(
     }
 
     fun showDialog(dialog: NovelRepoDialog) {
-        mutableState.update {
+        state.update {
             when (it) {
                 NovelRepoScreenState.Loading -> it
                 is NovelRepoScreenState.Success -> it.copy(dialog = dialog)
@@ -129,7 +134,7 @@ class NovelExtensionReposViewModel(
     }
 
     fun dismissDialog() {
-        mutableState.update {
+        state.update {
             when (it) {
                 NovelRepoScreenState.Loading -> it
                 is NovelRepoScreenState.Success -> it.copy(dialog = null)

@@ -85,7 +85,8 @@ class MigrationJob(private val context: Context, workerParams: WorkerParameters)
 
         val total = currentIds.size
         val completed = AtomicInteger(0)
-        val progressNotifier = MigrationProgressNotifier(context, Notifications.ID_MIGRATION_PROGRESS, notificationBuilder)
+        val progressNotifier =
+            MigrationProgressNotifier(context, Notifications.ID_MIGRATION_PROGRESS, notificationBuilder)
         // Serializes increment+publish together so concurrent workers can't publish progress
         // out of order (the increment alone is atomic, but publishing it isn't tied to that
         // order without a lock spanning both).

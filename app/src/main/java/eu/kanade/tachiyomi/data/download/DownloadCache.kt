@@ -134,7 +134,9 @@ class DownloadCache(
                             RootDirectory(
                                 stored.dir,
                                 stored.sourceDirs,
-                                stored.sourceDirs.mapNotNull { (id, dir) -> dir.dir?.name?.let { id to it.lowercase() } }
+                                stored.sourceDirs.mapNotNull { (id, dir) ->
+                                    dir.dir?.name?.let { id to it.lowercase() }
+                                }
                                     .toMap(),
                                 scanComplete = true,
                             )

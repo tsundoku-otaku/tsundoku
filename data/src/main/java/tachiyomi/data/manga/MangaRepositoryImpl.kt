@@ -177,7 +177,7 @@ class MangaRepositoryImpl(
         }
     }
 
-    override suspend fun getMangaByIdAsFlow(id: Long): Flow<Manga> {
+    override fun getMangaByIdAsFlow(id: Long): Flow<Manga> {
         return database.mangasQueries.getMangaById(id) {
                 id,
                 source,

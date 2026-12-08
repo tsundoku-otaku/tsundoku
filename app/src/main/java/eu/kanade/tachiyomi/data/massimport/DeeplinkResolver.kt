@@ -21,7 +21,6 @@ interface DeeplinkResolver {
     fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean
 }
 
-
 class PackageManagerDeeplinkResolver(
 
     private val lookupPkgName: (sourceId: Long) -> String? = { sourceId ->

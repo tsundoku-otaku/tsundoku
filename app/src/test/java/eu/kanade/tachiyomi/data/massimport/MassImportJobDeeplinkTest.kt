@@ -94,7 +94,10 @@ class MassImportJobDeeplinkTest {
         var queries = 0
         val resolver = PackageManagerDeeplinkResolver(
             lookupPkgName = { "com.example.extension" },
-            queryHostSupported = { _, _ -> queries++; true },
+            queryHostSupported = { _, _ ->
+                queries++
+                true
+            },
         )
         val source = FakeSource()
 
@@ -108,7 +111,10 @@ class MassImportJobDeeplinkTest {
         var queries = 0
         val resolver = PackageManagerDeeplinkResolver(
             lookupPkgName = { "com.example.extension" },
-            queryHostSupported = { _, url -> queries++; url.endsWith("/supported-path") },
+            queryHostSupported = { _, url ->
+                queries++
+                url.endsWith("/supported-path")
+            },
         )
         val source = FakeSource()
 
@@ -137,7 +143,10 @@ class MassImportJobDeeplinkTest {
         var queries = 0
         val resolver = PackageManagerDeeplinkResolver(
             lookupPkgName = { "com.example.extension" },
-            queryHostSupported = { _, url -> queries++; url.contains("mirror-a") || url.contains("mirror-b") },
+            queryHostSupported = { _, url ->
+                queries++
+                url.contains("mirror-a") || url.contains("mirror-b")
+            },
         )
         val source = FakeSource()
 

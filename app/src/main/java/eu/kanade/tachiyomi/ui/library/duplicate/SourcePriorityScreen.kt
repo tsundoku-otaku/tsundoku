@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
@@ -36,10 +37,11 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.filterUserEnabled
 import eu.kanade.tachiyomi.source.nameWithTypeTag
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
@@ -207,7 +209,10 @@ class SourcePriorityViewModel(
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
     private val sourceManager: SourceManager = Injekt.get(),
     private val sourcePreferences: SourcePreferences = Injekt.get(),
-) : StateViewModel<SourcePriorityViewModel.State>(State()) {
+) : ViewModel() {
+
+    val state: StateFlow<SourcePriorityViewModel.State>
+        field = MutableStateFlow<SourcePriorityViewModel.State>(State())
 
     data class State(
         val typePriorities: Map<DuplicateDetectionViewModel.SourceType, Int> =
@@ -238,7 +243,7 @@ class SourcePriorityViewModel(
                 null
             }
         }.toMap()
-        mutableState.update {
+        state.update {
             it.copy(
                 typePriorities = DuplicateDetectionViewModel.SourceType.entries.associateWith { type ->
                     map[type]
@@ -263,7 +268,7 @@ class SourcePriorityViewModel(
                 null
             }
         }.toMap()
-        mutableState.update { it.copy(sourcePriorities = map) }
+        state.update { it.copy(sourcePriorities = map) }
     }
 
     private fun loadSourceItems() {
@@ -280,13 +285,13 @@ class SourcePriorityViewModel(
                     }
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
                 val hasLocalSource = catalogueSources.any { it.isLocal() }
-                mutableState.update { it.copy(sourceItems = items, hasLocalSource = hasLocalSource) }
+                state.update { it.copy(sourceItems = items, hasLocalSource = hasLocalSource) }
             }
         }
     }
 
     fun setTypePriority(type: DuplicateDetectionViewModel.SourceType, priority: Int) {
-        mutableState.update { current ->
+        state.update { current ->
             val newMap = current.typePriorities + (type to priority)
             saveTypePriorities(newMap)
             current.copy(typePriorities = newMap)
@@ -294,7 +299,7 @@ class SourcePriorityViewModel(
     }
 
     fun setSourcePriority(sourceId: Long, priority: Int) {
-        mutableState.update { current ->
+        state.update { current ->
             val newMap = if (priority == 0) {
                 current.sourcePriorities - sourceId
             } else {

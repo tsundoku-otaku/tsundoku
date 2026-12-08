@@ -994,7 +994,9 @@ class JsSource(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logcat(LogPriority.WARN) { "Next-page probe failed for ${plugin.name} (${e::class.simpleName}); paging stays open" }
+            logcat(LogPriority.WARN) {
+                "Next-page probe failed for ${plugin.name} (${e::class.simpleName}); paging stays open"
+            }
             MangasPage(current.mangas, true)
         }
     }

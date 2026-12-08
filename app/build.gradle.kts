@@ -225,7 +225,6 @@ dependencies {
     implementation(projects.i18nNovel)
     implementation(projects.core.archive)
     implementation(projects.core.common)
-    implementation(projects.core.viewmodel)
     implementation(projects.coreMetadata)
     implementation(projects.sourceApi)
     implementation(projects.sourceLocal)
@@ -311,6 +310,9 @@ dependencies {
         exclude(module = "image-decoder")
     }
     implementation(libs.image.decoder)
+
+    implementation(libs.webgpuviewer)
+    implementation(libs.kim)
 
     // UI libraries
     implementation(libs.material)

@@ -2,6 +2,7 @@ package mihon.feature.migration.list
 
 import android.content.Context
 import androidx.annotation.FloatRange
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
@@ -18,6 +19,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
@@ -27,7 +30,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import mihon.domain.migration.MigrationJob
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.domain.source.interactor.UpdateMangaFromRemote
@@ -56,7 +58,10 @@ class MigrationListViewModel(
     private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
     private val migrateManga: MigrateMangaUseCase = Injekt.get(),
     private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
-) : StateViewModel<MigrationListViewModel.State>(State()) {
+) : ViewModel() {
+
+    val state: StateFlow<MigrationListViewModel.State>
+        field = MutableStateFlow<MigrationListViewModel.State>(State())
 
     companion object {
         val MANGA_IDS_KEY = CreationExtras.Key<Collection<Long>>()
@@ -107,7 +112,7 @@ class MigrationListViewModel(
                 }
                 .awaitAll()
                 .filterNotNull()
-            mutableState.update { it.copy(items = manga) }
+            state.update { it.copy(items = manga) }
             // isRunning(context) alone isn't enough here: MigrationJob is identified only by a
             // global TAG, so it would match any running job, including one started by a
             // different MigrationListViewModel for an unrelated manga set - which would skip the
@@ -240,7 +245,7 @@ class MigrationListViewModel(
     }
 
     private suspend fun updateMigrationProgress() {
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(
                 finishedCount = items.count { it.searchResult.value != SearchResult.Searching },
                 migrationComplete = migrationComplete(),
@@ -300,7 +305,7 @@ class MigrationListViewModel(
         }
         if (pairs.isEmpty()) return
 
-        mutableState.update { it.copy(dialog = Dialog.Progress(0f)) }
+        state.update { it.copy(dialog = Dialog.Progress(0f)) }
 
         // MigrationJob.start() does blocking file I/O (writes the id pairs to a cache file), so
         // it can't run directly on the caller's thread - onMigrate is invoked synchronously from
@@ -317,13 +322,13 @@ class MigrationListViewModel(
                 MigrationJob.start(context, pairs, replace, activeIds = mangaIds)
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to start migration job" }
-                mutableState.update { it.copy(dialog = null) }
+                state.update { it.copy(dialog = null) }
                 migrationFailedChannel.send(Unit)
                 navigateBack()
                 return@launchIO
             }
             if (!started) {
-                mutableState.update { it.copy(dialog = null) }
+                state.update { it.copy(dialog = null) }
                 migrationFailedChannel.send(Unit)
                 navigateBack()
                 return@launchIO
@@ -336,7 +341,7 @@ class MigrationListViewModel(
     // a previous process was still running - the WorkManager job survives process death, but
     // nothing was resubscribing to it, so the screen showed idle state instead of progress.
     private fun observeMigrationJob(estimatedTotal: Int) {
-        mutableState.update { it.copy(dialog = Dialog.Progress(0f)) }
+        state.update { it.copy(dialog = Dialog.Progress(0f)) }
 
         // Backed by a durable WorkManager job (with its own notification) rather than this
         // coroutine, so an accidental app kill mid-migration no longer loses whatever hadn't
@@ -349,16 +354,16 @@ class MigrationListViewModel(
                         val current = workInfo.progress.getInt(MigrationJob.KEY_PROGRESS_CURRENT, 0)
                         val total = workInfo.progress.getInt(MigrationJob.KEY_PROGRESS_TOTAL, estimatedTotal)
                         val fraction = if (total > 0) current.toFloat() / total else 0f
-                        mutableState.update { it.copy(dialog = Dialog.Progress(fraction.coerceIn(0f, 1f))) }
+                        state.update { it.copy(dialog = Dialog.Progress(fraction.coerceIn(0f, 1f))) }
                     }
                     WorkInfo.State.FAILED -> {
-                        mutableState.update { it.copy(dialog = null) }
+                        state.update { it.copy(dialog = null) }
                         migrateJob = null
                         migrationFailedChannel.send(Unit)
                         navigateBack()
                     }
                     WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED -> {
-                        mutableState.update { it.copy(dialog = null) }
+                        state.update { it.copy(dialog = null) }
                         migrateJob = null
                         navigateBack()
                     }
@@ -380,7 +385,7 @@ class MigrationListViewModel(
             migrateJob?.cancel()
             migrateJob = null
         }
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     private suspend fun navigateBack() {
@@ -407,7 +412,7 @@ class MigrationListViewModel(
     }
 
     private fun removeManga(item: MigratingManga) {
-        mutableState.update { it.copy(items = items.toMutableList().apply { remove(item) }) }
+        state.update { it.copy(items = items.toMutableList().apply { remove(item) }) }
     }
 
     override fun onCleared() {
@@ -417,7 +422,7 @@ class MigrationListViewModel(
     }
 
     fun showMigrateDialog(copy: Boolean) {
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(
                 dialog = Dialog.Migrate(
                     copy = copy,
@@ -429,13 +434,13 @@ class MigrationListViewModel(
     }
 
     fun showExitDialog() {
-        mutableState.update {
+        state.update {
             it.copy(dialog = Dialog.Exit)
         }
     }
 
     fun dismissDialog() {
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     data class ChapterInfo(

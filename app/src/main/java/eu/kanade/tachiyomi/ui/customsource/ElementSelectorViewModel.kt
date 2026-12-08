@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.customsource
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
@@ -16,9 +17,10 @@ import eu.kanade.tachiyomi.source.custom.MangaListSelectors
 import eu.kanade.tachiyomi.source.custom.SourceSelectors
 import eu.kanade.tachiyomi.source.custom.SourceTestResult
 import eu.kanade.tachiyomi.source.custom.SourceTestSection
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mihon.core.viewmodel.StateViewModel
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -30,7 +32,10 @@ class ElementSelectorViewModel(
     private val initialUrl: String,
     private val initialSourceName: String = "",
     private val customSourceManager: CustomSourceManager = Injekt.get(),
-) : StateViewModel<ElementSelectorViewModel.State>(State()) {
+) : ViewModel() {
+
+    val state: StateFlow<ElementSelectorViewModel.State>
+        field = MutableStateFlow<ElementSelectorViewModel.State>(State())
 
     companion object {
         val INITIAL_URL_KEY = CreationExtras.Key<String>()
@@ -71,11 +76,11 @@ class ElementSelectorViewModel(
             try {
                 val sourceConfig = convertToCustomSourceConfig(config, features, language)
                 customSourceManager.createSource(sourceConfig).fold(
-                    onSuccess = { mutableState.update { it.copy(savedSuccessfully = true) } },
-                    onFailure = { e -> mutableState.update { it.copy(error = e.message) } },
+                    onSuccess = { state.update { it.copy(savedSuccessfully = true) } },
+                    onFailure = { e -> state.update { it.copy(error = e.message) } },
                 )
             } catch (e: Exception) {
-                mutableState.update { it.copy(error = e.message) }
+                state.update { it.copy(error = e.message) }
             }
         }
     }
@@ -280,7 +285,7 @@ class ElementSelectorViewModel(
     }
 
     fun clearError() {
-        mutableState.update { it.copy(error = null) }
+        state.update { it.copy(error = null) }
     }
 }
 

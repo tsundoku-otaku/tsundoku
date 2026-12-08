@@ -126,10 +126,10 @@ class MassImport(
         private fun isBreak(c: Char): Boolean =
             Character.isWhitespace(c) ||
                 Character.isSpaceChar(c) ||
-                c in '​'..'‍' ||
-                c == '⁠' ||
-                c == '﻿' ||
-                c == '᠎' ||
+                c in '\u200B'..'\u200D' ||
+                c == '\u2060' ||
+                c == '\uFEFF' ||
+                c == '\u180E' ||
                 c in UNICODE_TERMINATORS
 
         private fun scan(rawLine: String, keepFields: Boolean): List<String> {
@@ -374,7 +374,9 @@ class MassImport(
                 val path = extractPathFromUrl(url, getSourceBaseUrl(source), source)
                 val rawQuery = runCatching { URI(url).rawQuery }.getOrNull()
                 val key = if (rawQuery.isNullOrEmpty()) path else path.substringBefore('?') + "?" + rawQuery
-                candidates.filter { (_, stored) -> storedUrlMatches(key, stored, absoluteRequest = true) }.map { it.first }
+                candidates.filter { (_, stored) ->
+                    storedUrlMatches(key, stored, absoluteRequest = true)
+                }.map { it.first }
             }
             val uninstalled = uninstalledByHost[urlHost]?.let { candidates ->
                 candidates.filter { (_, stored) -> storedUrlMatches(url, stored) }.map { it.first }

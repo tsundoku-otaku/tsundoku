@@ -40,7 +40,7 @@ interface MangaRepository {
 
     suspend fun getMangasByIds(ids: List<Long>): List<Manga>
 
-    suspend fun getMangaByIdAsFlow(id: Long): Flow<Manga>
+    fun getMangaByIdAsFlow(id: Long): Flow<Manga>
 
     /** Raw [Manga.memo] JSON for a manga, used for per-field custom metadata overrides. */
     suspend fun getMemo(mangaId: Long): JsonObject

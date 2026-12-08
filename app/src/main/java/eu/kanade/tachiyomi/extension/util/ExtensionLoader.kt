@@ -389,7 +389,13 @@ internal object ExtensionLoader {
             .flatMap { listOf(it, it.replace("app.tsundoku.extension.", "eu.kanade.tachiyomi.extension.")).distinct() }
             .firstNotNullOfOrNull { className ->
                 try {
-                    when (val obj = Class.forName(className, false, classLoader).getDeclaredConstructor().newInstance()) {
+                    when (
+                        val obj = Class.forName(
+                            className,
+                            false,
+                            classLoader,
+                        ).getDeclaredConstructor().newInstance()
+                    ) {
                         is SourceFactory -> obj.createSources().find { it.id == sourceId }
                         is Source -> obj.takeIf { it.id == sourceId }
                         else -> null
