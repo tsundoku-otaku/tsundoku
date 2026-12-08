@@ -35,6 +35,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Chapters without a name show "Chapter N" [@mrissaoussama](https://github.com/mrissaoussama) [#486](https://github.com/tsundoku-otaku/tsundoku/pull/486)
 - Novel reader number settings use steppers with the same limits in the reader and in settings, and accept typed values [@mrissaoussama](https://github.com/mrissaoussama) [#517](https://github.com/tsundoku-otaku/tsundoku/pull/517)
 - Novel reader settings reopen on the last used tab [@mrissaoussama](https://github.com/mrissaoussama) [#515](https://github.com/tsundoku-otaku/tsundoku/pull/515)
+- Browse source actions other than Popular, Latest and Filter moved to the overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#524](https://github.com/tsundoku-otaku/tsundoku/pull/524)
+- Local novels source shows Help instead of Open in WebView [@mrissaoussama](https://github.com/mrissaoussama) [#524](https://github.com/tsundoku-otaku/tsundoku/pull/524)
 
 ### Improved
 - Chapter search and word count read a book once per scan instead of reopening it for every chapter [@RibatTRW](https://github.com/RibatTRW) [#511](https://github.com/tsundoku-otaku/tsundoku/pull/511)

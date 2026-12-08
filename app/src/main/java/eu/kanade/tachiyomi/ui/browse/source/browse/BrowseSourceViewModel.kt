@@ -119,7 +119,7 @@ class BrowseSourceViewModel(
 
     val source = sourceManager.getOrStub(sourceId)
 
-    // Every Local novels entry listed while this screen has been alive, which the Delete chip resolves rows
+    // Every Local novels entry listed while this screen has been alive, which the Delete action resolves rows
     // against. Declared here so that it is registered before the pager can load anything.
     private val localNovelListings = (source as? LocalNovelSource)?.let {
         LocalNovelListingRecord().also(LocalNovelSource::registerListingRecord)

@@ -442,7 +442,7 @@ class LocalNovelEntryResolverTest {
     }
 
     /**
-     * A browse screen lists [source], [beforeTap] happens, the rows are resolved as the Delete chip does,
+     * A browse screen lists [source], [beforeTap] happens, the rows are resolved as the Delete action does,
      * [whileConfirming] changes the base folder, then deletion is confirmed. Returns the rows that could not be
      * deleted.
      */
