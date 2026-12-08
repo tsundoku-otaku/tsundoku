@@ -6,23 +6,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.kanade.tachiyomi.source.SourceTypeTag
 import eu.kanade.tachiyomi.source.typeTag
+import mihon.app.di.appGraph
 import tachiyomi.domain.source.model.Source
-import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 @Composable
 fun SourceTypeBadge(source: Source, modifier: Modifier = Modifier) {
-    val typeTag = remember(source.id) {
-        Injekt.get<SourceManager>().get(source.id)?.typeTag()
-            ?: SourceTypeTag.JS.takeIf { source.isJsSource }
-    } ?: return
+    val sourceManager = LocalContext.current.appGraph.sourceManager
+    val fallbackTag = SourceTypeTag.JS.takeIf { source.isJsSource }
+    val typeTag = produceState(initialValue = fallbackTag, source.id) {
+        value = sourceManager.get(source.id)?.typeTag() ?: fallbackTag
+    }.value ?: return
 
     Text(
         text = typeTag.label,

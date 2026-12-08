@@ -2,16 +2,26 @@
 
 package eu.kanade.tachiyomi.ui.reader
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.annotation.IntRange
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.model.toDbChapter
 import eu.kanade.domain.manga.interactor.SetMangaViewerFlags
+import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.readerOrientation
 import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.domain.manga.model.toSManga
@@ -21,15 +31,20 @@ import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.reader.appbars.BottomBarItemState
 import eu.kanade.presentation.reader.appbars.deserializeBottomBarItems
 import eu.kanade.presentation.reader.appbars.serialize
+import eu.kanade.tachiyomi.data.cache.ChapterCache
+import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.saver.Image
 import eu.kanade.tachiyomi.data.saver.ImageSaver
 import eu.kanade.tachiyomi.data.saver.Location
+import eu.kanade.tachiyomi.data.track.source.SourceTrackerDispatcher
 import eu.kanade.tachiyomi.data.translation.TranslationService
+import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
@@ -52,6 +67,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelReaderViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelChapterLinks
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewHosts
+import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
 import eu.kanade.tachiyomi.util.editCover
@@ -76,7 +92,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -101,6 +116,7 @@ import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.service.getChapterSort
 import tachiyomi.domain.download.service.DownloadPreferences
+import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.history.interactor.GetNextChapters
 import tachiyomi.domain.history.interactor.UpsertHistory
 import tachiyomi.domain.history.model.HistoryUpdate
@@ -108,47 +124,67 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.service.TranslationPreferences
+import tachiyomi.source.local.image.LocalCoverManager
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.Date
-import kotlin.getValue
 import kotlin.time.Clock
 import tachiyomi.domain.chapter.model.Chapter as DomainChapter
 
 /**
  * Presenter used by the activity to perform background operations.
  */
-class ReaderViewModel @JvmOverloads constructor(
-    private val savedState: SavedStateHandle,
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val downloadProvider: DownloadProvider = Injekt.get(),
-    private val imageSaver: ImageSaver = Injekt.get(),
-    val readerPreferences: ReaderPreferences = Injekt.get(),
-    private val basePreferences: BasePreferences = Injekt.get(),
-    private val downloadPreferences: DownloadPreferences = Injekt.get(),
-    private val trackPreferences: TrackPreferences = Injekt.get(),
-    private val trackChapter: TrackChapter = Injekt.get(),
-    private val sourceTrackerDispatcher: eu.kanade.tachiyomi.data.track.source.SourceTrackerDispatcher = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-    private val getNextChapters: GetNextChapters = Injekt.get(),
-    private val upsertHistory: UpsertHistory = Injekt.get(),
-    private val updateChapter: UpdateChapter = Injekt.get(),
-    private val setMangaViewerFlags: SetMangaViewerFlags = Injekt.get(),
-    private val getIncognitoState: GetIncognitoState = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
-    private val translationService: TranslationService = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
+@AssistedInject
+class ReaderViewModel(
+    @Assisted private val savedState: SavedStateHandle,
+    private val context: Context,
+    private val sourceManager: SourceManager,
+    private val downloadManager: DownloadManager,
+    private val downloadProvider: DownloadProvider,
+    private val imageSaver: ImageSaver,
+    val readerPreferences: ReaderPreferences,
+    private val basePreferences: BasePreferences,
+    private val downloadPreferences: DownloadPreferences,
+    private val trackPreferences: TrackPreferences,
+    private val trackChapter: TrackChapter,
+    private val getManga: GetManga,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val getNextChapters: GetNextChapters,
+    private val upsertHistory: UpsertHistory,
+    private val updateChapter: UpdateChapter,
+    private val setMangaViewerFlags: SetMangaViewerFlags,
+    private val getIncognitoState: GetIncognitoState,
+    private val libraryPreferences: LibraryPreferences,
+    private val coverManager: LocalCoverManager,
+    private val updateManga: UpdateManga,
+    private val coverCache: CoverCache,
+    private val chapterCache: ChapterCache,
+    private val downloadCache: DownloadCache,
+    private val sourceTrackerDispatcher: SourceTrackerDispatcher,
+    private val translationPreferences: TranslationPreferences,
+    private val translationService: TranslationService,
+    private val getLibraryManga: GetLibraryManga,
+    private val novelDownloadPreferences: NovelDownloadPreferences,
+    private val chapterImageEmbedder: ChapterImageEmbedder,
+    private val jsPluginManager: JsPluginManager,
 ) : ViewModel() {
     private val quoteManager: QuoteManager by lazy {
-        QuoteManager(Injekt.get<Application>())
+        QuoteManager(context)
+    }
+
+    @AssistedFactory
+    @ViewModelAssistedFactoryKey(ReaderViewModel::class)
+    @ContributesIntoMap(AppScope::class)
+    fun interface Factory : ViewModelAssistedFactory {
+        override fun create(extras: CreationExtras): ReaderViewModel {
+            return create(extras.createSavedStateHandle())
+        }
+
+        fun create(@Assisted savedState: SavedStateHandle): ReaderViewModel
     }
 
     private val mutableState = MutableStateFlow(
@@ -258,6 +294,12 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     val manga: Manga?
         get() = state.value.manga
+
+    /**
+     * The source of the manga loaded in the reader. Null until it has been resolved.
+     */
+    val source: Source?
+        get() = state.value.source
 
     /**
      * The chapter id of the currently loaded chapter. Used to restore from process kill.
@@ -370,7 +412,7 @@ class ReaderViewModel @JvmOverloads constructor(
             }
             .run {
                 if (basePreferences.downloadedOnly.get()) {
-                    filterDownloaded(manga)
+                    filterDownloaded(manga, downloadCache)
                 } else {
                     this
                 }
@@ -381,7 +423,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private val pendingTranslationAheadChapterIds = mutableSetOf<Long>()
 
-    private val incognitoMode: Boolean by lazy { getIncognitoState.await(manga?.source) }
+    private var incognitoMode: Boolean = false
     private val downloadAheadAmount = downloadPreferences.autoDownloadWhileReading.get()
 
     /** Serializes novel progress saves to prevent concurrent saves racing each other. */
@@ -470,13 +512,21 @@ class ReaderViewModel @JvmOverloads constructor(
         withIOContext {
             try {
                 val manga = getManga.await(mangaId) ?: error("Requested manga of id $mangaId not found")
-                sourceManager.isInitialized.first { it }
-                mutableState.update { it.copy(manga = manga) }
+                val source = sourceManager.getOrStub(manga.source)
+                incognitoMode = getIncognitoState.await(manga.source)
+                mutableState.update { it.copy(manga = manga, source = source) }
                 if (chapterId == -1L) chapterId = initialChapterId
 
-                val context = Injekt.get<Application>()
-                val source = sourceManager.getOrStub(manga.source)
-                loader = ChapterLoader(context, downloadManager, downloadProvider, manga, source)
+                loader = ChapterLoader(
+                    context = context,
+                    downloadManager = downloadManager,
+                    downloadProvider = downloadProvider,
+                    chapterCache = chapterCache,
+                    manga = manga,
+                    source = source,
+                    jsPluginManager = jsPluginManager,
+                    sourceManager = sourceManager,
+                )
 
                 loadChapter(loader!!, chapterList.first { chapterId == it.chapter.id })
             } catch (e: Throwable) {
@@ -717,12 +767,12 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun enqueueTranslationIfNeeded(chapter: ReaderChapter) {
         val currentManga = manga ?: return
         if (
-            sourceManager.get(currentManga.source)?.isNovelSource() == true &&
+            state.value.source?.takeIf { it !is StubSource }?.isNovelSource() == true &&
             translationPreferences.translationEnabled().get() &&
             translationPreferences.smartAutoTranslate().get()
         ) {
             val locator = TranslationLocator(
-                sourceName = sourceManager.getOrStub(currentManga.source).toString(),
+                sourceName = state.value.source.toString(),
                 novelTitle = currentManga.title,
                 chapterName = chapter.chapter.name,
                 chapterUrl = chapter.chapter.url,
@@ -816,13 +866,13 @@ class ReaderViewModel @JvmOverloads constructor(
         if (chapter.pageLoader?.isLocal == false) {
             val manga = manga ?: return
             val dbChapter = chapter.chapter
-            val isDownloaded = downloadManager.isChapterDownloaded(
+            val source = state.value.source ?: return
+            val isDownloaded = downloadManager.isChapterDownloadedOnDisk(
                 dbChapter.name,
                 dbChapter.scanlator,
                 dbChapter.url,
                 manga.title,
-                manga.source,
-                skipCache = true,
+                source,
             )
             if (isDownloaded) {
                 chapter.state = ReaderChapter.State.Wait
@@ -839,7 +889,7 @@ class ReaderViewModel @JvmOverloads constructor(
             // Viewer preload is always the immediate next/prev chapter - as "wanted now" as the
             // chapter currently on screen, so it bypasses rate limiting like other interactive
             // fetches instead of waiting behind the shared per-host pacing.
-            val host = getSource().rateLimitHost()
+            val host = source.rateLimitHost()
             InteractiveRateLimitBypass.bypassing(host) { loader.loadChapter(chapter) }
         } catch (e: Throwable) {
             if (e is CancellationException) {
@@ -1251,7 +1301,7 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     suspend fun findNovelChapterByLink(url: String): ReaderChapter? = withIOContext {
-        val source = getSource()
+        val source = source
         NovelChapterLinks.find(
             url = url,
             localHost = NovelWebViewHosts.LOCAL_HOST,
@@ -1270,11 +1320,9 @@ class ReaderViewModel @JvmOverloads constructor(
         return state.value.currentChapter
     }
 
-    fun getSource() = manga?.source?.let { sourceManager.getOrStub(it) }
-
     fun getMangaUrl(): String? {
         val manga = manga ?: return null
-        val source = getSource() ?: return null
+        val source = source ?: return null
 
         return try {
             when (source) {
@@ -1289,7 +1337,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
     fun getChapterUrl(): String? {
         val sChapter = getCurrentChapter()?.chapter ?: return null
-        val source = getSource() ?: return null
+        val source = source ?: return null
 
         return try {
             when (source) {
@@ -1386,7 +1434,7 @@ class ReaderViewModel @JvmOverloads constructor(
         val chapter = chapterList.firstOrNull { it.chapter.id == chapterId } ?: return
 
         if (
-            sourceManager.get(currentManga.source)?.isNovelSource() == true &&
+            state.value.source?.takeIf { it !is StubSource }?.isNovelSource() == true &&
             translationPreferences.translationEnabled().get() &&
             translationPreferences.smartAutoTranslate().get()
         ) {
@@ -1427,8 +1475,9 @@ class ReaderViewModel @JvmOverloads constructor(
         val chapter = chapterId?.let { id -> chapterList.firstOrNull { it.chapter.id == id }?.chapter }
             ?: getCurrentChapter()?.chapter
             ?: return null
+        val source = state.value.source ?: return null
         return TranslationLocator(
-            sourceName = sourceManager.getOrStub(currentManga.source).toString(),
+            sourceName = source.toString(),
             novelTitle = currentManga.title,
             chapterName = chapter.name,
             chapterUrl = chapter.url,
@@ -1468,7 +1517,7 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     fun getMangaReadingMode(resolveDefault: Boolean = true): Int {
         // For novel sources, always use novel reader
-        val source = manga?.source?.let { sourceManager.getOrStub(it) }
+        val source = state.value.source
         if (source?.isNovelSource() == true) {
             return ReadingMode.NOVEL.flagValue
         }
@@ -1611,7 +1660,6 @@ class ReaderViewModel @JvmOverloads constructor(
         if (page?.status != Page.State.Ready) return
         val manga = manga ?: return
 
-        val context = Injekt.get<Application>()
         val notifier = SaveImageNotifier(context)
         notifier.onClear()
 
@@ -1659,7 +1707,6 @@ class ReaderViewModel @JvmOverloads constructor(
         if (page?.status != Page.State.Ready) return
         val manga = manga ?: return
 
-        val context = Injekt.get<Application>()
         val destDir = context.cacheImageDir
 
         val filename = generateFilename(manga, page)
@@ -1692,7 +1739,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
         viewModelScope.launchNonCancellable {
             val result = try {
-                manga.editCover(Injekt.get(), stream())
+                manga.editCover(coverManager, stream(), updateManga, coverCache)
                 if (manga.isLocal() || manga.favorite) {
                     SetAsCoverResult.Success
                 } else {
@@ -1725,7 +1772,6 @@ class ReaderViewModel @JvmOverloads constructor(
 
         val manga = manga ?: return
         val chapterId = readerChapter.chapter.id ?: return
-        val context = Injekt.get<Application>()
 
         viewModelScope.launchNonCancellable {
             if (trackPreferences.autoUpdateTrack.get()) {
@@ -1769,6 +1815,7 @@ class ReaderViewModel @JvmOverloads constructor(
     @Immutable
     data class State(
         val manga: Manga? = null,
+        val source: Source? = null,
         val initError: Throwable? = null,
         val viewerChapters: ViewerChapters? = null,
         val bookmarked: Boolean = false,
@@ -1848,10 +1895,8 @@ class ReaderViewModel @JvmOverloads constructor(
                 setHasUnsavedChanges(false)
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to decode edited content json" }
-                Injekt.get<Application>().let { app ->
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        app.toast(tachiyomi.i18n.novel.TDMR.strings.error_decoding_edits)
-                    }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    context.toast(tachiyomi.i18n.novel.TDMR.strings.error_decoding_edits)
                 }
             }
         }
@@ -1890,7 +1935,6 @@ class ReaderViewModel @JvmOverloads constructor(
             } else {
                 null
             }
-            val context: android.app.Application = uy.kohesive.injekt.Injekt.get()
 
             if (existingDir != null) {
                 if (existingDir.isFile) {
@@ -1915,18 +1959,17 @@ class ReaderViewModel @JvmOverloads constructor(
             }
 
             // Process HTML to include images
-            val embedder = eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder()
             val baseUrl =
                 (s as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl
                     ?: chapter.url.takeIf { it.startsWith("http") }
-            val processedHtml = embedder.processHtml(htmlContent, baseUrl, tmpDir)
+            val processedHtml = chapterImageEmbedder.processHtml(htmlContent, baseUrl, tmpDir)
 
             val targetFile = tmpDir.createFile("001.html") ?: return
             targetFile.openOutputStream().bufferedWriter().use { it.write(processedHtml) }
 
             if (downloadPreferences.saveChaptersAsCBZ.get()) {
                 val zip = mangaDir.createFile(validName + ".cbz.tmp")!!
-                val compressionLevel = if (m.isNovel) uy.kohesive.injekt.Injekt.get<tachiyomi.domain.download.service.NovelDownloadPreferences>().zipCompressionLevel().get() else 0
+                val compressionLevel = if (m.isNovel) novelDownloadPreferences.zipCompressionLevel().get() else 0
                 mihon.core.archive.ZipWriter(context, zip, compressionLevel).use { writer ->
                     tmpDir.listFiles()?.forEach { file ->
                         writer.write(file)
@@ -1953,21 +1996,18 @@ class ReaderViewModel @JvmOverloads constructor(
             }
 
             if (!isDownloaded) {
-                val dlCache: eu.kanade.tachiyomi.data.download.DownloadCache = uy.kohesive.injekt.Injekt.get()
-                dlCache.addChapter(validName, mangaDir, m)
+                downloadCache.addChapter(validName, mangaDir, m)
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to save edited chapter" }
-            Injekt.get<Application>().let { app ->
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    app.toast(tachiyomi.i18n.novel.TDMR.strings.error_saving_edits)
-                }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                context.toast(tachiyomi.i18n.novel.TDMR.strings.error_saving_edits)
             }
         }
     }
 
     // Quotes functionality
-    private fun quoteSourceName(): String? = getSource()?.toString()
+    private fun quoteSourceName(): String? = source?.toString()
 
     fun getQuotes(): List<Quote> {
         val manga = manga ?: return emptyList()

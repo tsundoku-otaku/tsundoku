@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.browse
 
+import android.content.Context
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
@@ -10,11 +11,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
-import eu.kanade.domain.base.BasePreferences
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.TabbedScreen
 import eu.kanade.presentation.util.Tab
 import eu.kanade.tachiyomi.R
@@ -33,6 +33,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
@@ -54,7 +55,7 @@ data object BrowseTab : Tab {
         }
 
     override suspend fun onReselect(navigator: Navigator) {
-        val hideMangaUi = Injekt.get<BasePreferences>().hideMangaUi.get()
+        val hideMangaUi = Injekt.get<Context>().appGraph.basePreferences.hideMangaUi.get()
         navigator.push(if (hideMangaUi) NovelGlobalSearchScreen() else GlobalSearchScreen())
     }
 
@@ -67,15 +68,15 @@ data object BrowseTab : Tab {
     @Composable
     override fun Content() {
         val context = LocalContext.current
-        val basePreferences = remember { Injekt.get<BasePreferences>() }
+        val basePreferences = remember { context.appGraph.basePreferences }
         val hideMangaUi by basePreferences.hideMangaUi.collectAsState()
         val hideMangaBrowseTabs = hideMangaUi
 
         // Hoisted for extensions tab's search bar
-        val extensionsViewModel = viewModel<ExtensionsViewModel>()
+        val extensionsViewModel = metroViewModel<ExtensionsViewModel>()
         val extensionsSearchQuery by extensionsViewModel.searchQuery.collectAsStateWithLifecycle()
 
-        val novelExtensionsViewModel = viewModel<NovelExtensionsViewModel>()
+        val novelExtensionsViewModel = metroViewModel<NovelExtensionsViewModel>()
         val novelExtensionsState by novelExtensionsViewModel.state.collectAsStateWithLifecycle()
 
         val tabs = if (hideMangaBrowseTabs) {

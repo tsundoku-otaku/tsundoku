@@ -10,12 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +37,12 @@ import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Listing
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.automirroredrounded.Label
+import mihon.icons.materialsymbols.rounded.Delete
+import mihon.icons.materialsymbols.rounded.FilterList
+import mihon.icons.materialsymbols.rounded.PushPin
+import mihon.icons.materialsymbols.roundedfilled.PushPin
 import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Source
 import tachiyomi.i18n.MR
@@ -155,7 +155,7 @@ private fun SourceItem(
             if (hasDefaultPreset) {
                 IconButton(onClick = { onClickItem(source, Listing.Search(query = null, filters = FilterList())) }) {
                     Icon(
-                        imageVector = Icons.Outlined.FilterList,
+                        imageVector = MaterialSymbols.Rounded.FilterList,
                         tint = MaterialTheme.colorScheme.primary,
                         contentDescription = stringResource(MR.strings.action_filter),
                     )
@@ -195,9 +195,9 @@ private fun SourcePinButton(
     val showGroupIcon = groupSection != null || (isInGroup && !isPinned)
 
     val icon = when {
-        showGroupIcon -> Icons.AutoMirrored.Filled.Label
-        isPinned -> Icons.Filled.PushPin
-        else -> Icons.Outlined.PushPin
+        showGroupIcon -> MaterialSymbols.AutoMirroredRounded.Label
+        isPinned -> MaterialSymbols.RoundedFilled.PushPin
+        else -> MaterialSymbols.Rounded.PushPin
     }
     val tint = when {
         showGroupIcon -> MaterialTheme.colorScheme.secondary
@@ -366,7 +366,11 @@ fun SourcePinGroupsDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                        imageVector = if (pinned) {
+                            MaterialSymbols.RoundedFilled.PushPin
+                        } else {
+                            MaterialSymbols.Rounded.PushPin
+                        },
                         contentDescription = null,
                         tint = if (pinned) {
                             MaterialTheme.colorScheme.primary
@@ -405,7 +409,7 @@ fun SourcePinGroupsDialog(
                             onClick = { groupPendingDelete = group },
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Delete,
+                                imageVector = MaterialSymbols.Rounded.Delete,
                                 contentDescription = stringResource(MR.strings.action_delete),
                             )
                         }

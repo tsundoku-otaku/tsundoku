@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.ui.reader.setting
 
 import androidx.annotation.DrawableRes
 import dev.icerock.moko.resources.StringResource
-import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
@@ -14,11 +13,9 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerContinuous
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
-import uy.kohesive.injekt.injectLazy
 
 enum class ReadingMode(
     val stringRes: StringResource,
@@ -75,8 +72,6 @@ enum class ReadingMode(
     companion object {
         const val MASK = 0x00000007
 
-        private val readerPreferences: ReaderPreferences by injectLazy()
-
         fun fromPreference(preference: Int?): ReadingMode = entries.find { it.flagValue == preference } ?: DEFAULT
 
         fun isPagerType(preference: Int): Boolean {
@@ -85,13 +80,13 @@ enum class ReadingMode(
         }
 
         fun toViewer(preference: Int?, activity: ReaderActivity): Viewer {
-            if (Injekt.get<BasePreferences>().highQualityRenderer.get()) {
+            if (activity.appGraph.basePreferences.highQualityRenderer.get()) {
                 return when (fromPreference(preference)) {
                     LEFT_TO_RIGHT -> WebGpuViewer(activity, isReversed = false, isVertical = false)
                     RIGHT_TO_LEFT -> WebGpuViewer(activity, isReversed = true, isVertical = false)
                     VERTICAL -> WebGpuViewer(activity, isReversed = false, isVertical = true)
-                    WEBTOON -> WebGpuViewerContinuous(activity)
-                    CONTINUOUS_VERTICAL -> WebGpuViewerContinuous(activity)
+                    WEBTOON -> WebGpuViewerContinuous(activity, useGap = false)
+                    CONTINUOUS_VERTICAL -> WebGpuViewerContinuous(activity, useGap = true)
                     // Novels never render through WebGPU.
                     NOVEL -> novelViewer(activity)
                     DEFAULT -> throw IllegalStateException("Preference value must be resolved: $preference")
@@ -109,7 +104,7 @@ enum class ReadingMode(
         }
 
         private fun novelViewer(activity: ReaderActivity): Viewer {
-            return if (readerPreferences.novelRenderingMode.get() == "webview") {
+            return if (activity.appGraph.readerPreferences.novelRenderingMode.get() == "webview") {
                 NovelWebViewViewer(activity)
             } else {
                 NovelViewer(activity)

@@ -10,6 +10,10 @@ import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlCursor
 import app.cash.sqldelight.db.SqlDriver
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -48,15 +52,17 @@ import tachiyomi.domain.manga.repository.DuplicateGroup
 import tachiyomi.domain.manga.repository.DuplicatePair
 import tachiyomi.domain.manga.repository.FavoriteMetadataMatches
 import tachiyomi.domain.manga.repository.MangaRepository
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 
 private const val AGGREGATE_CHUNK_SIZE = 400
 
+@Inject
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class MangaRepositoryImpl(
     private val database: Database,
     private val driver: SqlDriver,
+    private val libraryPreferences: LibraryPreferences,
 ) : MangaRepository {
 
     override suspend fun getMangaById(id: Long): Manga {
@@ -2205,11 +2211,8 @@ class MangaRepositoryImpl(
             }
     }
 
-    private val normalizeTagsOnUpdatePref by lazy {
-        runCatching { Injekt.get<LibraryPreferences>().normalizeTagsOnUpdate }.getOrNull()
-    }
     private val normalizeTagsOnUpdate: Boolean
-        get() = normalizeTagsOnUpdatePref?.get() ?: false
+        get() = libraryPreferences.normalizeTagsOnUpdate.get()
 
     override suspend fun normalizeAllTags(): Int {
         logcat(LogPriority.INFO) { "MangaRepositoryImpl.normalizeAllTags: Starting tag normalization" }

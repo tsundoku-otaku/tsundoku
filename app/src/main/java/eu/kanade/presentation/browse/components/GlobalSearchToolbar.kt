@@ -10,15 +10,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.outlined.Label
-import androidx.compose.material.icons.outlined.DoneAll
-import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SourceFilter
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.automirroredrounded.Label
+import mihon.icons.materialsymbols.rounded.DoneAll
+import mihon.icons.materialsymbols.rounded.FilterList
+import mihon.icons.materialsymbols.rounded.PushPin
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -91,6 +93,7 @@ fun GlobalSearchToolbar(
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = MaterialTheme.padding.small),
             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!hideSourceFilter) {
                 val isPinnedOrGroup = sourceFilter == SourceFilter.PinnedOnly || sourceFilter is SourceFilter.Group
@@ -99,8 +102,8 @@ fun GlobalSearchToolbar(
                     else -> stringResource(MR.strings.pinned_sources)
                 }
                 val pinnedIcon = when (sourceFilter) {
-                    is SourceFilter.Group -> Icons.AutoMirrored.Outlined.Label
-                    else -> Icons.Outlined.PushPin
+                    is SourceFilter.Group -> MaterialSymbols.AutoMirroredRounded.Label
+                    else -> MaterialSymbols.Rounded.PushPin
                 }
 
                 FilterChip(
@@ -144,7 +147,7 @@ fun GlobalSearchToolbar(
                     },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Outlined.DoneAll,
+                            imageVector = MaterialSymbols.Rounded.DoneAll,
                             contentDescription = null,
                             modifier = Modifier.size(FilterChipDefaults.IconSize),
                         )
@@ -154,7 +157,7 @@ fun GlobalSearchToolbar(
                     },
                 )
 
-                VerticalDivider()
+                VerticalDivider(modifier = Modifier.height(FilterChipDefaults.Height))
             }
 
             FilterChip(
@@ -162,7 +165,7 @@ fun GlobalSearchToolbar(
                 onClick = { onToggleResults() },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.FilterList,
+                        imageVector = MaterialSymbols.Rounded.FilterList,
                         contentDescription = null,
                         modifier = Modifier.size(FilterChipDefaults.IconSize),
                     )
@@ -193,7 +196,7 @@ fun GlobalSearchToolbar(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Label,
+                                imageVector = MaterialSymbols.AutoMirroredRounded.Label,
                                 contentDescription = null,
                                 modifier = Modifier.size(FilterChipDefaults.IconSize),
                             )

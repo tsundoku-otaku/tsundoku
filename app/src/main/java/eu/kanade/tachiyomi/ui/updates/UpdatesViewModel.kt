@@ -1,12 +1,17 @@
 package eu.kanade.tachiyomi.ui.updates
 
-import android.app.Application
+import android.content.Context
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.util.fastFilter
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
@@ -19,6 +24,7 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.util.lang.toLocalDate
+import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,8 +63,6 @@ import tachiyomi.domain.updates.interactor.ClearUpdatesCache
 import tachiyomi.domain.updates.interactor.GetUpdates
 import tachiyomi.domain.updates.model.UpdatesWithRelations
 import tachiyomi.domain.updates.service.UpdatesPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 
 private const val UPDATE_BATCH_GAP_MS = 5_000L
@@ -100,26 +104,31 @@ data class UpdatesNovelGroup(
     val hasDownloaded: Boolean get() = chapters.any { it.downloadStateProvider() == Download.State.DOWNLOADED }
 }
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class UpdatesViewModel(
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val downloadCache: DownloadCache = Injekt.get(),
-    private val updateChapter: UpdateChapter = Injekt.get(),
-    private val setReadStatus: SetReadStatus = Injekt.get(),
-    private val getUpdates: GetUpdates = Injekt.get(),
-    private val clearUpdatesCache: ClearUpdatesCache = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getChapter: GetChapter = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val updatesPreferences: UpdatesPreferences = Injekt.get(),
-    val snackbarHostState: SnackbarHostState = SnackbarHostState(),
+    private val context: Context,
+    private val sourceManager: SourceManager,
+    private val downloadManager: DownloadManager,
+    private val downloadCache: DownloadCache,
+    private val updateChapter: UpdateChapter,
+    private val setReadStatus: SetReadStatus,
+    private val getUpdates: GetUpdates,
+    private val clearUpdatesCache: ClearUpdatesCache,
+    private val getManga: GetManga,
+    private val getChapter: GetChapter,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val getLibraryManga: GetLibraryManga,
+    private val libraryPreferences: LibraryPreferences,
+    private val updatesPreferences: UpdatesPreferences,
 ) : ViewModel() {
+
+    val snackbarHostState: SnackbarHostState = SnackbarHostState()
 
     val state: StateFlow<UpdatesViewModel.State>
         field = MutableStateFlow<UpdatesViewModel.State>(
-            State(groupByNovel = Injekt.get<LibraryPreferences>().updatesGroupByNovel.get()),
+            State(groupByNovel = libraryPreferences.updatesGroupByNovel.get()),
         )
 
     companion object {
@@ -260,13 +269,14 @@ class UpdatesViewModel(
         }
     }
 
-    private fun List<UpdatesWithRelations>.toUpdateItems(): List<UpdatesItem> {
+    private suspend fun List<UpdatesWithRelations>.toUpdateItems(): List<UpdatesItem> {
         val filter = state.value.filter
         // Cache source lookups to avoid repeated getOrStub + isNovelSource calls
         val novelSourceCache = mutableMapOf<Long, Boolean>()
-        fun isNovel(sourceId: Long): Boolean = novelSourceCache.getOrPut(sourceId) {
-            sourceManager.getOrStub(sourceId).isNovelSource()
+        for (sourceId in mapTo(HashSet()) { it.sourceId }) {
+            novelSourceCache[sourceId] = sourceManager.getOrStub(sourceId).isNovelSource()
         }
+        fun isNovel(sourceId: Long): Boolean = novelSourceCache[sourceId] ?: false
 
         return this
             .filter { update ->
@@ -301,7 +311,7 @@ class UpdatesViewModel(
     }
 
     fun updateLibrary(): Boolean {
-        val started = LibraryUpdateJob.startNow(Injekt.get<Application>())
+        val started = LibraryUpdateJob.startNow(context.workManager)
         viewModelScope.launch {
             _events.send(Event.LibraryUpdateTriggered(started))
         }
@@ -661,9 +671,7 @@ class UpdatesViewModel(
 
     fun setFilter(filter: UpdatesFilter) {
         state.update { it.copy(filter = filter) }
-        state.update {
-            it.copy(items = latestUpdates.toUpdateItems().toList())
-        }
+        refreshItemsFromLatest()
         // Reset pagination when filter changes
         currentLimit.value = GetUpdates.PAGE_SIZE
     }
@@ -672,10 +680,15 @@ class UpdatesViewModel(
         if (!hideMangaUi || state.value.filter == UpdatesFilter.ALL) return
 
         state.update { it.copy(filter = UpdatesFilter.ALL) }
-        state.update {
-            it.copy(items = latestUpdates.toUpdateItems().toList())
-        }
+        refreshItemsFromLatest()
         currentLimit.value = GetUpdates.PAGE_SIZE
+    }
+
+    private fun refreshItemsFromLatest() {
+        viewModelScope.launch {
+            val items = latestUpdates.toUpdateItems()
+            state.update { it.copy(items = items) }
+        }
     }
 
     sealed interface Dialog {

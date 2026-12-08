@@ -8,7 +8,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.extension.model.Extension
-import eu.kanade.tachiyomi.extension.model.LoadResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -52,10 +51,10 @@ internal class ExtensionInstallReceiver(private val listener: Listener) : Broadc
                 if (isReplacing(intent)) return
 
                 scope.launch {
-                    when (val result = getExtensionFromIntent(context, intent)) {
-                        is LoadResult.Success -> listener.onExtensionInstalled(result.extension)
-                        is LoadResult.Untrusted -> listener.onExtensionUntrusted(result.extension)
-                        else -> {}
+                    when (val extension = getExtensionFromIntent(context, intent)) {
+                        is Extension.Loaded -> listener.onExtensionLoaded(extension)
+                        is Extension.NotLoaded -> listener.onExtensionNotLoaded(extension)
+                        null -> {}
                     }
                 }
             }
@@ -64,29 +63,26 @@ internal class ExtensionInstallReceiver(private val listener: Listener) : Broadc
                     val pkgName = getPackageNameFromIntent(intent)
                     logcat(LogPriority.INFO) { "Extension REPLACED event received for: $pkgName" }
 
-                    // Add retry mechanism for replaced packages
-                    // Sometimes the package manager reports REPLACED before the new info is available
-                    var result = getExtensionFromIntent(context, intent)
+                    // Sometimes the package manager reports REPLACED before the new info is available,
+                    // so retry while the package can't be read or its classes fail to load.
+                    var extension = getExtensionFromIntent(context, intent)
                     var retries = 0
                     val maxRetries = 15
-                    while (result is LoadResult.Error && retries < maxRetries) {
+                    while (extension.isLoadFailure() && retries < maxRetries) {
                         retries++
                         logcat(LogPriority.WARN) {
                             "Extension load failed for $pkgName after REPLACED, retrying ($retries/$maxRetries)..."
                         }
                         delay(2000L) // Wait 2 seconds between retries
-                        result = getExtensionFromIntent(context, intent)
+                        extension = getExtensionFromIntent(context, intent)
                     }
-                    when (result) {
-                        is LoadResult.Success -> {
+                    when (extension) {
+                        is Extension.Loaded -> {
                             logcat(LogPriority.INFO) { "Extension $pkgName loaded successfully after $retries retries" }
-                            listener.onExtensionUpdated(result.extension)
+                            listener.onExtensionLoaded(extension)
                         }
-                        is LoadResult.Untrusted -> {
-                            logcat(LogPriority.WARN) { "Extension $pkgName is untrusted" }
-                            listener.onExtensionUntrusted(result.extension)
-                        }
-                        else -> logcat(LogPriority.ERROR) {
+                        is Extension.NotLoaded -> listener.onExtensionNotLoaded(extension)
+                        null -> logcat(LogPriority.ERROR) {
                             "Failed to load extension $pkgName after REPLACED event (after $maxRetries retries)"
                         }
                     }
@@ -118,13 +114,17 @@ internal class ExtensionInstallReceiver(private val listener: Listener) : Broadc
      * @param context The application context.
      * @param intent The intent containing the package name of the extension.
      */
-    private suspend fun getExtensionFromIntent(context: Context, intent: Intent?): LoadResult {
+    private suspend fun getExtensionFromIntent(context: Context, intent: Intent?): Extension.Installed? {
         val pkgName = getPackageNameFromIntent(intent)
         if (pkgName == null) {
             logcat(LogPriority.WARN) { "Package name not found" }
-            return LoadResult.Error
+            return null
         }
         return ExtensionLoader.loadExtensionFromPkgName(context, pkgName)
+    }
+
+    private fun Extension.Installed?.isLoadFailure(): Boolean {
+        return this == null || (this is Extension.NotLoaded && reason is Extension.NotLoaded.Reason.Failed)
     }
 
     /**
@@ -138,9 +138,8 @@ internal class ExtensionInstallReceiver(private val listener: Listener) : Broadc
      * Listener that receives extension installation events.
      */
     interface Listener {
-        fun onExtensionInstalled(extension: Extension.Installed)
-        fun onExtensionUpdated(extension: Extension.Installed)
-        fun onExtensionUntrusted(extension: Extension.Untrusted)
+        fun onExtensionLoaded(extension: Extension.Loaded)
+        fun onExtensionNotLoaded(extension: Extension.NotLoaded)
         fun onPackageUninstalled(pkgName: String)
     }
 

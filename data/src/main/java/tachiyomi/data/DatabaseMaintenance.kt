@@ -2,10 +2,15 @@ package tachiyomi.data
 
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // Every SqlDriver call here must be followed by .await(), or it's a silent no-op.
+@Inject
+@SingleIn(AppScope::class)
 class DatabaseMaintenance(
     private val driver: SqlDriver,
 ) {

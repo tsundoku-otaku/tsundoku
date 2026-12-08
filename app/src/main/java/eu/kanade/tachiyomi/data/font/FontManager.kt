@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.Dispatchers
@@ -17,18 +20,18 @@ import logcat.LogPriority
 import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 
 /**
  * Manages custom fonts for the novel reader.
  * Supports downloading from Google Fonts API and importing local fonts.
  */
+@Inject
+@SingleIn(AppScope::class)
 class FontManager(
     private val context: Context,
-    private val storageManager: StorageManager = Injekt.get(),
-    private val networkHelper: NetworkHelper = Injekt.get(),
+    private val storageManager: StorageManager,
+    private val networkHelper: NetworkHelper,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 

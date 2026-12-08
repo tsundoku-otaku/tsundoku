@@ -1,8 +1,12 @@
 package eu.kanade.tachiyomi.network
 
 import android.content.Context
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.PerHostDynamicRateLimitInterceptor
+import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import okhttp3.Cache
@@ -12,14 +16,17 @@ import java.io.File
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+@Inject
+@SingleIn(AppScope::class)
 class NetworkHelper(
     private val context: Context,
     private val preferences: NetworkPreferences,
+    rateLimitPolicy: Lazy<RequestRateLimitPolicy>,
 ) {
 
     val cookieJar = AndroidCookieJar()
 
-    val rateLimitInterceptor = PerHostDynamicRateLimitInterceptor()
+    val rateLimitInterceptor = PerHostDynamicRateLimitInterceptor(rateLimitPolicy)
 
     private val clientBuilder: OkHttpClient.Builder = run {
         val builder = OkHttpClient.Builder()

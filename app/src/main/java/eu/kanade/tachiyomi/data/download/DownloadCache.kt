@@ -1,10 +1,11 @@
 package eu.kanade.tachiyomi.data.download
 
-import android.app.Application
 import android.content.Context
 import androidx.core.net.toUri
 import com.hippo.unifile.UniFile
-import eu.kanade.tachiyomi.extension.ExtensionManager
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import kotlinx.coroutines.CancellationException
@@ -69,13 +70,14 @@ import kotlin.time.Duration.Companion.seconds
  * defined in [renewInterval] as we don't have any control over the filesystem and the user can
  * delete the folders at any time without the app noticing.
  */
+@Inject
+@SingleIn(AppScope::class)
 class DownloadCache(
     private val context: Context,
-    private val provider: DownloadProvider = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val extensionManager: ExtensionManager = Injekt.get(),
-    private val storageManager: StorageManager = Injekt.get(),
-    private val stubSourceRepository: StubSourceRepository = Injekt.get(),
+    private val provider: DownloadProvider,
+    private val sourceManager: SourceManager,
+    private val storageManager: StorageManager,
+    private val stubSourceRepository: StubSourceRepository,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -118,6 +120,10 @@ class DownloadCache(
     private val additionCounts = HashMap<Long, Int>()
     private val indexMutex = Mutex()
     private var rootDownloadsDir = RootDirectory(storageManager.getDownloadsDirectory(), scanComplete = false)
+
+    /** Latest loaded sources, for [currentSources]. Empty until extensions have loaded. */
+    @Volatile
+    private var loadedSources: List<Source> = emptyList()
 
     init {
         // Attempt to read cache file
@@ -165,6 +171,10 @@ class DownloadCache(
             .onEach { invalidateCache() }
             .launchIn(scope)
 
+        sourceManager.sources
+            .onEach { loadedSources = it }
+            .launchIn(scope)
+
         // A stub gaining its name only changes the stub table
         merge(
             sourceManager.sources
@@ -187,7 +197,6 @@ class DownloadCache(
      * @param chapterUrl the url of the chapter to query
      * @param mangaTitle the title of the manga to query.
      * @param sourceId the id of the source of the chapter.
-     * @param skipCache whether to skip the directory cache and check in the filesystem.
      */
     fun isChapterDownloaded(
         chapterName: String,
@@ -195,13 +204,7 @@ class DownloadCache(
         chapterUrl: String,
         mangaTitle: String,
         sourceId: Long,
-        skipCache: Boolean,
     ): Boolean {
-        if (skipCache) {
-            val source = sourceManager.getOrStub(sourceId)
-            return provider.findChapterDir(chapterName, chapterScanlator, chapterUrl, mangaTitle, source) != null
-        }
-
         renewCache()
 
         val sourceDir = rootDownloadsDir.sourceDirs[sourceId]
@@ -650,16 +653,25 @@ class DownloadCache(
         sourceDir.mangaDirs = mangaDirs
     }
 
+    /**
+     * Waits until the sources have loaded (the suspend [SourceManager] calls do the waiting).
+     */
     private suspend fun getSources(): List<Source> {
-        extensionManager.isInitialized.first { it }
-        sourceManager.isInitialized.first { it }
-        return currentSources()
-    }
-
-    private fun currentSources(): List<Source> {
         val catalogueSources = sourceManager.getAll().filterIsInstance<CatalogueSource>()
         val catalogueSourceIds = catalogueSources.mapTo(mutableSetOf()) { it.id }
         val offlineStubSources = sourceManager.getStubSources().filterNot { it.id in catalogueSourceIds }
+        return catalogueSources + offlineStubSources
+    }
+
+    /**
+     * Non-waiting snapshot: the sources loaded so far (none before the first emission of
+     * [SourceManager.sources]) plus the stored stubs.
+     */
+    private suspend fun currentSources(): List<Source> {
+        val catalogueSources = loadedSources.filterIsInstance<CatalogueSource>()
+        val catalogueSourceIds = catalogueSources.mapTo(mutableSetOf()) { it.id }
+        val offlineStubSources = stubSourceRepository.subscribeAll().first()
+            .filterNot { it.id in catalogueSourceIds }
         return catalogueSources + offlineStubSources
     }
 
@@ -756,7 +768,7 @@ private object UniFileAsStringSerializer : KSerializer<UniFile?> {
 
     override fun deserialize(decoder: Decoder): UniFile? {
         return if (decoder.decodeNotNullMark()) {
-            UniFile.fromUri(Injekt.get<Application>(), decoder.decodeString().toUri())
+            UniFile.fromUri(Injekt.get<Context>(), decoder.decodeString().toUri())
         } else {
             decoder.decodeNull()
         }

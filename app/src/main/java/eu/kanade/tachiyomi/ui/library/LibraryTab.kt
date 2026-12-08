@@ -5,8 +5,6 @@ import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -23,13 +21,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.util.fastAll
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.library.DeleteLibraryMangaDialog
 import eu.kanade.presentation.library.LibrarySettingsDialog
@@ -57,6 +54,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import mihon.feature.migration.config.MigrationConfigScreen
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.automirroredrounded.Help
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.category.model.Category
@@ -96,18 +95,12 @@ data object LibraryTab : Tab {
         val scope = rememberCoroutineScope()
         val haptic = LocalHapticFeedback.current
 
-        val viewModel = viewModel<LibraryViewModel>(
-            factory = LibraryViewModel.Factory,
-            extras = CreationExtras {
-                set(LibraryViewModel.TYPE_KEY, LibraryViewModel.LibraryType.Manga)
-            },
-        )
-        val settingsViewModel = viewModel<LibrarySettingsViewModel>(
-            factory = LibrarySettingsViewModel.Factory,
-            extras = CreationExtras {
-                set(LibrarySettingsViewModel.TYPE_KEY, LibraryViewModel.LibraryType.Manga)
-            },
-        )
+        val viewModel = assistedMetroViewModel<LibraryViewModel, LibraryViewModel.Factory> {
+            create(LibraryViewModel.LibraryType.Manga)
+        }
+        val settingsViewModel = assistedMetroViewModel<LibrarySettingsViewModel, LibrarySettingsViewModel.Factory> {
+            create(LibraryViewModel.LibraryType.Manga)
+        }
         val state by viewModel.state.collectAsStateWithLifecycle()
 
         if (viewModel.paginationEnabled) {
@@ -196,11 +189,13 @@ data object LibraryTab : Tab {
                         navigator.push(MigrationConfigScreen(selection))
                     },
                     onCopyLinksClicked = {
-                        val urls = viewModel.getSelectedMangaUrls()
-                        if (urls.isNotEmpty()) {
-                            context.copyToClipboard("Manga Links", urls.joinToString("\n"))
+                        scope.launch {
+                            val urls = viewModel.getSelectedMangaUrls()
+                            if (urls.isNotEmpty()) {
+                                context.copyToClipboard("Manga Links", urls.joinToString("\n"))
+                            }
+                            viewModel.clearSelection()
                         }
-                        viewModel.clearSelection()
                     },
                     onTranslateClicked = viewModel::translateSelectedNovels,
                 )
@@ -219,7 +214,7 @@ data object LibraryTab : Tab {
                         actions = listOf(
                             EmptyScreenAction(
                                 stringRes = MR.strings.getting_started_guide,
-                                icon = Icons.AutoMirrored.Outlined.HelpOutline,
+                                icon = MaterialSymbols.AutoMirroredRounded.Help,
                                 onClick = { handler.openUri(GETTING_STARTED_URL) },
                             ),
                         ),

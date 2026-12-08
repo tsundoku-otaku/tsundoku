@@ -17,18 +17,17 @@ import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.DatabaseMaintenance
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class DatabaseMaintenanceJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val maintenance: DatabaseMaintenance = Injekt.get()
+    private val maintenance: DatabaseMaintenance = context.appGraph.databaseMaintenance
 
     override suspend fun doWork(): Result {
         setForegroundSafely()

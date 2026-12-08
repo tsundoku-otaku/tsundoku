@@ -2,6 +2,9 @@ package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.getComicInfo
 import eu.kanade.presentation.util.chapterTitleOrNumber
@@ -70,8 +73,6 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -82,28 +83,27 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Its queue contains the list of chapters to download.
  */
+@Inject
+@SingleIn(AppScope::class)
 class Downloader(
     private val context: Context,
     private val provider: DownloadProvider,
     private val cache: DownloadCache,
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val chapterCache: ChapterCache = Injekt.get(),
-    private val downloadPreferences: DownloadPreferences = Injekt.get(),
-    private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
-    private val translationService: TranslationService = Injekt.get(),
-    private val xml: XML = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val getTracks: GetTracks = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getChapter: GetChapter = Injekt.get(),
+    private val sourceManager: SourceManager,
+    private val chapterCache: ChapterCache,
+    private val downloadPreferences: DownloadPreferences,
+    private val novelDownloadPreferences: NovelDownloadPreferences,
+    private val translationPreferences: TranslationPreferences,
+    private val translationService: TranslationService,
+    private val xml: XML,
+    private val getCategories: GetCategories,
+    private val getTracks: GetTracks,
+    private val getManga: GetManga,
+    private val getChapter: GetChapter,
+    private val store: DownloadStore,
+    private val notifier: DownloadNotifier,
+    private val chapterImageEmbedder: ChapterImageEmbedder,
 ) {
-
-    /**
-     * Store for persisting downloads across restarts.
-     */
-    private val store = DownloadStore(context)
-
     /**
      * Queue where active downloads are kept.
      */
@@ -116,11 +116,6 @@ class Downloader(
      */
     private val _pausedNovelMangaIds = MutableStateFlow<Set<Long>>(emptySet())
     val pausedNovelMangaIds = _pausedNovelMangaIds.asStateFlow()
-
-    /**
-     * Notifier for the downloader state and progress.
-     */
-    private val notifier by lazy { DownloadNotifier(context) }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloaderJob: Job? = null
@@ -395,7 +390,7 @@ class Downloader(
      * @param chapters the list of chapters to download.
      * @param autoStart whether to start the downloader after enqueing the chapters.
      */
-    fun queueChapters(
+    suspend fun queueChapters(
         manga: Manga,
         chapters: List<Chapter>,
         autoStart: Boolean,
@@ -728,8 +723,7 @@ class Downloader(
                 val baseUrl = page.url.takeIf { it.isNotBlank() }
                     ?: (download.source as? HttpSource)?.baseUrl
                     ?: (download.source as? JsSource)?.baseUrl
-                val embedder = ChapterImageEmbedder()
-                embedder.processHtml(page.text!!, baseUrl, tmpDir)
+                chapterImageEmbedder.processHtml(page.text!!, baseUrl, tmpDir)
             } else {
                 page.text!!
             }

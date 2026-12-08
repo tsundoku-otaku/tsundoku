@@ -2,7 +2,7 @@
 
 package eu.kanade.tachiyomi.ui.library
 
-import android.app.Application
+import android.content.Context
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
@@ -11,10 +11,14 @@ import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastMap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.PagingData
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.PreferenceMutableState
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.fastFilterNot
@@ -35,6 +39,7 @@ import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.translation.TranslationJob
 import eu.kanade.tachiyomi.data.translation.TranslationService
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
@@ -74,6 +79,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
@@ -118,37 +124,40 @@ import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.i18n.MR
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
+@AssistedInject
 class LibraryViewModel(
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val getLibraryMangaPaged: GetLibraryMangaPaged = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val getTracksPerManga: GetTracksPerManga = Injekt.get(),
-    private val getNextChapters: GetNextChapters = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-    private val getBookmarkedChaptersByMangaId: GetBookmarkedChaptersByMangaId = Injekt.get(),
-    private val setReadStatus: SetReadStatus = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-    private val searchChapterNames: SearchChapterNames = Injekt.get(),
-    private val searchMangaMetadata: SearchMangaMetadata = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val preferences: BasePreferences = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val coverCache: CoverCache = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val downloadCache: DownloadCache = Injekt.get(),
-    private val trackerManager: TrackerManager = Injekt.get(),
-    private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val type: LibraryType = LibraryType.All,
+    @Assisted private val type: LibraryType,
+    private val appContext: Context,
+    private val getLibraryManga: GetLibraryManga,
+    private val getLibraryMangaPaged: GetLibraryMangaPaged,
+    private val getCategories: GetCategories,
+    private val getTracksPerManga: GetTracksPerManga,
+    private val getNextChapters: GetNextChapters,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val getBookmarkedChaptersByMangaId: GetBookmarkedChaptersByMangaId,
+    private val setReadStatus: SetReadStatus,
+    private val updateManga: UpdateManga,
+    private val setMangaCategories: SetMangaCategories,
+    private val searchChapterNames: SearchChapterNames,
+    private val searchMangaMetadata: SearchMangaMetadata,
+    private val getManga: GetManga,
+    private val preferences: BasePreferences,
+    private val libraryPreferences: LibraryPreferences,
+    private val coverCache: CoverCache,
+    private val sourceManager: SourceManager,
+    private val downloadManager: DownloadManager,
+    private val downloadCache: DownloadCache,
+    private val trackerManager: TrackerManager,
+    private val translatedChapterRepository: TranslatedChapterRepository,
+    private val mangaRepository: MangaRepository,
+    private val translationService: TranslationService,
+    private val downloadProvider: DownloadProvider,
+    private val networkHelper: eu.kanade.tachiyomi.network.NetworkHelper,
 ) : ViewModel() {
 
     val state: StateFlow<LibraryViewModel.State>
@@ -160,15 +169,25 @@ class LibraryViewModel(
     private val itemCacheMangaRef = HashMap<Long, LibraryManga>()
     private var itemCachePrefs: DisplayPreferences? = null
 
+    // Snapshot of loaded sources for non-suspending lookups (paged items are built during composition).
+    private val loadedSources: StateFlow<Map<Long, Source>> = sourceManager.sources
+        .map { sources -> sources.associateBy { it.id } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     enum class LibraryType {
         All,
         Manga,
         Novel,
     }
 
-    companion object {
-        val TYPE_KEY = CreationExtras.Key<LibraryType>()
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(type: LibraryType): LibraryViewModel
+    }
 
+    companion object {
         // Larger id lists are searched in memory instead of bound.
         // Below SQLite's 999 bound-variable limit before Android 11, leaving room for the other filters.
         private const val MAX_SQL_SEARCH_IDS = 500
@@ -178,12 +197,6 @@ class LibraryViewModel(
         private const val UNCATEGORIZED_QUICK_SCAN = 2_000L
         private const val PAGED_RETRY_BASE_MS = 1_000L
         private const val PAGED_RETRY_MAX_MS = 30_000L
-
-        val Factory = viewModelFactory {
-            initializer {
-                LibraryViewModel(type = get(TYPE_KEY) ?: LibraryType.All)
-            }
-        }
     }
 
     /** Experimental: whether per-category DB pagination is active for this library. */
@@ -200,7 +213,7 @@ class LibraryViewModel(
             // The download cache replays its latest change to every collector.
             downloadCache.changes.drop(1),
             pagedTracks.filterNotNull().distinctUntilChanged().drop(1).map { },
-            LibraryUpdateJob.isRunningFlow(Injekt.get<Application>()),
+            LibraryUpdateJob.isRunningFlow(appContext),
         )
     } else {
         null
@@ -792,7 +805,14 @@ class LibraryViewModel(
             emptyMap()
         }
         var items = rows
-            .map { buildLibraryItem(it, displayPreferences, (downloadCounts[it.id] ?: 0).toLong()) }
+            .map {
+                buildLibraryItem(
+                    it,
+                    displayPreferences,
+                    (downloadCounts[it.id] ?: 0).toLong(),
+                    sourceManager.getOrStub(it.manga.source),
+                )
+            }
             .applyFilters(tracks, trackingFilters, prefs)
         val searchSpec = search?.spec
         if (searchSpec != null) {
@@ -916,7 +936,8 @@ class LibraryViewModel(
         } else {
             0L
         }
-        return buildLibraryItem(manga, preferences, downloadCount)
+        // Read from composition, so it can't wait on the source manager: use the loaded sources.
+        return buildLibraryItem(manga, preferences, downloadCount, loadedSources.value[manga.manga.source])
     }
 
     private data class PagedMeta(val total: Long, val hasUncategorized: Boolean)
@@ -1163,7 +1184,7 @@ class LibraryViewModel(
         return groupedItems
     }
 
-    private fun Map<Category, List</* LibraryItem */ Long>>.applySort(
+    private suspend fun Map<Category, List</* LibraryItem */ Long>>.applySort(
         favoritesById: Map<Long, LibraryItem>,
         trackMap: Map<Long, List<Track>>,
         loggedInTrackerIds: Set<Long>,
@@ -1180,7 +1201,13 @@ class LibraryViewModel(
         val defaultTrackerScoreSortValue = -1.0
         val needsSourceName = keys.any { it.sort.type == LibrarySort.Type.SourceName }
         val needsTrackerMean = keys.any { it.sort.type == LibrarySort.Type.TrackerMean }
-        val sourceNameCache = if (needsSourceName) HashMap<Long, String>() else null
+        val sourceNameCache = if (needsSourceName) {
+            favoritesById.values
+                .mapTo(HashSet()) { it.libraryManga.manga.source }
+                .associateWithTo(HashMap()) { sourceManager.getOrStub(it).name }
+        } else {
+            null
+        }
         val trackerScores = if (needsTrackerMean) {
             val trackerMap = trackerManager.getAll(loggedInTrackerIds).associateBy { e -> e.id }
             trackMap.mapValues { entry ->
@@ -1235,12 +1262,9 @@ class LibraryViewModel(
                     item1Score.compareTo(item2Score)
                 }
                 LibrarySort.Type.SourceName -> {
-                    val sourceName1 = sourceNameCache!!.getOrPut(manga1.libraryManga.manga.source) {
-                        sourceManager.getOrStub(manga1.libraryManga.manga.source).name
-                    }
-                    val sourceName2 = sourceNameCache.getOrPut(manga2.libraryManga.manga.source) {
-                        sourceManager.getOrStub(manga2.libraryManga.manga.source).name
-                    }
+                    // Resolved up front: source lookups suspend and comparators can't.
+                    val sourceName1 = sourceNameCache!![manga1.libraryManga.manga.source].orEmpty()
+                    val sourceName2 = sourceNameCache[manga2.libraryManga.manga.source].orEmpty()
                     sourceName1.compareToWithCollator(sourceName2)
                 }
                 LibrarySort.Type.Random -> {
@@ -1384,7 +1408,7 @@ class LibraryViewModel(
                     continue
                 }
 
-                val item = buildLibraryItem(manga, preferences, dlCount)
+                val item = buildLibraryItem(manga, preferences, dlCount, sourceManager.getOrStub(manga.manga.source))
                 itemCache[manga.id] = item
                 itemCacheMangaRef[manga.id] = manga
                 result.add(item)
@@ -1404,6 +1428,7 @@ class LibraryViewModel(
         manga: LibraryManga,
         preferences: DisplayPreferences,
         downloadCount: Long,
+        source: Source?,
     ): LibraryItem = LibraryItem(
         libraryManga = manga,
         downloadCount = downloadCount,
@@ -1418,10 +1443,11 @@ class LibraryViewModel(
             false
         },
         sourceLanguage = if (preferences.languageBadge) {
-            sourceManager.getOrStub(manga.manga.source).lang
+            source?.lang.orEmpty()
         } else {
             ""
         },
+        source = source,
     )
 
     private fun getLibraryDisplayPreferencesFlow(): Flow<DisplayPreferences> {
@@ -1524,7 +1550,6 @@ class LibraryViewModel(
      * Only processes chapters that haven't been translated yet.
      */
     fun translateSelectedNovels() {
-        val translationService: TranslationService = Injekt.get()
         val mangas = state.value.selectedManga.filter { manga ->
             manga.isNovel
         }
@@ -1536,7 +1561,7 @@ class LibraryViewModel(
                 translationService.enqueueAll(manga, chapters)
             }
             // Start background worker with notification
-            TranslationJob.start(Injekt.get<android.app.Application>())
+            TranslationJob.start(appContext)
         }
     }
 
@@ -1624,7 +1649,7 @@ class LibraryViewModel(
                 if (clearTags) add(LibraryClearJob.OP_CLEAR_TAGS)
             }
             if (clearOperations.isNotEmpty()) {
-                LibraryClearJob.start(Injekt.get<android.app.Application>(), mangas.map { it.id }, clearOperations)
+                LibraryClearJob.start(appContext, mangas.map { it.id }, clearOperations)
             }
 
             if (!deleteFromLibrary && (deleteChapters || deleteTranslations)) {
@@ -1696,7 +1721,7 @@ class LibraryViewModel(
                 if (clearTags) add(LibraryClearJob.OP_CLEAR_TAGS)
             }
             if (clearOperations.isNotEmpty()) {
-                LibraryClearJob.start(Injekt.get<android.app.Application>(), ids, clearOperations)
+                LibraryClearJob.start(appContext, ids, clearOperations)
             }
 
             if (!deleteFromLibrary && (deleteChapters || deleteTranslations)) {
@@ -1727,7 +1752,7 @@ class LibraryViewModel(
             result.failureMessage()?.let { message ->
                 logcat(LogPriority.WARN) { "Category change: $result for $count manga" }
                 snackbarHostState.showSnackbar(
-                    message = Injekt.get<android.app.Application>().stringResource(message),
+                    message = appContext.stringResource(message),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -2011,7 +2036,7 @@ class LibraryViewModel(
      * Returns the URLs of the selected manga.
      * Uses the source's getMangaUrl method to get the proper URL for each manga.
      */
-    fun getSelectedMangaUrls(): List<String> {
+    suspend fun getSelectedMangaUrls(): List<String> {
         return state.value.selectedManga.mapNotNull { manga ->
             val source = sourceManager.get(manga.source) ?: return@mapNotNull null
             try {
@@ -2035,7 +2060,7 @@ class LibraryViewModel(
         if (mangaList.isEmpty()) return
         clearSelection()
 
-        val context = Injekt.get<android.app.Application>()
+        val context = appContext
         val started = LibraryUpdateJob.startNow(
             context = context,
             mangaIds = mangaList.map { it.id }.toLongArray(),
@@ -2134,7 +2159,7 @@ class LibraryViewModel(
         uri: android.net.Uri,
         options: eu.kanade.presentation.library.components.EpubExportOptions = eu.kanade.presentation.library.components.EpubExportOptions(),
     ) {
-        val context = Injekt.get<android.app.Application>()
+        val context = appContext
 
         // Start the export job with notifications
         EpubExportJob.start(
@@ -2172,9 +2197,7 @@ class LibraryViewModel(
     ) {
         viewModelScope.launchIO {
             try {
-                val context = Injekt.get<android.app.Application>()
-                val downloadProvider = Injekt.get<DownloadProvider>()
-                val networkHelper = Injekt.get<eu.kanade.tachiyomi.network.NetworkHelper>()
+                val context = appContext
 
                 // Create a temp directory for the batch export
                 val tempDir = java.io.File(context.cacheDir, "epub_batch_export")

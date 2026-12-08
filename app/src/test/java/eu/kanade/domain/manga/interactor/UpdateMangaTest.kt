@@ -23,6 +23,10 @@ class UpdateMangaTest {
         mangaRepository = mangaRepository,
         fetchInterval = mockk(relaxed = true),
         getLibraryManga = mockk<GetLibraryManga>(relaxed = true),
+        getManga = mockk(relaxed = true),
+        sourceTrackerDispatcher = mockk(relaxed = true),
+        translationPreferences = mockk(relaxed = true),
+        engineManager = mockk(relaxed = true),
     )
 
     private fun libraryPreferences() = mockk<LibraryPreferences>(relaxed = true).also {

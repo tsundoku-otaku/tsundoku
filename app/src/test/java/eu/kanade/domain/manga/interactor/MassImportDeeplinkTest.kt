@@ -4,7 +4,7 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.massimport.DeeplinkResolver
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.online.HttpSource
-import io.mockk.every
+import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -21,7 +21,7 @@ private class FakeHttpSource(
 ) : HttpSource()
 
 private class FakeDeeplinkResolver(private val deeplinkHosts: Set<String>) : DeeplinkResolver {
-    override fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean {
+    override suspend fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean {
         val host = java.net.URI(url).host?.lowercase() ?: return false
         return host in deeplinkHosts
     }
@@ -36,7 +36,7 @@ class MassImportDeeplinkTest {
         deeplinkHosts: Set<String> = emptySet(),
     ): MassImport {
         val sourceManager = mockk<SourceManager>(relaxed = true) {
-            every { getAll() } returns listOf(source)
+            coEvery { getAll() } returns listOf(source)
         }
         val mangaRepository = mockk<MangaRepository>(relaxed = true)
         val networkToLocalManga = mockk<NetworkToLocalManga>(relaxed = true)
@@ -47,8 +47,9 @@ class MassImportDeeplinkTest {
             mangaRepository = mangaRepository,
             sourcePreferences = sourcePreferences,
             deeplinkResolverFactory = { FakeDeeplinkResolver(deeplinkHosts) },
+            uninstalledSourceBaseUrls = { emptyMap() },
         ).also {
-            io.mockk.coEvery { mangaRepository.getFavoriteSourceAndUrl() } returns favoriteSourceAndUrl
+            coEvery { mangaRepository.getFavoriteSourceAndUrl() } returns favoriteSourceAndUrl
         }
     }
 

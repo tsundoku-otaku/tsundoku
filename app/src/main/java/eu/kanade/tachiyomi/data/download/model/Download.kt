@@ -12,12 +12,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonObject
 import mihon.core.common.extensions.EMPTY
-import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.model.Chapter
-import tachiyomi.domain.manga.interactor.GetManga
-import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.milliseconds
 
 data class Download(
@@ -131,19 +126,6 @@ data class Download(
                 chapterNumber = chapter.chapterNumber,
                 chapterMemo = chapter.memo,
             ).apply { this.bypassRateLimit = bypassRateLimit }
-        }
-
-        suspend fun fromChapterId(
-            chapterId: Long,
-            getChapter: GetChapter = Injekt.get(),
-            getManga: GetManga = Injekt.get(),
-            sourceManager: SourceManager = Injekt.get(),
-        ): Download? {
-            val chapter = getChapter.await(chapterId) ?: return null
-            val manga = getManga.await(chapter.mangaId) ?: return null
-            val source = sourceManager.get(manga.source) as? CatalogueSource ?: return null
-
-            return from(manga = manga, chapter = chapter, source = source)
         }
     }
 

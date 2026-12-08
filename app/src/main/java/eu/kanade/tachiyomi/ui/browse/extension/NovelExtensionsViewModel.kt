@@ -1,8 +1,13 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
-import android.app.Application
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.interactor.GetExtensionsByType
 import eu.kanade.domain.source.service.SourcePreferences
@@ -28,22 +33,24 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.domain.extension.model.ContentWarning
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class NovelExtensionsViewModel(
-    private val preferences: SourcePreferences = Injekt.get(),
-    basePreferences: BasePreferences = Injekt.get(),
-    private val extensionManager: ExtensionManager = Injekt.get(),
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-    private val getExtensions: GetExtensionsByType = Injekt.get(),
+    private val preferences: SourcePreferences,
+    basePreferences: BasePreferences,
+    private val extensionManager: ExtensionManager,
+    private val jsPluginManager: JsPluginManager,
+    private val getExtensions: GetExtensionsByType,
+    private val context: Context,
 ) : ViewModel() {
 
     val state: StateFlow<ExtensionScreenState>
@@ -55,7 +62,6 @@ class NovelExtensionsViewModel(
     private val jsPluginInstallsInFlight = ConcurrentHashMap.newKeySet<String>()
 
     init {
-        val context = Injekt.get<Application>()
         val extensionMapper: (Map<String, InstallStep>) -> ((Extension) -> ExtensionUiModel.Item) = { map ->
             {
                 ExtensionUiModel.Item(it, map[it.pkgName] ?: InstallStep.Idle)
@@ -76,7 +82,7 @@ class NovelExtensionsViewModel(
                             } ||
                                 extension.name.contains(input, ignoreCase = true)
                         }
-                        is Extension.Installed -> {
+                        is Extension.Loaded -> {
                             extension.sources.any {
                                 it.name.contains(input, ignoreCase = true) ||
                                     it.id == input.toLongOrNull() ||
@@ -88,7 +94,7 @@ class NovelExtensionsViewModel(
                             } ||
                                 extension.name.contains(input, ignoreCase = true)
                         }
-                        is Extension.Untrusted -> extension.name.contains(input, ignoreCase = true)
+                        is Extension.NotLoaded -> extension.name.contains(input, ignoreCase = true)
                         is Extension.JsPlugin ->
                             extension.name.contains(input, ignoreCase = true) ||
                                 extension.lang.contains(input, ignoreCase = true) ||
@@ -105,10 +111,11 @@ class NovelExtensionsViewModel(
                 getExtensions.subscribe(),
                 jsPluginManager.availablePlugins,
                 jsPluginManager.installedPlugins,
-            ) { query, downloads, (_updates, _installed, _available, _untrusted), jsAvailable, jsInstalled ->
+            ) { query, downloads, (_updates, _loaded, _available, _notLoaded), jsAvailable, jsInstalled ->
                 val searchQuery = query ?: ""
                 // Respect language filter for JS plugins (same as KT extensions)
                 val enabledLanguages = preferences.enabledLanguages.get()
+                val enabledContentWarnings = preferences.enabledContentWarnings.get()
 
                 var updatesCount = 0
                 buildMap {
@@ -126,7 +133,8 @@ class NovelExtensionsViewModel(
                             versionCode = verCode,
                             libVersion = 0.0,
                             lang = langIso,
-                            isNsfw = false,
+                            // JS plugin indexes carry no content rating, so they count as safe
+                            contentWarning = ContentWarning.SAFE,
                             isNovel = true,
                             sources = listOf(
                                 Extension.Available.Source(
@@ -158,7 +166,7 @@ class NovelExtensionsViewModel(
                                 versionCode = verCode,
                                 libVersion = 0.0,
                                 lang = langIso,
-                                isNsfw = false,
+                                contentWarning = ContentWarning.SAFE,
                                 isNovel = true,
                                 sources = listOf(
                                     Extension.Available.Source(
@@ -178,7 +186,9 @@ class NovelExtensionsViewModel(
                     val allJsExtensions = jsExtensions + installedOnlyExtensions
                     val jsUpdates = allJsExtensions.filter { it.hasUpdate }
                     val jsInstalledExt = allJsExtensions.filter { it.isInstalled && !it.hasUpdate }
-                    val jsAvailableExt = allJsExtensions.filter { !it.isInstalled && it.lang in enabledLanguages }
+                    val jsAvailableExt = allJsExtensions.filter {
+                        !it.isInstalled && it.lang in enabledLanguages && it.contentWarning in enabledContentWarnings
+                    }
 
                     val updates = (_updates.filter { it.isNovel } + jsUpdates)
                         .filter(queryFilter(searchQuery)).map(extensionMapper(downloads))
@@ -187,16 +197,16 @@ class NovelExtensionsViewModel(
                         put(ExtensionUiModel.Header.Resource(MR.strings.ext_updates_pending), updates)
                     }
 
-                    val installed = (
-                        _installed.filter {
-                            it.isNovel
-                        } + jsInstalledExt
-                        ).filter(queryFilter(searchQuery)).map(extensionMapper(downloads))
-                    val untrusted = _untrusted.filter {
-                        it.isNovel
-                    }.filter(queryFilter(searchQuery)).map(extensionMapper(downloads))
-                    if (installed.isNotEmpty() || untrusted.isNotEmpty()) {
-                        put(ExtensionUiModel.Header.Resource(MR.strings.ext_installed), installed + untrusted)
+                    val notLoaded = _notLoaded.filter { it.isNovel }
+                        .filter(queryFilter(searchQuery)).map(extensionMapper(downloads))
+                    if (notLoaded.isNotEmpty()) {
+                        put(ExtensionUiModel.Header.Resource(MR.strings.ext_not_loaded), notLoaded)
+                    }
+
+                    val loaded = (_loaded.filter { it.isNovel } + jsInstalledExt)
+                        .filter(queryFilter(searchQuery)).map(extensionMapper(downloads))
+                    if (loaded.isNotEmpty()) {
+                        put(ExtensionUiModel.Header.Resource(MR.strings.ext_installed), loaded)
                     }
 
                     val languagesWithExtensions = (
@@ -288,7 +298,7 @@ class NovelExtensionsViewModel(
         }
     }
 
-    fun updateExtension(extension: Extension.Installed) {
+    fun updateExtension(extension: Extension.Loaded) {
         viewModelScope.launchIO {
             extensionManager.updateExtension(extension).collectToInstallUpdate(extension)
         }
@@ -308,7 +318,8 @@ class NovelExtensionsViewModel(
                     jsPluginManager.uninstallPlugin(pluginId)
                 }
             }
-            else -> extensionManager.uninstallExtension(extension)
+            is Extension.Installed -> extensionManager.uninstallExtension(extension)
+            is Extension.Available -> Unit
         }
     }
 
@@ -340,23 +351,21 @@ class NovelExtensionsViewModel(
         }
     }
 
-    fun trustExtension(extension: Extension.Untrusted) {
-        viewModelScope.launch {
-            extensionManager.trust(extension)
-        }
+    fun trustExtension(extension: Extension.NotLoaded) {
+        extensionManager.trust(extension)
     }
 }
 
 /**
  * What "Update all" acts on: installed extensions (APK-based or JS plugin) with an available
- * update, split by install path. Available and untrusted entries are never included.
+ * update, split by install path. Available and not loaded entries are never included.
  */
 internal data class UpdateAllPlan(
-    val apkUpdates: List<Extension.Installed>,
+    val apkUpdates: List<Extension.Loaded>,
     val jsPluginUpdates: List<Extension.JsPlugin>,
 )
 
 internal fun List<Extension>.toUpdateAllPlan() = UpdateAllPlan(
-    apkUpdates = filterIsInstance<Extension.Installed>().filter { it.hasUpdate },
+    apkUpdates = filterIsInstance<Extension.Loaded>().filter { it.hasUpdate },
     jsPluginUpdates = filterIsInstance<Extension.JsPlugin>().filter { it.isInstalled && it.hasUpdate },
 )

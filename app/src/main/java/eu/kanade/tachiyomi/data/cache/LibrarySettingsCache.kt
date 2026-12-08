@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.data.cache
 
 import android.content.Context
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.ui.library.ExtensionInfo
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -11,6 +14,8 @@ import java.io.File
 /**
  * Cache for library settings data (extensions, tags) to avoid expensive DB queries
  */
+@Inject
+@SingleIn(AppScope::class)
 class LibrarySettingsCache(private val context: Context) {
 
     private val cacheDir by lazy {

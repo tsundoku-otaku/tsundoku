@@ -31,11 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -231,13 +230,9 @@ class ElementSelectorVoyagerScreen(
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
-        val screenModel = viewModel<ElementSelectorViewModel>(
-            factory = ElementSelectorViewModel.Factory,
-            extras = CreationExtras {
-                set(ElementSelectorViewModel.INITIAL_URL_KEY, initialUrl)
-                set(ElementSelectorViewModel.INITIAL_SOURCE_NAME_KEY, initialSourceName)
-            },
-        )
+        val screenModel = assistedMetroViewModel<ElementSelectorViewModel, ElementSelectorViewModel.Factory> {
+            create(initialUrl, initialSourceName)
+        }
         val state by screenModel.state.collectAsState()
 
         LaunchedEffect(state.savedSuccessfully) {

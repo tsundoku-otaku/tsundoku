@@ -33,7 +33,7 @@ fun extensionsTab(
     val context = LocalContext.current
 
     val updatesCount by extensionsViewModel.updatesCount.collectAsStateWithLifecycle()
-    var privateExtensionToUninstall by remember { mutableStateOf<Extension?>(null) }
+    var privateExtensionToUninstall by remember { mutableStateOf<Extension.Installed?>(null) }
 
     return TabContent(
         titleRes = TDMR.strings.label_manga_extensions,
@@ -63,13 +63,15 @@ fun extensionsTab(
                 onLongClickItem = { extension ->
                     when (extension) {
                         is Extension.Available -> extensionsViewModel.installExtension(extension)
-                        else -> {
+                        is Extension.Installed -> {
                             if (context.isPackageInstalled(extension.pkgName)) {
                                 extensionsViewModel.uninstallExtension(extension)
                             } else {
                                 privateExtensionToUninstall = extension
                             }
                         }
+                        // JS plugins are only listed in the novel extensions tab.
+                        is Extension.JsPlugin -> Unit
                     }
                 },
                 onClickItemCancel = extensionsViewModel::cancelInstallUpdateExtension,
@@ -86,10 +88,10 @@ fun extensionsTab(
                     }
                 },
                 onInstallExtension = { if (it is Extension.Available) extensionsViewModel.installExtension(it) },
-                onOpenExtension = { if (it is Extension.Installed) navigator.push(ExtensionDetailsScreen(it.pkgName)) },
+                onOpenExtension = { if (it is Extension.Loaded) navigator.push(ExtensionDetailsScreen(it.pkgName)) },
                 onTrustExtension = { extensionsViewModel.trustExtension(it) },
-                onUninstallExtension = { extensionsViewModel.uninstallExtension(it) },
-                onUpdateExtension = { if (it is Extension.Installed) extensionsViewModel.updateExtension(it) },
+                onUninstallExtension = { if (it is Extension.Installed) extensionsViewModel.uninstallExtension(it) },
+                onUpdateExtension = { if (it is Extension.Loaded) extensionsViewModel.updateExtension(it) },
                 onRefresh = extensionsViewModel::findAvailableExtensions,
             )
 

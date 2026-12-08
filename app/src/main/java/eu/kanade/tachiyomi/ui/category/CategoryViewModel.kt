@@ -4,6 +4,11 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.icerock.moko.resources.StringResource
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.tachiyomi.source.isNovelSource
 import kotlinx.coroutines.CancellationException
@@ -32,22 +37,23 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.seconds
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class CategoryViewModel(
-    private val getCategories: GetCategories = Injekt.get(),
-    private val createCategoryWithName: CreateCategoryWithName = Injekt.get(),
-    private val deleteCategory: DeleteCategory = Injekt.get(),
-    private val reorderCategory: ReorderCategory = Injekt.get(),
-    private val renameCategory: RenameCategory = Injekt.get(),
-    private val setCategoryContentType: SetCategoryContentType = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val categoryRepository: CategoryRepository = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
+    private val getCategories: GetCategories,
+    private val createCategoryWithName: CreateCategoryWithName,
+    private val deleteCategory: DeleteCategory,
+    private val reorderCategory: ReorderCategory,
+    private val renameCategory: RenameCategory,
+    private val setCategoryContentType: SetCategoryContentType,
+    private val getLibraryManga: GetLibraryManga,
+    private val categoryRepository: CategoryRepository,
+    private val mangaRepository: MangaRepository,
+    private val updateManga: UpdateManga,
+    private val sourceManager: SourceManager,
 ) : ViewModel() {
 
     private val dialog = MutableStateFlow<CategoryDialog?>(null)

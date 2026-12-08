@@ -25,9 +25,8 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.math.roundToInt
 
 class TtsPlaybackService : Service() {
@@ -44,7 +43,7 @@ class TtsPlaybackService : Service() {
     private var silenceTrack: AudioTrack? = null
     private val silenceTrackRelease = Runnable { releaseSilenceTrack() }
 
-    private val readerPreferences: ReaderPreferences by lazy { Injekt.get() }
+    private val readerPreferences: ReaderPreferences by lazy { applicationContext.appGraph.readerPreferences }
 
     private lateinit var mediaSession: MediaSessionCompat
 

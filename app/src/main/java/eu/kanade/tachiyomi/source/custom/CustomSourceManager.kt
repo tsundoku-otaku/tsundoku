@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.source.custom
 
 import android.content.Context
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.util.source.getChapterUrlOrNull
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +23,8 @@ import java.io.File
  * Manager for custom user-defined novel sources: loads/saves configs, creates [CustomNovelSource]
  * instances, validates and tests configurations.
  */
+@Inject
+@SingleIn(AppScope::class)
 class CustomSourceManager(
     private val context: Context,
 ) {

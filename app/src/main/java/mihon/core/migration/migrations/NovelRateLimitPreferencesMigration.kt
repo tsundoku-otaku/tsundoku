@@ -1,5 +1,8 @@
 package mihon.core.migration.migrations
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoSet
+import dev.zacsweers.metro.Inject
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -27,13 +30,15 @@ import tachiyomi.domain.download.service.NovelDownloadPreferences.Companion.Sour
  * old values forward on a best-effort basis: the per-job update/mass-import delay fields have no
  * direct equivalent in the new unified per-request model and are intentionally not migrated.
  */
-class NovelRateLimitPreferencesMigration : Migration {
+@Inject
+@ContributesIntoSet(AppScope::class)
+class NovelRateLimitPreferencesMigration(
+    private val preferenceStore: PreferenceStore,
+    private val novelDownloadPreferences: NovelDownloadPreferences,
+) : Migration {
     override val version: Float = 22f
 
     override suspend fun invoke(migrationContext: MigrationContext): Boolean {
-        val preferenceStore = migrationContext.get<PreferenceStore>() ?: return false
-        val novelDownloadPreferences = migrationContext.get<NovelDownloadPreferences>() ?: return false
-
         val oldEnabled = preferenceStore.getBoolean("novel_download_throttling_enabled", true)
         if (oldEnabled.isSet()) {
             novelDownloadPreferences.enableRequestThrottling().set(oldEnabled.get())

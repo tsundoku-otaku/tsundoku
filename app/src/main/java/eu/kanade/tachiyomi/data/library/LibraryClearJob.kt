@@ -24,6 +24,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
@@ -32,18 +33,16 @@ import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.util.UUID
 
 class LibraryClearJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val coverCache: CoverCache = Injekt.get()
-    private val removeChapters: RemoveChapters = Injekt.get()
-    private val mangaRepository: MangaRepository = Injekt.get()
-    private val getLibraryManga: GetLibraryManga = Injekt.get()
+    private val coverCache: CoverCache = context.appGraph.coverCache
+    private val removeChapters: RemoveChapters = context.appGraph.removeChapters
+    private val mangaRepository: MangaRepository = context.appGraph.mangaRepository
+    private val getLibraryManga: GetLibraryManga = context.appGraph.getLibraryManga
 
     private val progressBuilder by lazy {
         context.notificationBuilder(Notifications.CHANNEL_LIBRARY_CLEAR) {

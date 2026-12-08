@@ -2,9 +2,13 @@ package eu.kanade.tachiyomi.ui.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.data.cache.LibrarySettingsCache
 import eu.kanade.tachiyomi.data.track.TrackerManager
@@ -30,8 +34,6 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 
@@ -46,26 +48,24 @@ data class ExtensionInfo(
     val isCustom: Boolean = false,
 )
 
+@AssistedInject
 class LibrarySettingsViewModel(
-    val type: LibraryViewModel.LibraryType = LibraryViewModel.LibraryType.Manga,
-    val preferences: BasePreferences = Injekt.get(),
-    val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val setDisplayMode: SetDisplayMode = Injekt.get(),
-    private val setSortModeForCategory: SetSortModeForCategory = Injekt.get(),
-    trackerManager: TrackerManager = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val librarySettingsCache: LibrarySettingsCache = Injekt.get(),
+    @Assisted val type: LibraryViewModel.LibraryType,
+    val preferences: BasePreferences,
+    val libraryPreferences: LibraryPreferences,
+    private val setDisplayMode: SetDisplayMode,
+    private val setSortModeForCategory: SetSortModeForCategory,
+    trackerManager: TrackerManager,
+    private val sourceManager: SourceManager,
+    private val getLibraryManga: GetLibraryManga,
+    private val librarySettingsCache: LibrarySettingsCache,
 ) : ViewModel() {
 
-    companion object {
-        val TYPE_KEY = CreationExtras.Key<LibraryViewModel.LibraryType>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                LibrarySettingsViewModel(type = get(TYPE_KEY) ?: LibraryViewModel.LibraryType.Manga)
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(type: LibraryViewModel.LibraryType): LibrarySettingsViewModel
     }
 
     val trackersFlow = trackerManager.loggedInTrackersFlow()

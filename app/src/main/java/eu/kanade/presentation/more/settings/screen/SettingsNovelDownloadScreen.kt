@@ -29,28 +29,28 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.RateLimited
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.filterUserEnabled
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.nameWithTypeTag
-import tachiyomi.domain.download.service.DownloadPreferences
+import mihon.app.di.appGraph
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.download.service.NovelDownloadPreferences.Companion.SourceOverride
-import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsNovelDownloadScreen : SearchableSettings {
 
@@ -63,7 +63,8 @@ object SettingsNovelDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
-        val prefs = remember { Injekt.get<NovelDownloadPreferences>() }
+        val context = LocalContext.current
+        val prefs = remember { context.appGraph.novelDownloadPreferences }
         return listOf(
             prefs.requestDelay(),
             prefs.requestJitter(),
@@ -82,8 +83,9 @@ object SettingsNovelDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val novelDownloadPreferences = remember { Injekt.get<NovelDownloadPreferences>() }
-        val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
+        val context = LocalContext.current
+        val novelDownloadPreferences = remember { context.appGraph.novelDownloadPreferences }
+        val downloadPreferences = remember { context.appGraph.downloadPreferences }
 
         // Dialog state for per-extension overrides
         var showOverridesDialog by remember { mutableStateOf(false) }
@@ -192,7 +194,8 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     private fun getDownloadSettingsGroup(
         prefs: NovelDownloadPreferences,
     ): Preference.PreferenceGroup {
-        val downloadPreferences = Injekt.get<DownloadPreferences>()
+        val context = LocalContext.current
+        val downloadPreferences = remember { context.appGraph.downloadPreferences }
         val parallelDownloads = prefs.parallelNovelDownloads().collectAsState().value
         val compressionLevel = prefs.zipCompressionLevel().collectAsState().value
         val epubCompressionLevel = downloadPreferences.epubCompressionLevel.collectAsState().value
@@ -382,8 +385,15 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         onAddNew: () -> Unit,
         onEdit: (SourceOverride) -> Unit,
     ) {
-        val sourceManager = remember { Injekt.get<SourceManager>() }
-        val rows = remember(prefs.sourceOverrides().collectAsState().value) {
+        val context = LocalContext.current
+        val sourceManager = remember { context.appGraph.sourceManager }
+        val sourceOverrides by prefs.sourceOverrides().collectAsState()
+        // SourceManager lookups suspend until extensions are loaded, so rows and the source
+        // names they show are resolved together off the composition.
+        val rowsState by produceState(
+            initialValue = emptyList<OverrideRow>() to emptyMap<Long, Source>(),
+            sourceOverrides,
+        ) {
             val savedOverrides = prefs.getAllSourceOverrides()
             val savedSourceIds = savedOverrides.map { it.sourceId }.toSet()
 
@@ -396,17 +406,20 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                 .filter { it.isNovelSource() && it is RateLimited && it.id !in savedSourceIds }
                 .map { source -> SourceOverride(sourceId = source.id, enabled = true) }
 
-            (
-                savedOverrides.map { OverrideRow(it, isSaved = true) } +
-                    unconfiguredRateLimited.map { OverrideRow(it, isSaved = false) }
-                )
-                .sortedWith(
-                    compareBy(String.CASE_INSENSITIVE_ORDER) { row ->
-                        sourceManager.get(row.override.sourceId)?.nameWithTypeTag()
-                            ?: "zzz_${row.override.sourceId}"
-                    },
-                )
+            val allRows = savedOverrides.map { OverrideRow(it, isSaved = true) } +
+                unconfiguredRateLimited.map { OverrideRow(it, isSaved = false) }
+            val sourcesById = allRows
+                .mapNotNull { row -> sourceManager.get(row.override.sourceId) }
+                .associateBy { it.id }
+
+            value = allRows.sortedWith(
+                compareBy(String.CASE_INSENSITIVE_ORDER) { row ->
+                    sourcesById[row.override.sourceId]?.nameWithTypeTag()
+                        ?: "zzz_${row.override.sourceId}"
+                },
+            ) to sourcesById
         }
+        val (rows, sourcesById) = rowsState
 
         AlertDialog(
             onDismissRequest = onDismissRequest,
@@ -432,7 +445,7 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                         ) {
                             items(rows, key = { it.override.sourceId }) { row ->
                                 val override = row.override
-                                val source = sourceManager.get(override.sourceId)
+                                val source = sourcesById[override.sourceId]
                                 val sourceName = source?.nameWithTypeTag() ?: "Unknown (#${override.sourceId})"
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -514,12 +527,13 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         onDismissRequest: () -> Unit,
         onSaved: () -> Unit,
     ) {
-        val sourceManager = remember { Injekt.get<SourceManager>() }
-        val novelSources = remember {
+        val context = LocalContext.current
+        val sourceManager = remember { context.appGraph.sourceManager }
+        val novelSources by produceState(initialValue = emptyList<CatalogueSource>()) {
             val all = sourceManager.getAll().filterIsInstance<CatalogueSource>().filter { it.isNovelSource() }
             val enabled = all.filterUserEnabled()
             val existingSource = existing?.let { override -> all.find { it.id == override.sourceId } }
-            (if (existingSource != null && existingSource !in enabled) enabled + existingSource else enabled)
+            value = (if (existingSource != null && existingSource !in enabled) enabled + existingSource else enabled)
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.nameWithTypeTag() })
         }
 

@@ -92,7 +92,7 @@ fun novelExtensionsTab(
                 },
                 onOpenExtension = {
                     when (it) {
-                        is Extension.Installed -> navigator.push(ExtensionDetailsScreen(it.pkgName))
+                        is Extension.Loaded -> navigator.push(ExtensionDetailsScreen(it.pkgName))
                         is Extension.JsPlugin -> {
                             // Navigate to source preferences for JS plugins
                             it.sources.firstOrNull()?.let { source ->
@@ -108,7 +108,7 @@ fun novelExtensionsTab(
                 onUninstallExtension = { extensionsViewModel.uninstallExtension(it) },
                 onUpdateExtension = {
                     when (it) {
-                        is Extension.Installed -> extensionsViewModel.updateExtension(it)
+                        is Extension.Loaded -> extensionsViewModel.updateExtension(it)
                         is Extension.JsPlugin -> extensionsViewModel.installJsPlugin(it)
                         else -> {}
                     }

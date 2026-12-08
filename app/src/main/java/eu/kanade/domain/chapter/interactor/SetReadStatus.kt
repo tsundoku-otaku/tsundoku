@@ -1,5 +1,6 @@
 package eu.kanade.domain.chapter.interactor
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.download.interactor.DeleteDownload
 import eu.kanade.tachiyomi.data.track.source.SourceTrackerDispatcher
 import logcat.LogPriority
@@ -14,9 +15,8 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationLocator
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
 class SetReadStatus(
     private val downloadPreferences: DownloadPreferences,
     private val deleteDownload: DeleteDownload,
@@ -24,9 +24,8 @@ class SetReadStatus(
     private val chapterRepository: ChapterRepository,
     private val translatedChapterRepository: TranslatedChapterRepository,
     private val sourceManager: SourceManager,
+    private val sourceTrackerDispatcher: SourceTrackerDispatcher,
 ) {
-
-    private val sourceTrackerDispatcher: SourceTrackerDispatcher by lazy { Injekt.get() }
 
     private val mapper = { chapter: Chapter, read: Boolean ->
         ChapterUpdate(

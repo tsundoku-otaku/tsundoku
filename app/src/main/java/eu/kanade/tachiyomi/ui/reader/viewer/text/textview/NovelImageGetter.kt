@@ -152,7 +152,7 @@ internal class CoilImageGetter(
     }
 
     private val refererUrl: String? by lazy {
-        when (val source = activity.viewModel.getSource()) {
+        when (val source = activity.viewModel.source) {
             is JsSource -> source.baseUrl.takeIf { it.isNotBlank() }?.let { "$it/" }
             is HttpSource -> "${source.baseUrl.trimEnd('/')}/"
             else -> null

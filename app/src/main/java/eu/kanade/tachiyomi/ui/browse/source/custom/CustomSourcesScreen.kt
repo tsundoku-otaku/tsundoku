@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,10 +67,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.source.custom.CustomNovelSource
@@ -82,13 +83,11 @@ import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 
 /**
@@ -101,7 +100,7 @@ class CustomSourcesScreen : Screen {
     override fun Content() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = viewModel<CustomSourcesViewModel>()
+        val screenModel = metroViewModel<CustomSourcesViewModel>()
         val sources by screenModel.customSources.collectAsState(initial = emptyList())
         val scope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
@@ -875,7 +874,7 @@ class CustomSourceTestScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = viewModel<CustomSourcesViewModel>()
+        val screenModel = metroViewModel<CustomSourcesViewModel>()
         val scope = rememberCoroutineScope()
 
         var testResult by remember { mutableStateOf<SourceTestResult?>(null) }
@@ -1022,7 +1021,7 @@ class CustomSourceEditorScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = viewModel<CustomSourcesViewModel>()
+        val screenModel = metroViewModel<CustomSourcesViewModel>()
         val scope = rememberCoroutineScope()
 
         // Load existing config or create blank
@@ -1041,23 +1040,16 @@ class CustomSourceEditorScreen(
         }
         var showBaseSourcePicker by remember { mutableStateOf(false) }
 
-        // Resolve language from base source when available
-        val baseLang = remember(selectedBasedOnSourceId) {
-            selectedBasedOnSourceId?.let { id ->
-                (Injekt.get<SourceManager>().get(id))?.lang
-            }
+        val sourceManager = LocalContext.current.appGraph.sourceManager
+        val selectedBaseSource by produceState<eu.kanade.tachiyomi.source.Source?>(null, selectedBasedOnSourceId) {
+            value = selectedBasedOnSourceId?.let { sourceManager.get(it) }
         }
 
         // State for form fields
         var name by remember { mutableStateOf(initialConfig?.name ?: "") }
         var baseUrl by remember { mutableStateOf(initialConfig?.baseUrl ?: "https://") }
-        var language by remember {
-            // For new sources based on a base extension, inherit the base source's language
-            val isNew = sourceId == null
-            mutableStateOf(
-                if (isNew && baseLang != null) baseLang else initialConfig?.language ?: "en",
-            )
-        }
+        // For new sources based on a base extension, the base source's language is applied below
+        var language by remember { mutableStateOf(initialConfig?.language ?: "en") }
         var popularUrl by remember { mutableStateOf(initialConfig?.popularUrl ?: "") }
         var latestUrl by remember { mutableStateOf(initialConfig?.latestUrl ?: "") }
         var searchUrl by remember { mutableStateOf(initialConfig?.searchUrl ?: "") }
@@ -1065,9 +1057,20 @@ class CustomSourceEditorScreen(
         var reverseChapters by remember { mutableStateOf(initialConfig?.reverseChapters ?: false) }
         var postSearch by remember { mutableStateOf(initialConfig?.postSearch ?: false) }
         var isNovel by remember {
-            val baseIsNovel = basedOnIsNovel ?: initialConfig?.basedOnSourceId
-                ?.let { Injekt.get<SourceManager>().get(it)?.isNovelSource() }
-            mutableStateOf(baseIsNovel ?: initialConfig?.isNovel ?: true)
+            mutableStateOf(basedOnIsNovel ?: initialConfig?.isNovel ?: true)
+        }
+        // Source lookups suspend until extensions load, so the base source's language and type
+        // are applied once it resolves instead of in the initial state.
+        LaunchedEffect(Unit) {
+            val initialBaseId = basedOnSourceId ?: initialConfig?.basedOnSourceId
+            if (sourceId == null && initialBaseId != null) {
+                sourceManager.get(initialBaseId)?.lang?.let { language = it }
+            }
+            if (basedOnIsNovel == null) {
+                initialConfig?.basedOnSourceId
+                    ?.let { sourceManager.get(it)?.isNovelSource() }
+                    ?.let { isNovel = it }
+            }
         }
 
         // Which sections this source has — drives which selector inputs are shown. Inferred from an
@@ -1335,10 +1338,8 @@ class CustomSourceEditorScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = selectedBasedOnSourceId?.let { id ->
-                                Injekt.get<SourceManager>().get(id)?.let { source ->
-                                    "${source.name} (${source.lang})"
-                                }
+                            text = selectedBaseSource?.let { source ->
+                                "${source.name} (${source.lang})"
                             } ?: stringResource(TDMR.strings.custom_source_not_based),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2469,9 +2470,10 @@ private fun BaseSourcePickerDialog(
     onDismiss: () -> Unit,
     onPick: (sourceName: String, sourceId: Long, baseUrl: String, lang: String, isNovel: Boolean) -> Unit,
 ) {
-    val extensionManager: ExtensionManager = remember { Injekt.get() }
-    val jsPluginManager: JsPluginManager = remember { Injekt.get() }
-    val installedExtensions by extensionManager.installedExtensionsFlow.collectAsState()
+    val context = LocalContext.current
+    val extensionManager: ExtensionManager = remember { context.appGraph.extensionManager }
+    val jsPluginManager: JsPluginManager = remember { context.appGraph.jsPluginManager }
+    val installedExtensions by extensionManager.loadedExtensionsFlow.collectAsState(initial = emptyList())
     val jsSources by jsPluginManager.jsSources.collectAsState()
 
     data class SourceEntry(

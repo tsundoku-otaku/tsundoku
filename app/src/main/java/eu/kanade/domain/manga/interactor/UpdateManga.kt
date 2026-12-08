@@ -1,5 +1,6 @@
 package eu.kanade.domain.manga.interactor
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -23,20 +24,20 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.time.Instant
 import java.time.ZonedDateTime
 import kotlin.time.Clock
 
+@Inject
 class UpdateManga(
     private val mangaRepository: MangaRepository,
     private val fetchInterval: FetchInterval,
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
+    private val getLibraryManga: GetLibraryManga,
+    private val getManga: GetManga,
+    private val sourceTrackerDispatcher: SourceTrackerDispatcher,
+    private val translationPreferences: TranslationPreferences,
+    private val engineManager: TranslationEngineManager,
 ) {
-
-    private val sourceTrackerDispatcher: SourceTrackerDispatcher by lazy { Injekt.get() }
-    private val getManga: GetManga by lazy { Injekt.get() }
 
     private suspend fun notifySourceTrackerFavorite(mangaId: Long, favorite: Boolean) {
         try {
@@ -77,9 +78,9 @@ class UpdateManga(
         localManga: Manga,
         remoteManga: SManga,
         manualFetch: Boolean,
-        coverCache: CoverCache = Injekt.get(),
-        libraryPreferences: LibraryPreferences = Injekt.get(),
-        downloadManager: DownloadManager = Injekt.get(),
+        coverCache: CoverCache,
+        libraryPreferences: LibraryPreferences,
+        downloadManager: DownloadManager,
         onLibraryCacheUpdate: ((Long, (Manga) -> Manga) -> Unit)? = null,
     ): Boolean {
         val remoteTitle = try {
@@ -321,9 +322,6 @@ class UpdateManga(
         sourceLanguage: String = "auto",
         targetLanguage: String = "en",
     ): Boolean {
-        val translationPreferences: TranslationPreferences = Injekt.get()
-        val engineManager: TranslationEngineManager = Injekt.get()
-
         if (!translationPreferences.translationEnabled().get()) {
             return false
         }
