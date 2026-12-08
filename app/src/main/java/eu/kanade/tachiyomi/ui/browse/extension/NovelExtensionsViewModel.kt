@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
 import android.app.Application
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.interactor.GetExtensionsByType
@@ -16,6 +17,7 @@ import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -28,7 +30,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
@@ -43,7 +44,10 @@ class NovelExtensionsViewModel(
     private val extensionManager: ExtensionManager = Injekt.get(),
     private val jsPluginManager: JsPluginManager = Injekt.get(),
     private val getExtensions: GetExtensionsByType = Injekt.get(),
-) : StateViewModel<ExtensionScreenState>(ExtensionScreenState()) {
+) : ViewModel() {
+
+    val state: StateFlow<ExtensionScreenState>
+        field = MutableStateFlow<ExtensionScreenState>(ExtensionScreenState())
 
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
 
@@ -213,7 +217,7 @@ class NovelExtensionsViewModel(
                 } to updatesCount
             }
                 .collectLatest { (items, updates) ->
-                    mutableState.update { state ->
+                    state.update { state ->
                         state.copy(
                             isLoading = false,
                             items = items,
@@ -226,12 +230,12 @@ class NovelExtensionsViewModel(
         viewModelScope.launchIO { findAvailableExtensions() }
 
         basePreferences.extensionInstaller.changes()
-            .onEach { mutableState.update { state -> state.copy(installer = it) } }
+            .onEach { state.update { state -> state.copy(installer = it) } }
             .launchIn(viewModelScope)
     }
 
     fun search(query: String?) {
-        mutableState.update {
+        state.update {
             it.copy(searchQuery = query)
         }
     }
@@ -324,7 +328,7 @@ class NovelExtensionsViewModel(
 
     fun findAvailableExtensions() {
         viewModelScope.launchIO {
-            mutableState.update { it.copy(isRefreshing = true) }
+            state.update { it.copy(isRefreshing = true) }
 
             extensionManager.findAvailableExtensions()
             jsPluginManager.refreshAvailablePlugins(forceRefresh = true)
@@ -332,7 +336,7 @@ class NovelExtensionsViewModel(
             // Fake slower refresh so it doesn't seem like it's not doing anything
             delay(1.seconds)
 
-            mutableState.update { it.copy(isRefreshing = false) }
+            state.update { it.copy(isRefreshing = false) }
         }
     }
 

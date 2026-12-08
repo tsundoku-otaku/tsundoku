@@ -44,7 +44,8 @@ class PreferenceBackupCreatorTest {
     @Test
     fun `every credential looking translation key is a secret`() {
         val sensitive = Regex("(^|_)(key|url|headers?|token|secret|password|auth|template)(_|$)")
-        val leaked = translationKeys().filter { sensitive.containsMatchIn(it) }.toSet() - TranslationPreferences.SECRET_KEYS
+        val leaked =
+            translationKeys().filter { sensitive.containsMatchIn(it) }.toSet() - TranslationPreferences.SECRET_KEYS
 
         assertEquals(emptySet<String>(), leaked)
     }

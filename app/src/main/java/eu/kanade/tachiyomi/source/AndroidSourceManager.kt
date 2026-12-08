@@ -58,6 +58,9 @@ class AndroidSourceManager(
 
     init {
         scope.launch {
+            // Upstream #3788: publish the map only once extensions finished loading off the main thread.
+            extensionManager.isInitialized.first { it }
+
             combine(
                 extensionManager.installedExtensionsFlow,
                 customSourceManager.customSources,

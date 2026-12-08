@@ -34,7 +34,11 @@ class SetMangaCategories(
      * Set categories for multiple manga at once.
      * @param skipRefresh If true, skip the library refresh. Useful for batch operations.
      */
-    suspend fun await(mangaIds: List<Long>, categoryIds: List<Long>, skipRefresh: Boolean = false) = writeLock.withLock {
+    suspend fun await(
+        mangaIds: List<Long>,
+        categoryIds: List<Long>,
+        skipRefresh: Boolean = false,
+    ) = writeLock.withLock {
         try {
             mangaRepository.setMangasCategories(mangaIds, categoryIds)
             if (!skipRefresh) {
@@ -53,7 +57,11 @@ class SetMangaCategories(
      * @param skipRefresh If true, skip the library refresh. Useful for batch operations
      *                    where the caller will handle refresh at the end.
      */
-    suspend fun add(mangaIds: List<Long>, categoryIds: List<Long>, skipRefresh: Boolean = false): Boolean = writeLock.withLock {
+    suspend fun add(
+        mangaIds: List<Long>,
+        categoryIds: List<Long>,
+        skipRefresh: Boolean = false,
+    ): Boolean = writeLock.withLock {
         try {
             mangaRepository.addMangasCategories(mangaIds, categoryIds)
             if (!skipRefresh) {
@@ -75,7 +83,11 @@ class SetMangaCategories(
      * @param skipRefresh If true, skip the library refresh. Useful for batch operations
      *                    where the caller will handle refresh at the end.
      */
-    suspend fun remove(mangaIds: List<Long>, categoryIds: List<Long>, skipRefresh: Boolean = false): Boolean = writeLock.withLock {
+    suspend fun remove(
+        mangaIds: List<Long>,
+        categoryIds: List<Long>,
+        skipRefresh: Boolean = false,
+    ): Boolean = writeLock.withLock {
         try {
             mangaRepository.removeMangasCategories(mangaIds, categoryIds)
             if (!skipRefresh) {

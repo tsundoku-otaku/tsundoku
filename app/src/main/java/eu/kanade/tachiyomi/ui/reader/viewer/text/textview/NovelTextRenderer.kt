@@ -250,7 +250,12 @@ internal class NovelTextRenderer(
 
         // <source> is void; Html.fromHtml corrupts the rest of the document without one.
         private val DECODABLE_IMAGE_TYPES = setOf(
-            "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/bmp",
+            "image/jpeg",
+            "image/jpg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "image/bmp",
         )
 
         private fun org.jsoup.nodes.Element.isDecodableSource(): Boolean {

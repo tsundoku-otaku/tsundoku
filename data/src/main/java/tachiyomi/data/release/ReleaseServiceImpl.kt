@@ -17,8 +17,8 @@ class ReleaseServiceImpl(
 ) : ReleaseService {
 
     override suspend fun latest(arguments: GetApplicationRelease.Arguments): Release? {
-        // GitHub's release API isn't a novel/manga source - exempt it same as the sibling
-        // AppUpdateDownloadJob (which downloads the APK this check points to).
+        // GitHub's release API isn't a novel/manga source - exempt it same as the APK
+        // download in NewUpdateScreenModel.
         val release = with(json) {
             networkService.client.rateLimitExempt()
                 .newCall(GET("https://api.github.com/repos/${arguments.repository}/releases/latest"))

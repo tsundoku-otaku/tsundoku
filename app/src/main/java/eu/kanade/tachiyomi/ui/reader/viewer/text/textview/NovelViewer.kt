@@ -1987,7 +1987,13 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         } ?: point?.let { (x, y) -> loadedChapters.firstNotNullOfOrNull { locateText(it, y, x) } }
         val target = pointTarget?.first ?: loadedChapters.getOrNull(currentChapterIndex) ?: loadedChapters.firstOrNull()
         val offset = pointTarget?.second ?: target?.let { locateText(it, scrollView.scrollY, null)?.second }
-        startReadingAt(target, offset, point, alignToSentence = alignToSentence ?: (pointTarget != null), fromViewport = true)
+        startReadingAt(
+            target,
+            offset,
+            point,
+            alignToSentence = alignToSentence ?: (pointTarget != null),
+            fromViewport = true,
+        )
     }
 
     private fun startReadingAt(
@@ -2003,7 +2009,12 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val narrationTarget = target ?: currentNarrationTarget()
         clearPendingTtsInit()
         val deferred = awaitNarrationLookup(narrationTarget) {
-            val current = target?.let { old -> loadedChapters.firstOrNull { it.chapter.chapter.id == old.chapter.chapter.id } }
+            val current = target?.let { old ->
+                loadedChapters.firstOrNull {
+                    it.chapter.chapter.id ==
+                        old.chapter.chapter.id
+                }
+            }
             when {
                 target != null && current !== target -> Unit
                 fromViewport && offset == null ->
@@ -2019,7 +2030,8 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val pendingId = narrationTarget?.chapter?.chapter?.id
             if ((offset != null || fromViewport) && pendingId != null && narrationTarget.isTextSet == false) {
                 cancelNarrationHandoff()
-                pendingNarrationOffset = PendingNarrationStart(pendingId, offset, point, ttsStartGeneration, pauseGeneration)
+                pendingNarrationOffset =
+                    PendingNarrationStart(pendingId, offset, point, ttsStartGeneration, pauseGeneration)
                 return
             }
             startNarration(narrationTarget, offset)
@@ -2753,7 +2765,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
         pendingNarrationOffset?.takeIf { it.chapterId == loaded.chapter.chapter.id }?.let { pending ->
             pendingNarrationOffset = null
-            if (pending.generation != ttsStartGeneration || pending.pauses != pauseGeneration || !useNarration(loaded)) {
+            if (pending.generation != ttsStartGeneration || pending.pauses != pauseGeneration ||
+                !useNarration(loaded)
+            ) {
                 return@let
             }
             val offset = pending.offset

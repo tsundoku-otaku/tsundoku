@@ -572,7 +572,10 @@ class MassImportTokenizeLineTest {
         assertEquals(false, MassImport.storedUrlMatches("https://example.com/serial/book", "https://example.com/book"))
         assertEquals(true, MassImport.storedUrlMatches("https://example.com/book/", "https://example.com/book"))
         assertEquals(true, MassImport.storedUrlMatches("https://example.com/serial/book", "/book"))
-        assertEquals(false, MassImport.storedUrlMatches("/serial/book", "https://example.com/book", absoluteRequest = true))
+        assertEquals(
+            false,
+            MassImport.storedUrlMatches("/serial/book", "https://example.com/book", absoluteRequest = true),
+        )
         assertEquals(true, MassImport.storedUrlMatches("/serial/book", "book", absoluteRequest = true))
     }
 }

@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.history
 
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.manga.interactor.UpdateManga
@@ -12,16 +13,21 @@ import eu.kanade.tachiyomi.util.lang.toLocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.WhileSubscribed
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.launchIO
@@ -44,6 +50,7 @@ import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import kotlin.time.Duration.Companion.seconds
 
 enum class HistoryFilter { ALL, MANGA, NOVELS }
 
@@ -61,45 +68,60 @@ class HistoryViewModel(
     private val updateManga: UpdateManga = Injekt.get(),
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
     private val sourceManager: SourceManager = Injekt.get(),
-) : StateViewModel<HistoryViewModel.State>(
-    State(groupByNovel = Injekt.get<LibraryPreferences>().historyGroupByNovel.get()),
-) {
+) : ViewModel() {
 
     private val _events: Channel<Event> = Channel(Channel.UNLIMITED)
     val events: Flow<Event> = _events.receiveAsFlow()
 
     data class ObserveParams(
-        val query: String?,
-        val filter: HistoryFilter,
-        val groupByNovel: Boolean,
-        val limit: Long,
+        val query: String? = null,
+        val filter: HistoryFilter = HistoryFilter.ALL,
+        val groupByNovel: Boolean = true,
+        val limit: Long = HISTORY_PAGE_SIZE,
     )
 
-    init {
-        viewModelScope.launch {
-            state.map { ObserveParams(it.searchQuery, it.filter, it.groupByNovel, it.limit) }
+    private val params = MutableStateFlow(
+        ObserveParams(groupByNovel = libraryPreferences.historyGroupByNovel.get()),
+    )
+
+    private val dialog = MutableStateFlow<Dialog?>(null)
+
+    private val history = params
+        .flatMapLatest { params ->
+            val historyFlow = if (params.groupByNovel) {
+                getHistory.subscribeGrouped(params.query ?: "", params.limit)
+            } else {
+                getHistory.subscribe(params.query ?: "", params.limit)
+            }
+            historyFlow
                 .distinctUntilChanged()
-                .flatMapLatest { params ->
-                    val historyFlow = if (params.groupByNovel) {
-                        getHistory.subscribeGrouped(params.query ?: "", params.limit)
-                    } else {
-                        getHistory.subscribe(params.query ?: "", params.limit)
-                    }
-                    historyFlow
-                        .distinctUntilChanged()
-                        .catch { error ->
-                            logcat(LogPriority.ERROR, error)
-                            _events.send(Event.InternalError)
-                        }
-                        .map { histories ->
-                            val filtered = histories.filterBy(params.filter)
-                            filtered.toHistoryUiModels()
-                        }
-                        .flowOn(Dispatchers.IO)
+                .catch { error ->
+                    logcat(LogPriority.ERROR, error)
+                    _events.send(Event.InternalError)
                 }
-                .collect { newList -> mutableState.update { it.copy(list = newList) } }
+                .map { histories ->
+                    val filtered = histories.filterBy(params.filter)
+                    filtered.toHistoryUiModels()
+                }
+                .flowOn(Dispatchers.IO)
         }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), null)
+
+    val state: StateFlow<State> = combine(params, history, dialog) { params, history, dialog ->
+        State(
+            searchQuery = params.query,
+            limit = params.limit,
+            list = history,
+            filter = params.filter,
+            groupByNovel = params.groupByNovel,
+            dialog = dialog,
+        )
     }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5.seconds),
+            State(groupByNovel = params.value.groupByNovel),
+        )
 
     private fun List<HistoryWithRelations>.filterBy(filter: HistoryFilter): List<HistoryWithRelations> {
         return filter { history ->
@@ -161,31 +183,31 @@ class HistoryViewModel(
     }
 
     fun updateSearchQuery(query: String?) {
-        mutableState.update { it.copy(searchQuery = query, limit = HISTORY_PAGE_SIZE) }
+        params.update { it.copy(query = query, limit = HISTORY_PAGE_SIZE) }
     }
 
     fun setFilter(filter: HistoryFilter) {
-        mutableState.update { it.copy(filter = filter, limit = HISTORY_PAGE_SIZE) }
+        params.update { it.copy(filter = filter, limit = HISTORY_PAGE_SIZE) }
     }
 
     fun syncFilterWithHideManga(hideMangaUi: Boolean) {
         if (!hideMangaUi) return
-        mutableState.update { state ->
-            if (state.filter == HistoryFilter.ALL) {
-                state
+        params.update { params ->
+            if (params.filter == HistoryFilter.ALL) {
+                params
             } else {
-                state.copy(filter = HistoryFilter.ALL, limit = HISTORY_PAGE_SIZE)
+                params.copy(filter = HistoryFilter.ALL, limit = HISTORY_PAGE_SIZE)
             }
         }
     }
 
     fun setGroupByNovel(groupByNovel: Boolean) {
-        mutableState.update { it.copy(groupByNovel = groupByNovel, limit = HISTORY_PAGE_SIZE) }
+        params.update { it.copy(groupByNovel = groupByNovel, limit = HISTORY_PAGE_SIZE) }
         libraryPreferences.historyGroupByNovel.set(groupByNovel)
     }
 
     fun setDialog(dialog: Dialog?) {
-        mutableState.update { it.copy(dialog = dialog) }
+        this.dialog.update { dialog }
     }
 
     /**
@@ -228,7 +250,7 @@ class HistoryViewModel(
 
             val duplicates = getDuplicateLibraryManga(manga)
             if (duplicates.isNotEmpty()) {
-                mutableState.update { it.copy(dialog = Dialog.DuplicateManga(manga, duplicates)) }
+                dialog.update { Dialog.DuplicateManga(manga, duplicates) }
                 return@launchIO
             }
 
@@ -268,28 +290,24 @@ class HistoryViewModel(
     }
 
     fun showMigrateDialog(target: Manga, current: Manga) {
-        mutableState.update { currentState ->
-            currentState.copy(dialog = Dialog.Migrate(target = target, current = current))
-        }
+        dialog.update { Dialog.Migrate(target = target, current = current) }
     }
 
     fun showChangeCategoryDialog(manga: Manga) {
         viewModelScope.launch {
             val categories = getCategories()
             val selection = getMangaCategoryIds(manga)
-            mutableState.update { currentState ->
-                currentState.copy(
-                    dialog = Dialog.ChangeCategory(
-                        manga = manga,
-                        initialSelection = categories.mapAsCheckboxState { it.id in selection },
-                    ),
+            dialog.update {
+                Dialog.ChangeCategory(
+                    manga = manga,
+                    initialSelection = categories.mapAsCheckboxState { it.id in selection },
                 )
             }
         }
     }
 
     fun loadNextPage() {
-        mutableState.update { it.copy(limit = it.limit + HISTORY_PAGE_SIZE) }
+        params.update { it.copy(limit = it.limit + HISTORY_PAGE_SIZE) }
     }
 
     @Immutable

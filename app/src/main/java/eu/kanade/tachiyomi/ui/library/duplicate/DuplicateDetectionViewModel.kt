@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.library.duplicate
 
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.domain.source.service.SourcePreferences
@@ -16,13 +17,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
@@ -59,7 +61,10 @@ class DuplicateDetectionViewModel(
     private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
     private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
     private val setMangaCategories: SetMangaCategories = Injekt.get(),
-) : StateViewModel<DuplicateDetectionViewModel.State>(State()) {
+) : ViewModel() {
+
+    val state: StateFlow<DuplicateDetectionViewModel.State>
+        field = MutableStateFlow<DuplicateDetectionViewModel.State>(State())
 
     private val pinnedSourceIds: Set<Long> by lazy {
         sourcePreferences.pinnedSources.get().mapNotNull { it.toLongOrNull() }.toSet()
@@ -473,7 +478,7 @@ class DuplicateDetectionViewModel(
         val previous = loadJob
         previous?.cancel()
         // Set before the coroutine starts so a second request sees the load in flight.
-        mutableState.update {
+        state.update {
             it.copy(
                 isLoading = true,
                 hasStartedAnalysis = true,
@@ -487,7 +492,7 @@ class DuplicateDetectionViewModel(
 
             fun publishIfCurrent(transform: (State) -> State): Boolean = synchronized(loadLock) {
                 if (generation != loadGeneration) return false
-                mutableState.update(transform)
+                state.update(transform)
                 true
             }
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
@@ -889,7 +894,7 @@ class DuplicateDetectionViewModel(
     private val pendingBulkActions = AtomicInteger(0)
 
     private inline fun updateState(transform: (State) -> State) {
-        mutableState.update { old ->
+        state.update { old ->
             transform(old).also { new ->
                 if (pendingBulkActions.get() > 0 && new.selection !== old.selection) {
                     touchedDuringBulk += (old.selection - new.selection) + (new.selection - old.selection)
@@ -908,7 +913,7 @@ class DuplicateDetectionViewModel(
         try {
             return bulkActionMutex.withLock {
                 val (result, done) = block(ids)
-                mutableState.update { it.copy(selection = it.selection - (done - touchedDuringBulk)) }
+                state.update { it.copy(selection = it.selection - (done - touchedDuringBulk)) }
                 result
             }
         } finally {

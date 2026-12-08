@@ -13,13 +13,13 @@ import eu.kanade.presentation.reader.settings.applyScrollbarMode
 import eu.kanade.tachiyomi.ui.reader.setting.NovelReaderLimits
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.VOLUME_KEYS_SCROLL_AMOUNT_RANGE
-import tachiyomi.core.common.preference.Preference as PreferenceData
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.core.common.preference.Preference as PreferenceData
 
 object SettingsNovelReaderScreen : SearchableSettings {
 
@@ -477,7 +477,8 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     Preference.PreferenceItem.SwitchPreference(
                         preference = readerPreferences.novelPagedMode,
                         title = "Paged mode (WebView only, experimental)",
-                        subtitle = "Swipe/tap turns a page instead of scrolling; chapter changes only past the first/last page",
+                        subtitle = "Swipe/tap turns a page instead of scrolling; " +
+                            "chapter changes only past the first/last page",
                     ),
                 )
                 if (pagedModeEnabled) {

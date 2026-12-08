@@ -64,7 +64,9 @@ internal class DownloadPageLoader(
 
     private suspend fun getPagesFromArchive(file: UniFile): List<ReaderPage> {
         val entryNames = file.archiveReader(context).use { reader ->
-            reader.useEntries { entries -> entries.filter { it.isFile }.map { it.name.substringAfterLast('/') }.toSet() }
+            reader.useEntries { entries ->
+                entries.filter { it.isFile }.map { it.name.substringAfterLast('/') }.toSet()
+            }
         }
         val loader = ArchivePageLoader(file.archiveReader(context)).also { archivePageLoader = it }
         return loader.getPages().onEach { page ->

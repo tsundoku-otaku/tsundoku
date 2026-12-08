@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
@@ -45,7 +46,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import logcat.logcat
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.launchIO
@@ -93,7 +93,10 @@ class BrowseSourceViewModel(
     private val manageFilterPresets: ManageFilterPresets = Injekt.get(),
     private val translationEngineManager: TranslationEngineManager = Injekt.get(),
     private val translationPreferences: TranslationPreferences = Injekt.get(),
-) : StateViewModel<BrowseSourceViewModel.State>(State(Listing.valueOf(listingQuery))) {
+) : ViewModel() {
+
+    val state: StateFlow<BrowseSourceViewModel.State>
+        field = MutableStateFlow<BrowseSourceViewModel.State>(State(Listing.valueOf(listingQuery)))
 
     companion object {
         val SOURCE_ID_KEY = CreationExtras.Key<Long>()
@@ -204,7 +207,7 @@ class BrowseSourceViewModel(
                 }
             }
 
-            mutableState.update {
+            state.update {
                 var query: String? = null
                 var listing = it.listing
 
@@ -302,7 +305,7 @@ class BrowseSourceViewModel(
 
         // Reset pendingFilters to the potentially preset-applied filters; a loaded preset's
         // search text goes with the rest of it, and so does search text an applied preset set
-        mutableState.update {
+        state.update {
             val previous = it.pendingPreset
             val previousToolbarQuery = if (previous != null) previous.previousToolbarQuery else it.toolbarQuery
             if (it.searchesAppliedPresetQuery) {
@@ -330,7 +333,7 @@ class BrowseSourceViewModel(
         // Reset initial page to 1 when listing changes (e.g., switching between Popular, Latest, Search)
         _initialPage.value = 1L
         _targetEndPage.value = null
-        mutableState.update {
+        state.update {
             it.copy(listing = listing, toolbarQuery = null, pendingPreset = null, appliedPresetQuery = null)
         }
     }
@@ -342,7 +345,7 @@ class BrowseSourceViewModel(
         }
 
         // Update only pendingFilters - this doesn't trigger search
-        mutableState.update {
+        state.update {
             it.copy(pendingFilters = filters)
         }
     }
@@ -357,7 +360,7 @@ class BrowseSourceViewModel(
         val freshFilters = source.getFilterList()
         ManageFilterPresets.applyPresetState(freshFilters, ManageFilterPresets.serializeFilters(state.value.filters))
 
-        mutableState.update {
+        state.update {
             it.copy(
                 pendingFilters = freshFilters, // Use fresh filters with copied state
                 dialog = Dialog.Filter,
@@ -379,7 +382,7 @@ class BrowseSourceViewModel(
         _initialPage.value = 1L
         _targetEndPage.value = null
 
-        mutableState.update {
+        state.update {
             it.copy(
                 listing = input.copy(
                     query = newQuery,
@@ -399,11 +402,11 @@ class BrowseSourceViewModel(
         val preset = state.value.pendingPreset
         val query = preset?.query ?: "".takeIf { preset?.dropsQuery == true }
         search(query = query, filters = state.value.pendingFilters)
-        if (preset != null) mutableState.update { it.copy(appliedPresetQuery = preset.query) }
+        if (preset != null) state.update { it.copy(appliedPresetQuery = preset.query) }
     }
 
     fun dismissFilterDialog() {
-        mutableState.update {
+        state.update {
             val preset = it.pendingPreset ?: return@update it.copy(dialog = null)
             it.copy(
                 dialog = null,
@@ -447,7 +450,7 @@ class BrowseSourceViewModel(
         _initialPage.value = 1L
         _targetEndPage.value = null
 
-        mutableState.update {
+        state.update {
             val listing = if (genreExists) {
                 Listing.Search(query = null, filters = defaultFilters)
             } else {
@@ -637,7 +640,7 @@ class BrowseSourceViewModel(
             val filters = source.getFilterList()
             ManageFilterPresets.applyPresetState(filters, preset.filterState)
             // Update pendingFilters directly and open filter dialog
-            mutableState.update {
+            state.update {
                 // Loading another preset on top keeps what was there before the first one
                 val previous = it.pendingPreset
                 // An empty toolbar before the first preset is a saved state too, not a missing one
@@ -689,11 +692,11 @@ class BrowseSourceViewModel(
 
     fun setDialog(dialog: Dialog?) {
         logcat(LogPriority.DEBUG) { "setDialog: $dialog" }
-        mutableState.update { it.copy(dialog = dialog) }
+        state.update { it.copy(dialog = dialog) }
     }
 
     fun setToolbarQuery(query: String?) {
-        mutableState.update { it.copy(toolbarQuery = query, pendingPreset = null) }
+        state.update { it.copy(toolbarQuery = query, pendingPreset = null) }
     }
 
     sealed class Listing(open val query: String?, open val filters: FilterList) {
@@ -735,7 +738,7 @@ class BrowseSourceViewModel(
     fun toggleTranslateTitles() {
         val newState = !state.value.translateTitles
         logcat(LogPriority.DEBUG) { "toggleTranslateTitles: $newState" }
-        mutableState.update { it.copy(translateTitles = newState) }
+        state.update { it.copy(translateTitles = newState) }
 
         if (newState) {
             // Start translating titles when enabled
@@ -761,11 +764,11 @@ class BrowseSourceViewModel(
                 logcat { "Translation enabled: engine=${engine.name}, target=$targetLang" }
 
                 // Clear stale translations so items get re-translated with current settings
-                mutableState.update { it.copy(translatedTitles = emptyMap()) }
+                state.update { it.copy(translatedTitles = emptyMap()) }
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR) { "Failed to initialize translation: ${e.message}" }
                 // Disable translate titles if engine init fails
-                mutableState.update { it.copy(translateTitles = false) }
+                state.update { it.copy(translateTitles = false) }
             }
         }
     }
@@ -816,7 +819,7 @@ class BrowseSourceViewModel(
                                         manga.id to result.translatedTexts.getOrNull(index).orEmpty()
                                     }.toMap()
 
-                                    mutableState.update { state ->
+                                    state.update { state ->
                                         state.copy(
                                             translatedTitles = state.translatedTitles + newTranslations,
                                         )
@@ -868,11 +871,11 @@ class BrowseSourceViewModel(
 
     // Mass Import / Selection Mode
     fun toggleSelectionMode() {
-        mutableState.update { it.copy(selectionMode = !it.selectionMode, selection = emptySet()) }
+        state.update { it.copy(selectionMode = !it.selectionMode, selection = emptySet()) }
     }
 
     fun toggleSelection(manga: Manga) {
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.toMutableSet()
             if (manga in newSelection) {
                 newSelection.remove(manga)
@@ -884,7 +887,7 @@ class BrowseSourceViewModel(
     }
 
     fun selectAll(mangaList: List<Manga>) {
-        mutableState.update { state ->
+        state.update { state ->
             // For local novel source include all items (favorites too, for delete/refresh operations).
             val candidates = if (source is LocalNovelSource) mangaList else mangaList.filter { !it.favorite }
             state.copy(selection = state.selection + candidates)
@@ -892,11 +895,11 @@ class BrowseSourceViewModel(
     }
 
     fun clearSelection() {
-        mutableState.update { it.copy(selection = emptySet()) }
+        state.update { it.copy(selection = emptySet()) }
     }
 
     fun openMassImportDialog() {
-        mutableState.update { it.copy(selection = emptySet(), selectionMode = false) }
+        state.update { it.copy(selection = emptySet(), selectionMode = false) }
         setDialog(null)
     }
 
@@ -977,7 +980,7 @@ class BrowseSourceViewModel(
                 }
             }
             // Clear selection and exit selection mode
-            mutableState.update { it.copy(selection = emptySet(), selectionMode = false) }
+            state.update { it.copy(selection = emptySet(), selectionMode = false) }
             setDialog(null)
         }
     }

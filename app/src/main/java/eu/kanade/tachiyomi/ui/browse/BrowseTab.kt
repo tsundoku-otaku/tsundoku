@@ -6,10 +6,10 @@ import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
@@ -73,10 +73,10 @@ data object BrowseTab : Tab {
 
         // Hoisted for extensions tab's search bar
         val extensionsViewModel = viewModel<ExtensionsViewModel>()
-        val extensionsState by extensionsViewModel.state.collectAsState()
+        val extensionsSearchQuery by extensionsViewModel.searchQuery.collectAsStateWithLifecycle()
 
         val novelExtensionsViewModel = viewModel<NovelExtensionsViewModel>()
-        val novelExtensionsState by novelExtensionsViewModel.state.collectAsState()
+        val novelExtensionsState by novelExtensionsViewModel.state.collectAsStateWithLifecycle()
 
         val tabs = if (hideMangaBrowseTabs) {
             listOf(
@@ -106,7 +106,7 @@ data object BrowseTab : Tab {
             state = state,
             searchQuery = when (state.currentPage) {
                 novelExtensionsTabIndex -> novelExtensionsState.searchQuery
-                mangaExtensionsTabIndex -> extensionsState.searchQuery
+                mangaExtensionsTabIndex -> extensionsSearchQuery
                 else -> null
             },
             onChangeSearchQuery = { query ->

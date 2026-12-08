@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastMap
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
@@ -52,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -77,7 +79,6 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.core.common.utils.mutate
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.TriState
@@ -148,7 +149,10 @@ class LibraryViewModel(
     private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
     private val mangaRepository: MangaRepository = Injekt.get(),
     private val type: LibraryType = LibraryType.All,
-) : StateViewModel<LibraryViewModel.State>(State()) {
+) : ViewModel() {
+
+    val state: StateFlow<LibraryViewModel.State>
+        field = MutableStateFlow<LibraryViewModel.State>(State())
 
     val snackbarHostState: SnackbarHostState = SnackbarHostState()
 
@@ -211,7 +215,7 @@ class LibraryViewModel(
     )
 
     init {
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(activeCategoryIndex = libraryPreferences.lastUsedCategory.get())
         }
 
@@ -227,7 +231,7 @@ class LibraryViewModel(
             libraryPreferences.showContinueReadingButton.changes(),
         ) { a, b, c -> arrayOf(a, b, c) }
             .onEach { (showCategoryTabs, showMangaCount, showMangaContinueButton) ->
-                mutableState.update { state ->
+                state.update { state ->
                     state.copy(
                         showCategoryTabs = showCategoryTabs,
                         showMangaCount = showMangaCount,
@@ -259,7 +263,7 @@ class LibraryViewModel(
         }
             .distinctUntilChanged()
             .onEach {
-                mutableState.update { state ->
+                state.update { state ->
                     state.copy(hasActiveFilters = it)
                 }
             }
@@ -318,7 +322,7 @@ class LibraryViewModel(
                 filteredData.copy(favorites = searchedFavorites)
             }
                 .collectLatest { libraryData ->
-                    mutableState.update { state ->
+                    state.update { state ->
                         state.copy(libraryData = libraryData)
                     }
                 }
@@ -330,7 +334,7 @@ class LibraryViewModel(
                 .map { it.libraryData }
                 .distinctUntilChanged()
                 .onEach {
-                    mutableState.update { state ->
+                    state.update { state ->
                         if (state.isLoading) state else state.copy(isQueryRunning = true)
                     }
                 }
@@ -340,7 +344,7 @@ class LibraryViewModel(
                         .applySort(itemCache, data.tracksMap, data.loggedInTrackerIds)
                 }
                 .collectLatest {
-                    mutableState.update { state ->
+                    state.update { state ->
                         state.copy(
                             isLoading = false,
                             isQueryRunning = false,
@@ -548,7 +552,7 @@ class LibraryViewModel(
                 )
             }
                 .collectLatest { paged ->
-                    mutableState.update { state ->
+                    state.update { state ->
                         state.copy(
                             isLoading = false,
                             isQueryRunning = false,
@@ -571,7 +575,7 @@ class LibraryViewModel(
                 .collectLatest { plans ->
                     // Counts the loaded in-memory list gave stay while their plan is unchanged; the pager may
                     // keep serving that list without loading it again.
-                    mutableState.update { state ->
+                    state.update { state ->
                         val kept = state.pagedCounts.filterKeys { id ->
                             val plan = state.pagedPlans[id]
                             plan != null && !plan.hasExactCount && fallbackCountKeys[id] == plan.key
@@ -604,7 +608,7 @@ class LibraryViewModel(
 
         viewModelScope.launchIO {
             getLibraryMangaPaged.buildingIndexes().collect { building ->
-                mutableState.update { it.copy(pagedBuildingIndexes = building) }
+                state.update { it.copy(pagedBuildingIndexes = building) }
             }
         }
 
@@ -612,7 +616,7 @@ class LibraryViewModel(
             combine(getLibraryDisplayPreferencesFlow(), downloadCache.changes) { prefs, _ -> prefs }
                 .collect { prefs ->
                     pagedDisplayPreferences = prefs
-                    mutableState.update { it.copy(pagedBadgeVersion = it.pagedBadgeVersion + 1) }
+                    state.update { it.copy(pagedBadgeVersion = it.pagedBadgeVersion + 1) }
                 }
         }
     }
@@ -625,14 +629,14 @@ class LibraryViewModel(
         // A count that lands after its plan changed is dropped, not shown for the new plan.
         for (plan in exact) {
             val count = getLibraryMangaPaged.awaitCount(plan.categoryId, plan.isNovel, plan.spec)
-            mutableState.update {
+            state.update {
                 if (it.pagedPlans[plan.categoryId]?.key != plan.key) return@update it
                 it.copy(pagedCounts = it.pagedCounts + (plan.categoryId to count))
             }
         }
         if (wholeSpec != null) {
             val whole = getLibraryMangaPaged.awaitCount(LibraryPageSpec.ALL_CATEGORIES, pagedTypeIsNovel(), wholeSpec)
-            mutableState.update {
+            state.update {
                 if (it.pagedPlans != plans) return@update it
                 it.copy(pagedWholeCount = whole)
             }
@@ -715,7 +719,7 @@ class LibraryViewModel(
                 val loadNumber = if (publishCount) pagerLoads.incrementAndGet() else 0
                 load().also { result ->
                     if (publishCount) {
-                        mutableState.update { state ->
+                        state.update { state ->
                             if (state.pagedPlans[category.id]?.key != key || loadNumber != pagerLoads.get()) {
                                 return@update state
                             }
@@ -1540,7 +1544,7 @@ class LibraryViewModel(
      * Show confirmation dialog for marking mangas read/unread.
      */
     fun showMarkReadConfirmation(read: Boolean) {
-        mutableState.update {
+        state.update {
             it.copy(dialog = Dialog.MarkReadConfirmation(read))
         }
     }
@@ -1637,7 +1641,7 @@ class LibraryViewModel(
     }
 
     fun openCategoryActionsDialog(category: Category) {
-        mutableState.update { it.copy(dialog = Dialog.CategoryAction(category)) }
+        state.update { it.copy(dialog = Dialog.CategoryAction(category)) }
     }
 
     /**
@@ -1808,7 +1812,7 @@ class LibraryViewModel(
         text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     fun showSettingsDialog() {
-        mutableState.update { it.copy(dialog = Dialog.SettingsSheet) }
+        state.update { it.copy(dialog = Dialog.SettingsSheet) }
     }
 
     private var lastSelectionCategory: Long? = null
@@ -1817,13 +1821,13 @@ class LibraryViewModel(
     fun clearSelection() {
         selectAllJob?.cancel()
         lastSelectionCategory = null
-        mutableState.update { it.copy(selection = setOf(), pagedSelection = emptyMap()) }
+        state.update { it.copy(selection = setOf(), pagedSelection = emptyMap()) }
     }
 
     fun toggleSelection(category: Category, manga: LibraryManga) {
         // A select-all still loading would otherwise add this entry back when it lands.
         selectAllJob?.cancel()
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.mutate { set ->
                 if (!set.remove(manga.id)) set.add(manga.id)
             }
@@ -1850,7 +1854,7 @@ class LibraryViewModel(
             selectRangeFromPlan(category, plan, anchor, manga)
             return
         }
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.mutate { list ->
                 val lastSelected = list.lastOrNull()
                 if (lastSelectionCategory != category.id) {
@@ -1898,7 +1902,7 @@ class LibraryViewModel(
             val from = ids.indexOf(anchor)
             val to = ids.indexOf(manga.id)
             val job = coroutineContext[Job]
-            mutableState.update { state ->
+            state.update { state ->
                 if (job?.isActive == false) return@update state
                 val newSelection = state.selection.mutate { set ->
                     if (from < 0 || to < 0) {
@@ -1936,7 +1940,7 @@ class LibraryViewModel(
             return
         }
         if (removed.isEmpty()) return
-        mutableState.update {
+        state.update {
             it.copy(selection = it.selection - removed, pagedSelection = it.pagedSelection - removed)
         }
     }
@@ -1950,7 +1954,7 @@ class LibraryViewModel(
             // A selection change made while this loaded cancels it; the check here covers one made
             // after the load returned.
             val job = coroutineContext[Job]
-            mutableState.update { state ->
+            state.update { state ->
                 if (job?.isActive == false) return@update state
                 val newSelection = state.selection.mutate { set ->
                     if (invert) {
@@ -1977,7 +1981,7 @@ class LibraryViewModel(
             return
         }
         lastSelectionCategory = null
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.mutate { list ->
                 state.getItemsForCategoryId(state.activeCategory?.id).map { it.id }.let(list::addAll)
             }
@@ -1992,7 +1996,7 @@ class LibraryViewModel(
             return
         }
         lastSelectionCategory = null
-        mutableState.update { state ->
+        state.update { state ->
             val newSelection = state.selection.mutate { list ->
                 val itemIds = state.getItemsForCategoryId(state.activeCategory?.id).fastMap { it.id }
                 val (toRemove, toAdd) = itemIds.partition { it in list }
@@ -2056,21 +2060,21 @@ class LibraryViewModel(
 
     fun search(query: String?) {
         // Update toolbar display, don't trigger filtering
-        mutableState.update { it.copy(toolbarQuery = query) }
+        state.update { it.copy(toolbarQuery = query) }
     }
 
     fun commitSearch(query: String) {
         // Commit the search, triggering filtering
-        mutableState.update { it.copy(searchQuery = query.ifBlank { null }, isQueryRunning = true) }
+        state.update { it.copy(searchQuery = query.ifBlank { null }, isQueryRunning = true) }
     }
 
     fun clearSearch() {
         // Clear both toolbar and committed search
-        mutableState.update { it.copy(toolbarQuery = null, searchQuery = null, isQueryRunning = true) }
+        state.update { it.copy(toolbarQuery = null, searchQuery = null, isQueryRunning = true) }
     }
 
     fun updateActiveCategoryIndex(index: Int) {
-        val newIndex = mutableState.updateAndGet { state ->
+        val newIndex = state.updateAndGet { state ->
             state.copy(activeCategoryIndex = index)
         }
             .coercedActiveCategoryIndex
@@ -2089,24 +2093,24 @@ class LibraryViewModel(
             val perManga = mangaList.map { manga -> getCategories.await(manga.id).mapTo(HashSet()) { it.id } }
             val preselected = categories.toCommonCheckboxState({ it.id }, perManga)
 
-            mutableState.update { it.copy(dialog = Dialog.ChangeCategory(mangaList, preselected)) }
+            state.update { it.copy(dialog = Dialog.ChangeCategory(mangaList, preselected)) }
         }
     }
 
     fun openDeleteMangaDialog() {
-        mutableState.update { it.copy(dialog = Dialog.DeleteManga(state.value.selectedManga)) }
+        state.update { it.copy(dialog = Dialog.DeleteManga(state.value.selectedManga)) }
     }
 
     fun openUpdateSelectedDialog() {
-        mutableState.update { it.copy(dialog = Dialog.UpdateSelected(state.value.selectedManga)) }
+        state.update { it.copy(dialog = Dialog.UpdateSelected(state.value.selectedManga)) }
     }
 
     fun closeDialog() {
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     fun openMassImportDialog() {
-        mutableState.update { it.copy(dialog = Dialog.MassImport) }
+        state.update { it.copy(dialog = Dialog.MassImport) }
     }
 
     fun openExportEpubDialog() {
@@ -2121,7 +2125,7 @@ class LibraryViewModel(
             }
             return
         }
-        mutableState.update { it.copy(dialog = Dialog.ExportEpub(selectedNovels)) }
+        state.update { it.copy(dialog = Dialog.ExportEpub(selectedNovels)) }
     }
 
     @Suppress("ktlint:standard:max-line-length")

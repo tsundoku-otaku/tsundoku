@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.util.fastFilter
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
@@ -21,6 +22,7 @@ import eu.kanade.tachiyomi.util.lang.toLocalDate
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -37,7 +39,6 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
@@ -114,9 +115,12 @@ class UpdatesViewModel(
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
     private val updatesPreferences: UpdatesPreferences = Injekt.get(),
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
-) : StateViewModel<UpdatesViewModel.State>(
-    State(groupByNovel = Injekt.get<LibraryPreferences>().updatesGroupByNovel.get()),
-) {
+) : ViewModel() {
+
+    val state: StateFlow<UpdatesViewModel.State>
+        field = MutableStateFlow<UpdatesViewModel.State>(
+            State(groupByNovel = Injekt.get<LibraryPreferences>().updatesGroupByNovel.get()),
+        )
 
     companion object {
         private const val GROUPED_NOVEL_TARGET = 30
@@ -193,12 +197,12 @@ class UpdatesViewModel(
                             updateItems.groupBy { it.update.mangaId }.size < GROUPED_NOVEL_TARGET
 
                     if (shouldPrefetchForGroupedView) {
-                        mutableState.update { it.copy(isLoadingMore = true) }
+                        state.update { it.copy(isLoadingMore = true) }
                         currentLimit.value += GetUpdates.PAGE_SIZE
                         return@collectLatest
                     }
 
-                    mutableState.update {
+                    state.update {
                         it.copy(
                             isLoading = false,
                             isLoadingMore = false,
@@ -223,11 +227,17 @@ class UpdatesViewModel(
                     prefs.filterStarted,
                     prefs.filterBookmarked,
                 )
-                    .any { it != TriState.DISABLED }
+                    .any { it != TriState.DISABLED } ||
+                    prefs.filterExcludedScanlators ||
+                    listOf(
+                        prefs.filterIncludedCategories,
+                        prefs.filterExcludedCategories,
+                    )
+                        .any { it.isNotEmpty() }
             }
             .distinctUntilChanged()
             .onEach {
-                mutableState.update { state ->
+                state.update { state ->
                     state.copy(hasActiveFilters = it)
                 }
             }
@@ -304,7 +314,7 @@ class UpdatesViewModel(
      * @param download download object containing progress.
      */
     private fun updateDownloadState(download: Download) {
-        mutableState.update { state ->
+        state.update { state ->
             val modifiedIndex = state.items.indexOfFirst { it.update.chapterId == download.chapterId }
             if (modifiedIndex < 0) return@update state
             val newItems = state.items.toMutableList()
@@ -446,7 +456,7 @@ class UpdatesViewModel(
         selected: Boolean,
         fromLongPress: Boolean = false,
     ) {
-        mutableState.update { state ->
+        state.update { state ->
             val newItems = state.items.toMutableList().apply {
                 val selectedIndex = indexOfFirst { it.update.chapterId == item.update.chapterId }
                 if (selectedIndex < 0) return@apply
@@ -505,7 +515,7 @@ class UpdatesViewModel(
     }
 
     fun toggleAllSelection(selected: Boolean) {
-        mutableState.update { state ->
+        state.update { state ->
             val newItems = state.items.map {
                 selectedChapterIds.addOrRemove(it.update.chapterId, selected)
                 it.copy(selected = selected)
@@ -518,7 +528,7 @@ class UpdatesViewModel(
     }
 
     fun invertSelection() {
-        mutableState.update { state ->
+        state.update { state ->
             val newItems = state.items.map {
                 selectedChapterIds.addOrRemove(it.update.chapterId, !it.selected)
                 it.copy(selected = !it.selected)
@@ -530,7 +540,7 @@ class UpdatesViewModel(
     }
 
     fun setDialog(dialog: Dialog?) {
-        mutableState.update { it.copy(dialog = dialog) }
+        state.update { it.copy(dialog = dialog) }
     }
 
     fun resetNewUpdatesCount() {
@@ -539,7 +549,7 @@ class UpdatesViewModel(
 
     fun toggleGroupByNovel() {
         val newValue = !state.value.groupByNovel
-        mutableState.update { it.copy(groupByNovel = newValue) }
+        state.update { it.copy(groupByNovel = newValue) }
         libraryPreferences.updatesGroupByNovel.set(newValue)
     }
 
@@ -556,7 +566,7 @@ class UpdatesViewModel(
      */
     fun loadMore() {
         if (!state.value.hasMorePages || state.value.isLoadingMore) return
-        mutableState.update { it.copy(isLoadingMore = true) }
+        state.update { it.copy(isLoadingMore = true) }
         currentLimit.value += GetUpdates.PAGE_SIZE
     }
 
@@ -584,7 +594,7 @@ class UpdatesViewModel(
     }
 
     fun showFilterDialog() {
-        mutableState.update { it.copy(dialog = Dialog.FilterSheet) }
+        state.update { it.copy(dialog = Dialog.FilterSheet) }
     }
 
     @Immutable
@@ -650,8 +660,8 @@ class UpdatesViewModel(
     }
 
     fun setFilter(filter: UpdatesFilter) {
-        mutableState.update { it.copy(filter = filter) }
-        mutableState.update {
+        state.update { it.copy(filter = filter) }
+        state.update {
             it.copy(items = latestUpdates.toUpdateItems().toList())
         }
         // Reset pagination when filter changes
@@ -661,8 +671,8 @@ class UpdatesViewModel(
     fun syncFilterWithHideManga(hideMangaUi: Boolean) {
         if (!hideMangaUi || state.value.filter == UpdatesFilter.ALL) return
 
-        mutableState.update { it.copy(filter = UpdatesFilter.ALL) }
-        mutableState.update {
+        state.update { it.copy(filter = UpdatesFilter.ALL) }
+        state.update {
             it.copy(items = latestUpdates.toUpdateItems().toList())
         }
         currentLimit.value = GetUpdates.PAGE_SIZE

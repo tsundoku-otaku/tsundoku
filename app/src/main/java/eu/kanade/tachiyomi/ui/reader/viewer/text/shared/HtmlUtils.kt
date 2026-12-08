@@ -444,7 +444,13 @@ object HtmlUtils {
             var depth = 0
             while (i < value.length) {
                 val c = value[i]
-                if (c == '(') depth++ else if (c == ')' && depth > 0) depth-- else if (c == ',' && depth == 0) break
+                if (c == '(') {
+                    depth++
+                } else if (c == ')' && depth > 0) {
+                    depth--
+                } else if (c == ',' && depth == 0) {
+                    break
+                }
                 i++
             }
             val descriptor = value.substring(descriptorStart, i).trim { it.isHtmlSpace() }.ifEmpty { null }

@@ -17,7 +17,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.WhileSubscribed
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -33,6 +34,7 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 data class NovelDownloadItem(
     val mangaId: Long,
@@ -85,11 +87,24 @@ class DownloadQueueViewModel(
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(emptyList<DownloadHeaderItem>())
-    val state = _state.asStateFlow()
+    // Manga groups: structural changes only. Per-row status/progress is driven by the
+    // RecyclerView via getDownloadStatusFlow()/getDownloadProgressFlow().
+    val state: StateFlow<List<DownloadHeaderItem>> = downloadManager.queueState
+        .map { downloads ->
+            downloads.filterNot { it.source.isNovelSource() }
+                .groupBy { it.source.id }
+                .map { (sourceId, group) ->
+                    val source = group.first().source
+                    DownloadHeaderItem(sourceId, source.name, group.size).apply {
+                        addSubItems(0, group.map { DownloadItem(it, this) })
+                    }
+                }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), emptyList())
 
-    private val _novelState = MutableStateFlow(emptyList<NovelDownloadItem>())
-    val novelState = _novelState.asStateFlow()
+    val novelState: StateFlow<List<NovelDownloadItem>>
+        field = MutableStateFlow(emptyList<NovelDownloadItem>())
 
     // Track the initial total for each manga to show accurate progress
     private val initialTotals = mutableMapOf<Long, Int>()
@@ -182,24 +197,6 @@ class DownloadQueueViewModel(
     }
 
     init {
-        // Manga groups: structural changes only. Per-row status/progress is driven by the
-        // RecyclerView via getDownloadStatusFlow()/getDownloadProgressFlow().
-        viewModelScope.launch {
-            downloadManager.queueState
-                .map { downloads ->
-                    downloads.filterNot { it.source.isNovelSource() }
-                        .groupBy { it.source.id }
-                        .map { (sourceId, group) ->
-                            val source = group.first().source
-                            DownloadHeaderItem(sourceId, source.name, group.size).apply {
-                                addSubItems(0, group.map { DownloadItem(it, this) })
-                            }
-                        }
-                }
-                .flowOn(Dispatchers.Default)
-                .collect { mangaItems -> _state.update { mangaItems } }
-        }
-
         // Novel groups: this is a Compose list, so it must also re-emit on per-download status
         // changes (e.g. -> ERROR, -> DOWNLOADED); queueState alone only changes on add/remove.
         viewModelScope.launch {
@@ -237,7 +234,7 @@ class DownloadQueueViewModel(
                 }
                 .debounce(80.milliseconds)
                 .flowOn(Dispatchers.Default)
-                .collect { novelItems -> _novelState.update { novelItems } }
+                .collect { novelItems -> novelState.update { novelItems } }
         }
     }
 
@@ -250,7 +247,7 @@ class DownloadQueueViewModel(
     }
 
     val isDownloaderRunning = downloadManager.isDownloaderRunning
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), false)
 
     fun getDownloadStatusFlow() = downloadManager.statusFlow()
     fun getDownloadProgressFlow() = downloadManager.progressFlow()

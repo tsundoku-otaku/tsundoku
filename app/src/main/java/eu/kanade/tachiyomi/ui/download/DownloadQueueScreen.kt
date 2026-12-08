@@ -40,7 +40,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.updatePadding
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.recyclerview.widget.LinearLayoutManager
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -101,16 +101,16 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val viewModel = viewModel<DownloadQueueViewModel>()
-        val mangaList by viewModel.state.collectAsState()
-        val novelList by viewModel.novelState.collectAsState()
-        val pausedGroups by viewModel.pausedNovelMangaIds.collectAsState()
-        val titleMaxLines by viewModel.titleMaxLines.collectAsState()
+        val mangaList by viewModel.state.collectAsStateWithLifecycle()
+        val novelList by viewModel.novelState.collectAsStateWithLifecycle()
+        val pausedGroups by viewModel.pausedNovelMangaIds.collectAsStateWithLifecycle()
+        val titleMaxLines by viewModel.titleMaxLines.collectAsStateWithLifecycle()
 
         val translationService = remember { Injekt.get<TranslationService>() }
-        val translationProgress by translationService.progressState.collectAsState()
-        val translationPaused by translationService.isPaused.collectAsState()
-        val translationQueue by translationService.queueState.collectAsState()
-        val currentTranslatingChapterId by translationService.currentTranslatingChapterId.collectAsState()
+        val translationProgress by translationService.progressState.collectAsStateWithLifecycle()
+        val translationPaused by translationService.isPaused.collectAsStateWithLifecycle()
+        val translationQueue by translationService.queueState.collectAsStateWithLifecycle()
+        val currentTranslatingChapterId by translationService.currentTranslatingChapterId.collectAsStateWithLifecycle()
 
         var selectedTab by remember { mutableStateOf(initialTab.coerceIn(0, 2)) }
         var filterMode by remember { mutableStateOf(DownloadQueueFilter.All) }
@@ -479,7 +479,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                 )
             },
             floatingActionButton = {
-                val isRunning by viewModel.isDownloaderRunning.collectAsState()
+                val isRunning by viewModel.isDownloaderRunning.collectAsStateWithLifecycle()
                 SmallExtendedFloatingActionButton(
                     text = {
                         val id = if (isRunning) {

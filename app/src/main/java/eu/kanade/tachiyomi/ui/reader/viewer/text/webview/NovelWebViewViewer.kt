@@ -1175,7 +1175,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
     // endregion
 
-
     private fun loadNextChapterForTts(_anchorChapterIndex: Int = ttsController.ttsPlaybackChapterIndex) {
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): Auto-loading next chapter ts=${System.currentTimeMillis()} ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex} ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
@@ -1629,7 +1628,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 } finally {
                     // The reload leaves only this chapter queued
                     if (keepPausedTtsOnReload) {
-                        ttsController.shiftPlaybackChapterIndex(ttsController.ttsPlaybackChapterIndex - currentChapterIndex)
+                        ttsController.shiftPlaybackChapterIndex(
+                            ttsController.ttsPlaybackChapterIndex - currentChapterIndex,
+                        )
                     }
                     keepPausedTtsOnReload = false
                 }
@@ -2692,19 +2693,21 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         narrationAppendJob = scope.launch {
             val nextLoaded = loadedChapters.indexOfFirst { it.chapter.id == endedId }
                 .let { it >= 0 && it + 1 < loadedChapters.size }
-            if (!nextLoaded) withTimeoutOrNull(30_000L) {
-                appendJob?.join()
-                if (stopGeneration == ttsStopGeneration && loadedChapters.lastOrNull()?.chapter?.id == endedId &&
-                    !isLoadingNext
-                ) {
-                    isLoadingNext = true
-                    narrationOwnsLoadingLatch = true
-                    try {
-                        appendNextChapterIfAvailable()
-                    } finally {
-                        narrationOwnsLoadingLatch = false
-                        isLoadingNext = false
-                        setJsLoadingNext()
+            if (!nextLoaded) {
+                withTimeoutOrNull(30_000L) {
+                    appendJob?.join()
+                    if (stopGeneration == ttsStopGeneration && loadedChapters.lastOrNull()?.chapter?.id == endedId &&
+                        !isLoadingNext
+                    ) {
+                        isLoadingNext = true
+                        narrationOwnsLoadingLatch = true
+                        try {
+                            appendNextChapterIfAvailable()
+                        } finally {
+                            narrationOwnsLoadingLatch = false
+                            isLoadingNext = false
+                            setJsLoadingNext()
+                        }
                     }
                 }
             }
@@ -4044,7 +4047,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     } else {
                         (event.x - pagedDragStartX) / viewWidthPx.toFloat()
                     }
-                    evaluateJavascriptSafe("if (window.${JS_PAGED_DRAG_RELEASE}) window.${JS_PAGED_DRAG_RELEASE}($fraction);")
+                    evaluateJavascriptSafe(
+                        "if (window.${JS_PAGED_DRAG_RELEASE}) window.${JS_PAGED_DRAG_RELEASE}($fraction);",
+                    )
                 }
                 pagedDragDetermined = false
                 pagedDragActive = false
@@ -4532,7 +4537,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         } else {
             null
         }
-        val paragraph = if (narration.sessionActive) null else spokenParagraph ?: ttsController.getParagraphProgress().first
+        val paragraph = if (narration.sessionActive) {
+            null
+        } else {
+            spokenParagraph
+                ?: ttsController.getParagraphProgress().first
+        }
         val bound = narration.boundChapterId
         val boundId = bound ?: "null"
         when {
@@ -4548,7 +4558,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 }
             }
             !narration.useNarration && fragmentId != null -> {
-                evaluateJavascriptSafe("($FRAGMENT_TO_PARAGRAPH_JS)(${JSONObject.quote(fragmentId)}, $boundId);") { raw ->
+                evaluateJavascriptSafe(
+                    "($FRAGMENT_TO_PARAGRAPH_JS)(${JSONObject.quote(fragmentId)}, $boundId);",
+                ) { raw ->
                     if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
                     stopTts()
                     readFromPoint(null, null, raw.trim('"').toIntOrNull())
@@ -4684,7 +4696,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
         requestedTtsParagraph = paragraphIndex
         val extraction = TTS_TEXT_EXTRACTION_JS.trim().removeSuffix(";")
-        val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)}), text: $extraction });"
+        val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(
+            0,
+        )}), text: $extraction });"
         evaluateJavascriptSafe(script) { raw ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
             requestedTtsParagraph = null

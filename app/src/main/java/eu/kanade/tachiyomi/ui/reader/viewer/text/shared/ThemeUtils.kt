@@ -80,7 +80,10 @@ object ThemeUtils {
     internal fun colorToCss(color: Int): String {
         val alpha = (color ushr 24) and 0xFF
         if (alpha == 0xFF) return colorToHex(color)
-        return "rgba(${(color shr 16) and 0xFF},${(color shr 8) and 0xFF},${color and 0xFF},${"%.3f".format(java.util.Locale.ROOT, alpha / 255.0)})"
+        return "rgba(${(color shr 16) and 0xFF},${(color shr 8) and 0xFF},${color and 0xFF},${"%.3f".format(
+            java.util.Locale.ROOT,
+            alpha / 255.0,
+        )})"
     }
 
     fun getThemeColors(activity: Activity, preferences: ReaderPreferences, theme: String): Pair<Int, Int> {
