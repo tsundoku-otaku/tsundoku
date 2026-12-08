@@ -360,15 +360,15 @@ object ThemeUtils {
                 "mdSysColorSurfaceVariant": "$mdHexColorSurfaceVariant",
                 "mdSysColorOnSurfaceVariant": "$mdHexColorOnSurfaceVariant",
                 "mdSysColorOutline": "$mdHexColorOutline",
-                "tsundokuReaderBackground": "$readerBgHex",
-                "tsundokuReaderText": "$readerTextHex",
-                "tsundokuAppBackground": "$appHexColorBackground",
-                "tsundokuAppOnBackground": "$appHexColorOnBackground",
-                "tsundokuAppSurface": "$appHexColorSurface",
-                "tsundokuAppOnSurface": "$appHexColorOnSurface",
-                "tsundokuAppSurfaceVariant": "$appHexColorSurfaceVariant",
-                "tsundokuAppOnSurfaceVariant": "$appHexColorOnSurfaceVariant",
-                "tsundokuAppOutline": "$appHexColorOutline"
+                "tdReaderBackground": "$readerBgHex",
+                "tdReaderText": "$readerTextHex",
+                "tdAppBackground": "$appHexColorBackground",
+                "tdAppOnBackground": "$appHexColorOnBackground",
+                "tdAppSurface": "$appHexColorSurface",
+                "tdAppOnSurface": "$appHexColorOnSurface",
+                "tdAppSurfaceVariant": "$appHexColorSurfaceVariant",
+                "tdAppOnSurfaceVariant": "$appHexColorOnSurfaceVariant",
+                "tdAppOutline": "$appHexColorOutline"
             }
         """.trimIndent()
 

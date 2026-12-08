@@ -460,8 +460,8 @@ internal class WebViewNarration(
     private companion object {
         const val DEFAULT_ACTIVE_CLASS = "-epub-media-overlay-active"
         const val PLAYBACK_CLASS_ON_JS =
-            "function(r, c) { if (!r.classList.contains(c)) { r.classList.add(c); r.dataset.tsundokuNarrationClass = '1'; } }"
+            "function(r, c) { if (!r.classList.contains(c)) { r.classList.add(c); r.dataset.tdNarrationClass = '1'; } }"
         const val PLAYBACK_CLASS_OFF_JS =
-            "function(r, c) { if (r.dataset.tsundokuNarrationClass) { r.classList.remove(c); delete r.dataset.tsundokuNarrationClass; } }"
+            "function(r, c) { if (r.dataset.tdNarrationClass) { r.classList.remove(c); delete r.dataset.tdNarrationClass; } }"
     }
 }
