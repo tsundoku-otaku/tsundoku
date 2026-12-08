@@ -168,7 +168,7 @@ fun NovelReaderAppBars(
 
     isEditing: Boolean = false,
     onToggleEdit: () -> Unit = {},
-    isWebView: Boolean = true,
+    supportsEditMode: Boolean = true,
     onQuotes: () -> Unit,
     onFind: () -> Unit = {},
 
@@ -326,7 +326,7 @@ fun NovelReaderAppBars(
                         onToggleTtsControls = onToggleTtsControls,
                         onLongPressTts = onLongPressTts,
                         isEditing = isEditing,
-                        isWebView = isWebView,
+                        supportsEditMode = supportsEditMode,
                         onToggleEdit = onToggleEdit,
                         onQuotes = onQuotes,
                         onFind = onFind,
@@ -458,15 +458,15 @@ private fun NovelReaderBottomBar(
     onToggleTtsControls: () -> Unit,
     onLongPressTts: () -> Unit,
     isEditing: Boolean,
-    isWebView: Boolean,
+    supportsEditMode: Boolean,
     onToggleEdit: () -> Unit,
     onQuotes: () -> Unit,
     onFind: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val enabledItems = remember(items, isWebView, hideAutoScroll) {
+    val enabledItems = remember(items, supportsEditMode, hideAutoScroll) {
         items.filter {
-            it.enabled && (isWebView || it.item != BottomBarItem.EDIT) &&
+            it.enabled && (supportsEditMode || it.item != BottomBarItem.EDIT) &&
                 (!hideAutoScroll || it.item != BottomBarItem.AUTO_SCROLL)
         }
     }

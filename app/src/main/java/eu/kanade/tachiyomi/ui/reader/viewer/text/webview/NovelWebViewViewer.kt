@@ -31,7 +31,11 @@ import android.widget.FrameLayout
 import androidx.annotation.Keep
 import androidx.lifecycle.Lifecycle
 import eu.kanade.presentation.util.chapterTitleOrNumber
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -39,8 +43,8 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
-import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelConfig
+import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelReaderViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ChapterQueue
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentPipeline
@@ -90,6 +94,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_BOUNDARIES_KEY
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_OBJECT_NAME
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_PAGING_ENABLED_KEY
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_BG_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_OUTLINE_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TTS_HIGHLIGHT_STYLE_ID
@@ -108,21 +113,28 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
+import okhttp3.CookieJar
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
 import uy.kohesive.injekt.injectLazy
+import java.io.File
 import kotlin.math.ceil
 
-class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
+class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private companion object {
         const val REMEMBER_MENU_ITEM_ID = 0xBEEF // arbitrary unique ID
@@ -378,7 +390,30 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     private var attachListener: View.OnAttachStateChangeListener? = null
     private var currentPage: ReaderPage? = null
     private var currentChapters: ViewerChapters? = null
-    private val imageCache = NovelWebViewImageCache(activity.cacheDir, scope)
+    private val imageCache = NovelWebViewImageCache(
+        File(activity.cacheDir, NovelWebViewImageCache.DIR_NAME),
+        scope,
+    )
+    private val networkHelper: NetworkHelper by injectLazy()
+
+    // Images on the source's own site keep its client, rate limit and interceptors. Other hosts are
+    // exempt from source throttling, as WebView's own loads were, so they don't use up the source's budget.
+    private val sourceImageClient by lazy {
+        val base = (activity.viewModel.getSource() as? HttpSource)?.client ?: networkHelper.client
+        NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
+    }
+
+    // No cookie jar: a page fetch may omit credentials, which the intercepted request doesn't reveal.
+    // Images that need cookies get a non-2xx here and fall back to WebView's own loading. Cloudflare
+    // recovery is dropped too: its retry needs the clearance cookie, so it would only delay that fallback.
+    private val otherHostImageClient by lazy {
+        val base = networkHelper.client.rateLimitExempt().newBuilder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .apply { interceptors().removeAll { it is CloudflareInterceptor } }
+            .build()
+        NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
+    }
+    private val storage = NovelWebViewStorage.create(activity) { preferences.novelWebViewStorageEnabled.get() }
 
     private var lastSavedProgress = 0f
 
@@ -422,6 +457,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     private var isDestroyed = false
     private var isEditingMode = false
+
+    // Target of a tapped link into a chapter that is still loading, revealed once it renders. It
+    // replaces the saved-position restore, so the chapter opens at the fragment or its start.
+    private var pendingLinkAnchor: PendingLinkAnchor? = null
+
+    private data class PendingLinkAnchor(val chapterId: Long, val fragment: String?)
 
     // Debounces paged mode's next/prev bridge calls, which skip the isLoadingNext guard below.
     // Cleared once the new chapter's document commits (DocState.READY/ERROR).
@@ -515,8 +556,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     //   ERROR         error placeholder committed; body counts as ready but has no DOM to append onto
     private enum class DocState { LOADING, LOADING_REAL, READY, ERROR }
 
-    /** Emits when edit mode ends without the user leaving it, e.g. the chapter failed to load. */
-    val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val editModeEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    override val supportsEditMode: Boolean get() = true
+
+    // restoreScrollPosition() pushes the new chapter's progress as soon as its document loads.
+    override val reportsChapterProgressOnLoad: Boolean get() = true
     private var docState = DocState.LOADING
 
     // Real content or an error placeholder is committed. Error counts as ready so a failed load
@@ -774,7 +819,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * Searches [query] in the current chapter and jumps to the first match.
      * Reports the result through [ReaderActivity.onNovelFindResult].
      */
-    fun searchInChapter(query: String) {
+    override fun searchInChapter(query: String) {
         val generation = ++findRequestGeneration
         val q = query.trim()
         if (q.isEmpty()) {
@@ -789,11 +834,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun findNext() = stepFind(1, ++findRequestGeneration)
+    override fun findNext() = stepFind(1, ++findRequestGeneration)
 
-    fun findPrevious() = stepFind(-1, ++findRequestGeneration)
+    override fun findPrevious() = stepFind(-1, ++findRequestGeneration)
 
-    fun clearFind() {
+    override fun clearFind() {
         findRequestGeneration++
         val chapterId = currentPage?.chapter?.chapter?.id
         evaluateJavascriptSafe(
@@ -1346,7 +1391,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                     if (request == null || !request.isForMainFrame || !request.hasGesture()) return false
                     // Tapped links never navigate the reader away from the chapter.
                     val url = request.url
-                    if (url.scheme == "http" || url.scheme == "https") activity.openInBrowser(url)
+                    if (url.scheme == "http" || url.scheme == "https") openLink(url.toString())
                     return true
                 }
 
@@ -1356,10 +1401,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 ): android.webkit.WebResourceResponse? {
                     val url = request?.url?.toString() ?: return null
                     styler.interceptFont(url)?.let { return it }
+                    interceptStorageAsset(url)?.let { return it }
+                    if (NovelWebViewHosts.isReserved(url)) return emptyNotFound()
                     val fallbackChapterId =
                         currentPage?.chapter?.chapter?.id ?: currentChapters?.currChapter?.chapter?.id
                     val fallbackLoader = activity.viewModel.state.value.viewerChapters?.currChapter?.pageLoader
                     imageCache.intercept(url, fallbackChapterId, fallbackLoader)?.let { return it }
+                    interceptRemoteImage(url, request)?.let { return it }
                     return super.shouldInterceptRequest(view, request)
                 }
 
@@ -1394,6 +1442,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                         narrationBlocked = activity.isTranslationEnabled(),
                     )
                     restoreScrollPosition()
+                    revealPendingLinkAnchor()
                     // Nothing to restore: the position is already final.
                     if (!isRestoringScroll) resumeTtsIfPending()
                     syncShortChapterProgressIfNeeded()
@@ -1529,6 +1578,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             evaluateJs = { js -> evaluateJavascriptSafe(js, null) },
         )
         styler.applyScrollbarSettings()
+        scope.launch {
+            merge(
+                preferences.novelHideWebViewScrollbar.changes().drop(1),
+                preferences.novelShowProgressSlider.changes().drop(1),
+            ).collect { styler.applyScrollbarSettings() }
+        }
 
         val (finalBgColor, _) = getThemeColors(preferences.novelTheme.get())
         webView.setBackgroundColor(finalBgColor)
@@ -1602,11 +1657,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             isRestoringScroll = false
             return
         }
-        val jumpProgress = activity.viewModel.takeJumpProgress(page.chapter)
+        val opensAtLink = pendingLinkAnchor?.chapterId == page.chapter.chapter.id
+        val jumpProgress = if (opensAtLink) null else activity.viewModel.takeJumpProgress(page.chapter)
         val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
         val isRead = page.chapter.chapter.read
 
-        val shouldRestore = if (jumpProgress != null) {
+        val shouldRestore = if (opensAtLink) {
+            false
+        } else if (jumpProgress != null) {
             true
         } else if (!isRead) {
             savedProgress > 0 && savedProgress <= 100
@@ -1747,7 +1805,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * Persist the latest live progress immediately. The JS debounce timer can be throttled while
      * the WebView is backgrounded, so the activity's onPause calls this to avoid losing the tail.
      */
-    fun flushProgress() {
+    override fun flushProgress() {
         if (awaitingFirstScrollSample) return
         if (lastSavedProgress > 0f && NovelProgress.progressToPercent(lastSavedProgress) != lastPersistedPercent) {
             saveProgress()
@@ -1806,7 +1864,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         if (!narration.sessionActive) return
         if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             // The scroll bridge saves foreground positions; a foreground seek must not widen a later background save.
-            narration.dropSeekGrant()
+            narration.seekGrant.clear()
             return
         }
         val chapterId = narration.boundChapterId ?: return
@@ -1816,7 +1874,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         val key = chapterId to par
         if (narrationSaveInFlight == key) return
         // A deliberate seek retries its checkpoint even when an earlier save of that par was rejected.
-        if (lastSavedNarrationPar == key && !narration.hasSeekGrant(chapterId)) {
+        if (lastSavedNarrationPar == key && !narration.seekGrant.has(chapterId)) {
             narrationSaveInFlight = null
             narrationSaveSeq++
             return
@@ -1832,7 +1890,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             val ratio = unescapeJsResult(raw).toFloatOrNull() ?: return@evaluateJavascriptSafe
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@evaluateJavascriptSafe
             lastSavedNarrationPar = key
-            val allowance = if (narration.takeUserSeek(chapterId)) 100 else 10
+            val allowance = if (narration.seekGrant.take(chapterId)) 100 else 10
             activity.saveNovelProgress(page, NovelProgress.progressToPercent(ratio), allowance)
         }
     }
@@ -1921,7 +1979,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     override fun getView(): View = container
 
-    fun reloadWithTranslation() {
+    override fun reloadWithTranslation() {
         val page = currentPage ?: return
         val chapter = currentChapters?.currChapter ?: return
         val content = page.text ?: return
@@ -2382,7 +2440,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         // chapters via the toolbar (instead of tapping the inline retry banner) destroys the banner
         // DOM but leaves the flag set, permanently disabling infinite-scroll auto-append.
         nextLoadRequiresManualRetry = false
-        webView.loadDataWithBaseURL(resolveWebViewBaseUrl(chapterPath), html, "text/html", "UTF-8", null)
+        val siteBaseUrl = resolveWebViewBaseUrl(chapterPath)
+        val baseUrl = siteBaseUrl ?: NovelWebViewHosts.LOCAL_BASE_URL
+        // Local chapters sit under the app's https origin but may hold plain http images, which the
+        // default mode blocks. Remote chapters keep the default, since settings outlive one document.
+        webView.settings.mixedContentMode = if (siteBaseUrl == null) {
+            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        } else {
+            WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
     }
 
     // Memoized: the manga URL is fixed for the viewer's lifetime, and getMangaUrl() does a source
@@ -2397,6 +2464,78 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     private fun resolveWebViewBaseUrl(chapterUrl: String?): String? =
         NovelWebViewChapterMeta.resolveWebViewBaseUrl(chapterUrl, resolvedMangaUrl(), sourceBaseUrl())
+
+    private fun interceptStorageAsset(url: String): android.webkit.WebResourceResponse? {
+        val (mime, input) = storage.openAsset(url) ?: return null
+        return android.webkit.WebResourceResponse(mime, null, input).apply {
+            responseHeaders = mapOf("Access-Control-Allow-Origin" to "*")
+        }
+    }
+
+    // Proxies image requests through a disk-cached OkHttp client for sources whose images fail in WebView's own stack.
+    private fun interceptRemoteImage(
+        url: String,
+        request: android.webkit.WebResourceRequest,
+    ): android.webkit.WebResourceResponse? {
+        if (request.method?.uppercase() != "GET") return null
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        val headers = request.requestHeaders
+        val accept = headers.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value
+        if (accept?.contains("image/", ignoreCase = true) != true) return null
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+            ?: sourceBaseUrl()?.let { "${it.trimEnd('/')}/" }
+
+        val httpUrl = url.toHttpUrlOrNull() ?: return null
+        if (NovelWebViewRemoteImageClient.isPrivateHost(httpUrl.host)) return null
+
+        var response: Response? = null
+        return try {
+            val sourceHost = sourceBaseUrl()?.toHttpUrlOrNull()?.host
+            val onSourceSite = NovelWebViewRemoteImageClient.isSourceHost(httpUrl.host, sourceHost)
+            // The source's own headers (user agent, custom keys) go only to its own site.
+            val sourceHeaders = (activity.viewModel.getSource() as? HttpSource)?.headers
+                ?.takeIf { onSourceSite }
+            val call = Request.Builder().url(httpUrl)
+                .apply { sourceHeaders?.let { headers(it) } }
+                .header("Accept", accept)
+                .apply { referer?.let { header("Referer", it) } }
+                .build()
+            val client = if (onSourceSite) sourceImageClient else otherHostImageClient
+            val result = client.newCall(call).execute().also { response = it }
+            val proxied = NovelWebViewRemoteImageClient.toProxiedImage(
+                statusCode = result.code,
+                message = result.message,
+                contentType = result.header("Content-Type"),
+                headers = result.headers.names().associateWith { result.header(it).orEmpty() },
+            )
+            if (proxied == null) {
+                result.close()
+                return null
+            }
+            android.webkit.WebResourceResponse(
+                proxied.mimeType,
+                null,
+                proxied.statusCode,
+                proxied.reasonPhrase,
+                proxied.headers,
+                result.body.byteStream(),
+            )
+        } catch (e: Exception) {
+            response?.close()
+            logcat(LogPriority.DEBUG) { "NovelWebViewViewer: remote image proxy failed for $url (${e.message})" }
+            null
+        }
+    }
+
+    private fun emptyNotFound(): android.webkit.WebResourceResponse =
+        android.webkit.WebResourceResponse(
+            "text/plain",
+            null,
+            404,
+            "Not Found",
+            emptyMap(),
+            java.io.ByteArrayInputStream(ByteArray(0)),
+        )
 
     // Site url of the current source, so relative asset paths in chapter HTML resolve like a browser.
     private fun sourceBaseUrl(): String? = when (val source = activity.viewModel.getSource()) {
@@ -2463,7 +2602,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun onMenuVisibilityChanged(visible: Boolean) {
+    override fun onMenuVisibilityChanged(visible: Boolean) {
         dispatchTsundokuEvent(
             NovelWebViewChapterMeta.EVENT_MENU_VISIBILITY,
             "t.runtime.${NovelWebViewChapterMeta.TSUNDOKU_MENU_VISIBLE_KEY} = $visible; " +
@@ -2472,7 +2611,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun onChapterNavigate(direction: String) {
+    override fun onChapterNavigate(direction: String) {
         dispatchTsundokuEvent(
             NovelWebViewChapterMeta.EVENT_CHAPTER_NAVIGATE,
             "",
@@ -2499,8 +2638,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    /** Called from ReaderActivity when the menu or reader-chrome insets change. */
-    fun onReaderChromeChanged(menuVisible: Boolean, safeTopDp: Float, safeBottomDp: Float) {
+    override fun onReaderChromeChanged(menuVisible: Boolean, safeTopDp: Float, safeBottomDp: Float) {
         chromeSafeTopDp = safeTopDp
         chromeSafeBottomDp = safeBottomDp
         pushReaderChrome()
@@ -2779,14 +2917,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
             }
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (volumeKeysActive) {
-                    if (!isUp) pageScrollBy(1, 0.3)
+                    if (!isUp) pageScrollBy(1, (preferences.novelVolumeKeysScrollFraction() ?: 0.3f).toDouble())
                     return true
                 }
                 return false
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (volumeKeysActive) {
-                    if (!isUp) pageScrollBy(-1, 0.3)
+                    if (!isUp) pageScrollBy(-1, (preferences.novelVolumeKeysScrollFraction() ?: 0.3f).toDouble())
                     return true
                 }
                 return false
@@ -2818,7 +2956,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         imm?.hideSoftInputFromWindow(webView.windowToken, 0)
     }
 
-    fun toggleEditMode(isEditing: Boolean, save: Boolean = true): Boolean {
+    override fun toggleEditMode(isEditing: Boolean, save: Boolean): Boolean {
         val blockedReason = when {
             !isEditing -> null
             docState == DocState.ERROR -> TDMR.strings.error_cant_edit_error_page
@@ -2979,6 +3117,107 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
 
     override fun handleGenericMotionEvent(event: MotionEvent): Boolean = false
 
+    // Links to this novel's chapters open in the reader, other sites in the browser.
+    // Relative links in local chapters resolve under the app origin; leaving it would blank the reader.
+    private fun openLink(url: String) {
+        if (docState != DocState.READY || isEditingMode) return
+        if (activity.viewModel.state.value.isLoadingAdjacentChapter) return
+        scope.launch {
+            val chapter = activity.viewModel.findNovelChapterByLink(url)
+            if (chapter == null) {
+                if (!NovelWebViewHosts.isReserved(url)) activity.openInBrowser(url)
+                return@launch
+            }
+            val chapterId = chapter.chapter.id ?: return@launch
+            // Another tap may have started loading, or editing may have begun, while this one looked
+            // the chapter up. Loading a chapter now would drop unsaved edits without the save prompt.
+            if (docState != DocState.READY || isEditingMode ||
+                activity.viewModel.state.value.isLoadingAdjacentChapter
+            ) {
+                return@launch
+            }
+            val fragment = Uri.parse(url).fragment?.takeIf { it.isNotEmpty() }
+            if (chapterId in loadedChapterIds) {
+                activity.stopNovelTtsForManualNav()
+                // Switch first without saving, so the scroll below isn't read as moving past chapters.
+                selectLoadedChapter(chapterQueue.indexOf(chapterId), persist = false)
+                revealLinkFragment(chapterId, fragment, wait = false)
+                onChapterNavigate("link")
+                return@launch
+            }
+            val anchor = PendingLinkAnchor(chapterId, fragment)
+            pendingLinkAnchor = anchor
+            if (!activity.loadNovelChapterFromLink(chapter) && pendingLinkAnchor === anchor) pendingLinkAnchor = null
+        }
+    }
+
+    // Makes a loaded chapter the current one. [persist] false is a jump, not reading: the chapters
+    // passed are not marked read and the switch saves nothing.
+    private fun selectLoadedChapter(chapterIndex: Int, persist: Boolean) {
+        if (chapterIndex == currentChapterIndex || chapterIndex < 0) return
+        // Skip if the target has no page yet: advancing the index without currentPage
+        // would persist the new chapter's progress against the old page.
+        val newPage = loadedChapters.getOrNull(chapterIndex)?.pages?.firstOrNull() ?: return
+        val oldIndex = currentChapterIndex
+        currentChapterIndex = chapterIndex
+
+        // Moving forward marks the outgoing chapter (and any skipped) read, per-chapter
+        // progress never snaps to 100 in the DOM so onScrollProgress can't.
+        if (persist) {
+            NovelProgress.forwardChaptersToMarkRead(oldIndex, chapterIndex, loadedChapters.size)
+                .forEach { idx ->
+                    loadedChapters.getOrNull(idx)?.pages?.firstOrNull()?.let { page ->
+                        activity.saveNovelProgress(page, 100)
+                        logcat(LogPriority.DEBUG) {
+                            "NovelWebViewViewer: Marking chapter index $idx as 100% (moved forward)"
+                        }
+                    }
+                }
+        }
+
+        activity.viewModel.setNovelVisibleChapter(loadedChapters.getOrNull(chapterIndex)?.chapter)
+
+        currentPage = newPage
+        activity.onPageSelected(newPage, persistProgress = persist)
+
+        // Directional baseline so a flush before the next scroll event isn't wrong.
+        // The next onScrollUpdate replaces it with the real position. A jump lands at the start.
+        lastSavedProgress = if (!persist || chapterIndex > oldIndex) 0f else 1f
+        lastPersistedPercent = -1
+        awaitingFirstScrollSample = true
+
+        updateChapterMetaJs()
+        if (!narration.sessionActive && !narration.awaitingLookup) bindNarrationToReadingChapter()
+    }
+
+    private fun revealPendingLinkAnchor() {
+        val anchor = pendingLinkAnchor ?: return
+        pendingLinkAnchor = null
+        if (anchor.chapterId == currentPage?.chapter?.chapter?.id) {
+            revealLinkFragment(anchor.chapterId, anchor.fragment, wait = true)
+        }
+    }
+
+    // Falls back to the top of the chapter when the id is missing.
+    private fun revealLinkFragment(chapterId: Long, fragment: String?, wait: Boolean) {
+        val id = quoteForJson(chapterId.toString())
+        val fragmentJs = quoteForJson(fragment.orEmpty())
+        evaluateJavascriptSafe(
+            "(function(){ " +
+                "var c = document.querySelector('$CHAPTER_TAG_NAME[$CHAPTER_ID_ATTR=\"' + $id + '\"]'); " +
+                "if (!c) return; var f = $fragmentJs; " +
+                "var el = (f && (c.querySelector('[id=\"' + CSS.escape(f) + '\"]') || " +
+                "c.querySelector('[name=\"' + CSS.escape(f) + '\"]'))) || c; " +
+                "var t = window.$TSUNDOKU_OBJECT_NAME; var tries = 0; " +
+                "(function go() { " +
+                "var pending = t && t.runtime && t.runtime.$TSUNDOKU_PAGING_ENABLED_KEY && " +
+                "!(window.__tdPaged && window.__tdPaged.restored); " +
+                "if ($wait && pending && tries++ < 30) { setTimeout(go, 100); return; } " +
+                "if (t && t.actions && t.actions.goToElement) t.actions.goToElement(el); " +
+                "else el.scrollIntoView({ block: 'start' }); })(); })();",
+        )
+    }
+
     private fun isLinkHit(): Boolean = when (webView.hitTestResult.type) {
         WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> true
         else -> false
@@ -3074,39 +3313,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
                 // id, not index: DOM boundaries and chapterQueue briefly disagree after a prepend.
                 val id = chapterId.toLongOrNull() ?: return@runOnUiThread
                 val chapterIndex = loadedChapters.indexOfFirst { it.chapter.id == id }
-                if (chapterIndex != currentChapterIndex && chapterIndex >= 0) {
-                    // Skip if the target has no page yet: advancing the index without currentPage
-                    // would persist the new chapter's progress against the old page.
-                    val newPage = loadedChapters.getOrNull(chapterIndex)?.pages?.firstOrNull() ?: return@runOnUiThread
-                    val oldIndex = currentChapterIndex
-                    currentChapterIndex = chapterIndex
-
-                    // Moving forward marks the outgoing chapter (and any skipped) read, per-chapter
-                    // progress never snaps to 100 in the DOM so onScrollProgress can't.
-                    NovelProgress.forwardChaptersToMarkRead(oldIndex, chapterIndex, loadedChapters.size)
-                        .forEach { idx ->
-                            loadedChapters.getOrNull(idx)?.pages?.firstOrNull()?.let { page ->
-                                activity.saveNovelProgress(page, 100)
-                                logcat(LogPriority.DEBUG) {
-                                    "NovelWebViewViewer: Marking chapter index $idx as 100% (moved forward)"
-                                }
-                            }
-                        }
-
-                    activity.viewModel.setNovelVisibleChapter(loadedChapters.getOrNull(chapterIndex)?.chapter)
-
-                    currentPage = newPage
-                    activity.onPageSelected(newPage)
-
-                    // Directional baseline so a flush before the next scroll event isn't wrong.
-                    // The next onScrollUpdate replaces it with the real position.
-                    lastSavedProgress = if (chapterIndex > oldIndex) 0f else 1f
-                    lastPersistedPercent = -1
-                    awaitingFirstScrollSample = true
-
-                    updateChapterMetaJs()
-                    if (!narration.sessionActive && !narration.awaitingLookup) bindNarrationToReadingChapter()
-                }
+                selectLoadedChapter(chapterIndex, persist = true)
             }
         }
 
@@ -3321,6 +3528,35 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         fun requestSetProgress(percent: Int) {
             activity.runOnUiThread { setProgressPercent(percent) }
         }
+
+        @JavascriptInterface
+        fun storageEnabled(): Boolean = storage.enabled
+
+        @JavascriptInterface
+        fun storageGet(key: String): String? = storage.get(key)
+
+        @JavascriptInterface
+        fun storageSet(key: String, value: String): Boolean = storage.set(key, value)
+
+        @JavascriptInterface
+        fun storageRemove(key: String) = storage.remove(key)
+
+        @JavascriptInterface
+        fun storageKeys(): String = storage.keys().joinToString(",", "[", "]") { quoteForJson(it) }
+
+        @JavascriptInterface
+        fun storageSetAsset(key: String, dataUrl: String): String? = try {
+            storage.putAsset(key, dataUrl)
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN) { "NovelWebViewViewer: storageSetAsset($key) failed: ${e.message}" }
+            null
+        }
+
+        @JavascriptInterface
+        fun storageAssetUrl(key: String): String? = storage.assetUrl(key)
+
+        @JavascriptInterface
+        fun storageRemoveAsset(key: String) = storage.removeAsset(key)
     }
 
     private fun setJsLoadingNext() {
@@ -3731,7 +3967,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     /**
      * Scroll to the top of the content
      */
-    fun scrollToTop() {
+    override fun scrollToTop() {
         webView.scrollTo(0, 0)
     }
 
@@ -3759,15 +3995,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         evaluateJavascriptSafe("window.scrollBy(0, $sign(window.innerHeight * $fraction));")
     }
 
-    /** True when this viewer's page-turn calls (tap zones, volume keys, bottom-bar arrows) should
-     * turn a page instead of scrolling/changing chapter. Used by ReaderActivity to route the
-     * bottom-bar prev/next chapter arrows through the same page-turn call when active. */
-    fun isPagedModeActive(): Boolean = preferences.novelPagedMode.get()
+    override fun isPagedModeActive(): Boolean = preferences.novelPagedMode.get()
 
-    /** Turns one page forward/back; called by the bottom-bar prev/next arrows when paged mode is
-     * active. Overflow past the first/last page is handled inside paged-reader.js as a chapter
-     * switch, same as tap zones/volume keys. */
-    fun turnPage(forward: Boolean) = pageScrollBy(if (forward) 1 else -1)
+    // Overflow past the first or last page is a chapter switch inside paged-reader.js.
+    override fun turnPage(forward: Boolean) = pageScrollBy(if (forward) 1 else -1)
 
     private var lastPreloadRequestedNextChapterId: Long? = null
     private var lastPreloadRequestedPrevChapterId: Long? = null
@@ -3821,7 +4052,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun toggleAutoScroll() {
+    override fun toggleAutoScroll() {
         if (isAutoScrolling) stopAutoScroll() else startAutoScroll()
     }
 
@@ -3896,7 +4127,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }, AUTO_SCROLL_START_VERIFY_MS)
     }
 
-    fun stopAutoScroll() {
+    override fun stopAutoScroll() {
         isAutoScrolling = false
         ++autoScrollSession
         evaluateJavascriptSafe(
@@ -3910,13 +4141,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun isAutoScrollActive(): Boolean = isAutoScrolling
+    override fun isAutoScrollActive(): Boolean = isAutoScrolling
 
-    fun getProgressPercent(): Int {
+    override fun getProgressPercent(): Int {
         return NovelProgress.progressToPercent(lastSavedProgress)
     }
 
-    fun setProgressPercent(percent: Int) {
+    override fun setProgressPercent(percent: Int) {
         val progress = percent.coerceIn(0, 100)
         lastSavedProgress = progress / 100f
         // An explicit user seek is a real sample, so drop the backward-entry baseline hold or a
@@ -4040,7 +4271,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         dispatchTtsState()
     }
 
-    fun startTts() {
+    override fun startTts() {
         clearPendingTtsResume()
         // Claimed before the lookup wait, so an older drop's callback can't replace this Play.
         ttsPointStartGeneration++
@@ -4156,7 +4387,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         })();
     """.trimIndent()
 
-    fun stopTts() {
+    override fun stopTts() {
         activity.cancelHandoffNavigation()
         narrationHandoffLoadJob?.cancel()
         narrationHandoffLoadJob = null
@@ -4201,7 +4432,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun pauseTts() {
+    override fun pauseTts() {
         ttsPointStartGeneration++
         if (narration.sessionActive) {
             narration.pause()
@@ -4225,7 +4456,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         dispatchTtsState()
     }
 
-    fun resumeTts() {
+    override fun resumeTts() {
         if (narration.sessionActive) {
             narration.resume()
             return
@@ -4245,11 +4476,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         dispatchTtsState()
     }
 
-    fun ttsNextParagraph() {
+    override fun ttsNextParagraph() {
         stepTtsParagraph(1)
     }
 
-    fun ttsPreviousParagraph() {
+    override fun ttsPreviousParagraph() {
         stepTtsParagraph(-1)
     }
 
@@ -4271,12 +4502,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         )
     }
 
-    fun isNarrationAvailable(): Boolean = narration.available
+    override fun isNarrationAvailable(): Boolean = narration.available
 
     fun isNarrationPreferred(): Boolean = preferences.novelNarrationPreferred.get()
 
     /** Flips between narration and TTS, continuing a running session from its paragraph. Returns the new preference. */
-    fun toggleNarrationMode(): Boolean {
+    override fun toggleNarrationMode(): Boolean {
         // A running session switches away from the engine that owns it, whatever the saved preference says.
         val preferred = if (isTtsActive()) !narration.sessionActive else !preferences.novelNarrationPreferred.get()
         preferences.novelNarrationPreferred.set(preferred)
@@ -4330,10 +4561,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun isTtsPaused(): Boolean =
+    override fun isTtsPaused(): Boolean =
         if (narration.sessionActive) narration.paused else ttsController.isPaused() || pendingTtsResumeStart
 
-    fun isTtsSpeaking(): Boolean = if (narration.sessionActive) !narration.paused else ttsController.isSpeaking()
+    override fun isTtsSpeaking(): Boolean = if (narration.sessionActive) !narration.paused else ttsController.isSpeaking()
 
     /**
      * High-level "TTS session active" flag for the background-notification
@@ -4341,16 +4572,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
      * `stepParagraph` so the periodic sync doesn't tear down the foreground
      * service mid-step.
      */
-    fun isTtsActive(): Boolean =
+    override fun isTtsActive(): Boolean =
         narration.sessionActive || ttsController.isTtsAutoPlay || ttsController.isSpeaking() ||
             ttsController.isPaused() || ttsController.isStarting()
 
     /** (paragraphIndex, paragraphCount) for the media notification's "paragraph N of M". */
-    fun getTtsParagraphProgress(): Pair<Int, Int> =
+    override fun getTtsParagraphProgress(): Pair<Int, Int> =
         if (narration.sessionActive) narration.progress else ttsController.getParagraphProgress()
 
     /** Media-notification seek-bar drag: jump straight to [paragraphIndex]. */
-    fun seekTtsToParagraph(paragraphIndex: Int) {
+    override fun seekTtsToParagraph(paragraphIndex: Int) {
         if (narration.sessionActive) {
             narration.seekToIndex(paragraphIndex)
         } else {
@@ -4358,9 +4589,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
-    fun startTtsFromViewport() = readFromPoint(null, null)
+    override fun startTtsFromViewport() = readFromPoint(null, null)
 
-    fun startTtsAt(windowX: Float, windowY: Float) {
+    override fun startTtsAt(windowX: Float, windowY: Float) {
         val origin = IntArray(2)
         webView.getLocationInWindow(origin)
         @Suppress("DEPRECATION")
@@ -4503,14 +4734,22 @@ class NovelWebViewViewer(val activity: ReaderActivity) : Viewer {
     /**
      * Get the current chapter name for quote context
      */
-    fun getCurrentChapterName(): String? {
+    override fun getCurrentChapterName(): String? {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return null
         return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapter_number.toDouble())
     }
 
-    /**
-     * Clear text selection in the WebView
-     */
+    override fun quoteSelectionText(): String? = pendingSelectedText ?: getSelectedText()
+
+    override fun quoteSelectionParagraphIndex(): Int? = pendingParagraphIndex
+
+    override fun clearQuoteSelection() {
+        clearTextSelection()
+        pendingSelectedText = null
+        pendingParagraphIndex = null
+    }
+
+    /** Clears the text selection in the WebView. */
     fun clearTextSelection() {
         evaluateJavascriptSafe(
             """

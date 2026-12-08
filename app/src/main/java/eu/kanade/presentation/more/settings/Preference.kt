@@ -62,6 +62,22 @@ sealed class Preference {
             override val icon: ImageVector? = null
         }
 
+        data class StepperPreference(
+            val value: Int,
+            override val title: String,
+            val valueRange: kotlin.ranges.IntRange,
+            override val subtitle: String? = null,
+            val step: Int = 1,
+            val scale: Int = 1,
+            val unit: String = "",
+            val defaultValue: Int? = null,
+            override val enabled: Boolean = true,
+            override val onValueChanged: suspend (value: Int) -> Unit = {},
+            val preference: PreferenceData<*>? = null,
+        ) : PreferenceItem<Int, Unit>() {
+            override val icon: ImageVector? = null
+        }
+
         /**
          * A [PreferenceItem] that displays a list of entries as a dialog.
          */

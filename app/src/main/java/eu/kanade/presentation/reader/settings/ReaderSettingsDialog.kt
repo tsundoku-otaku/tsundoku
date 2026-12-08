@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
@@ -27,6 +28,8 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
+
+private var lastNovelSettingsTab = 0
 
 @Composable
 fun ReaderSettingsDialog(
@@ -117,7 +120,12 @@ private fun NovelReaderSettingsDialog(
         TabTitle.Icon(imageVector = Icons.Outlined.RecordVoiceOver), // TTS
         TabTitle.Icon(imageVector = Icons.Outlined.Code), // Advanced
     )
-    val pagerState = rememberPagerState { tabTitles.size }
+    val pagerState = rememberPagerState(initialPage = lastNovelSettingsTab.coerceIn(0, tabTitles.lastIndex)) {
+        tabTitles.size
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect { lastNovelSettingsTab = it }
+    }
 
     BoxWithConstraints {
         TabbedDialog(

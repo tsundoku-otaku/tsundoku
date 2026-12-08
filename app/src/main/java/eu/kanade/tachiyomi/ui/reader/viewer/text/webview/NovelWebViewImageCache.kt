@@ -55,6 +55,12 @@ internal class NovelWebViewImageCache(
             cacheDir.listFiles { f ->
                 f.name.startsWith(FILE_PREFIX) && !f.name.startsWith(ownPrefix) && f.lastModified() < cutoff
             }?.forEach { it.delete() }
+            // Written straight into the app cache dir before this subdirectory existed.
+            if (cacheDir.name == DIR_NAME) {
+                cacheDir.parentFile
+                    ?.listFiles { f -> f.isFile && f.name.startsWith(FILE_PREFIX) }
+                    ?.forEach { it.delete() }
+            }
         }
     }
 
@@ -290,6 +296,7 @@ internal class NovelWebViewImageCache(
         }
 
     companion object {
+        const val DIR_NAME = "novel_webview_chapter_images"
         private const val MAX_CONCURRENT_PREFETCHES = 3
         private const val STALE_FILE_AGE_MS = 60 * 60 * 1000L
         private const val FILE_PREFIX = "novel-image-"
