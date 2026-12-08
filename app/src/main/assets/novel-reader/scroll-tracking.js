@@ -197,17 +197,9 @@
         bodyResizeObserver.observe(document.body);
     }
 
-    window.addChapterBoundary = function (chapterId, startOffset, height) {
-        runtime.__TSUNDOKU_CHAPTER_BOUNDARIES_KEY__.push({
-            chapterId: chapterId,
-            startOffset: startOffset,
-            height: height
-        });
-    };
-
     // getBoundingClientRect() + scrollY (not offsetTop) so offsets are correct inside a positioned
     // container.
-    window.updateChapterBoundaries = function () {
+    window.__JS_UPDATE_CHAPTER_BOUNDARIES__ = function () {
         var dividers = document.querySelectorAll('.__CHAPTER_DIVIDER_CLASS__');
         var scrollY = window.scrollY || window.pageYOffset || 0;
         // An inline loading/error banner appended past the last chapter is not chapter content -
@@ -251,7 +243,7 @@
             rebuildPending = true;
             requestAnimationFrame(function () {
                 rebuildPending = false;
-                if (typeof window.updateChapterBoundaries === 'function') window.updateChapterBoundaries();
+                if (typeof window.__JS_UPDATE_CHAPTER_BOUNDARIES__ === 'function') window.__JS_UPDATE_CHAPTER_BOUNDARIES__();
             });
         }
         if (typeof ResizeObserver === 'function') {
@@ -267,7 +259,7 @@
     }
 
     requestAnimationFrame(function () {
-        if (typeof window.updateChapterBoundaries === 'function') window.updateChapterBoundaries();
+        if (typeof window.__JS_UPDATE_CHAPTER_BOUNDARIES__ === 'function') window.__JS_UPDATE_CHAPTER_BOUNDARIES__();
         var s0 = computeState();
         publishProgress(s0);
         dispatchProgress(s0);

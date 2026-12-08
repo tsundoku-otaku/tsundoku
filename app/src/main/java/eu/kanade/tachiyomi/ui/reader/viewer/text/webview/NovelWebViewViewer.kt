@@ -90,6 +90,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_RESTORE_RATIO
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_PAGED_SET_SUSPENDED
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_TTS_STATE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.JS_UPDATE_CHAPTER_BOUNDARIES
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_BOUNDARIES_KEY
@@ -1260,7 +1261,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 // scrollTo(0,0) BEFORE updateChapterBoundaries so boundary callbacks
                 // report 0% progress instead of a stale scroll position from the old content.
                 window.scrollTo(0, 0);
-                if (typeof window.updateChapterBoundaries === 'function') window.updateChapterBoundaries();
+                if (typeof window.$JS_UPDATE_CHAPTER_BOUNDARIES === 'function') window.$JS_UPDATE_CHAPTER_BOUNDARIES();
             })();
         """.trimIndent()
 
@@ -2293,8 +2294,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     if (diff > 0) {
                         window.scrollTo(0, oldScrollY + diff);
                     }
-                    if (typeof window.updateChapterBoundaries === 'function') {
-                        window.updateChapterBoundaries();
+                    if (typeof window.$JS_UPDATE_CHAPTER_BOUNDARIES === 'function') {
+                        window.$JS_UPDATE_CHAPTER_BOUNDARIES();
                     }
                     if (window.Android && window.Android.onScrollRestoreComplete) {
                         window.Android.onScrollRestoreComplete($token);
@@ -2357,13 +2358,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 // the whole-document branch and reports the current chapter's position as a fraction of
                 // both chapters (e.g. 70% -> 50%) until the rAF rebuild catches up. The rAF rebuild
                 // below still runs to pick up late reflow (image/font load).
-                if (typeof window.updateChapterBoundaries === 'function') {
-                    window.updateChapterBoundaries();
+                if (typeof window.$JS_UPDATE_CHAPTER_BOUNDARIES === 'function') {
+                    window.$JS_UPDATE_CHAPTER_BOUNDARIES();
                 }
 
                 requestAnimationFrame(function() {
-                    if (typeof window.updateChapterBoundaries === 'function') {
-                        window.updateChapterBoundaries();
+                    if (typeof window.$JS_UPDATE_CHAPTER_BOUNDARIES === 'function') {
+                        window.$JS_UPDATE_CHAPTER_BOUNDARIES();
                     }
                     if (window.Android && window.Android.onInfiniteScrollAppendComplete) {
                         window.Android.onInfiniteScrollAppendComplete($chapterId);
