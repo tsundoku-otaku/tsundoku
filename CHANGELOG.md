@@ -26,7 +26,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Choose how far one volume key press scrolls in the novel reader [@mrissaoussama](https://github.com/mrissaoussama) [#519](https://github.com/tsundoku-otaku/tsundoku/pull/519)
 - Progress slider mode in novel reader settings and an option to hide the WebView scrollbar [@mrissaoussama](https://github.com/mrissaoussama) [#518](https://github.com/tsundoku-otaku/tsundoku/pull/518)
 - Categories for novel reader find & replace rules and CSS/JS snippets [@mrissaoussama](https://github.com/mrissaoussama) [#516](https://github.com/tsundoku-otaku/tsundoku/pull/516)
-- Pin novels to the top of the library from the selection menu, with a pin badge on the cover [#478](https://github.com/tsundoku-otaku/tsundoku/issues/478)
+- Pin novels to the top of the library from the selection menu, with a pin badge on the cover (the experimental paginated library shows the badge but does not reorder) [#478](https://github.com/tsundoku-otaku/tsundoku/issues/478)
 
 
 ### Changed
