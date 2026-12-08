@@ -7,9 +7,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import logcat.logcat
+import mihon.app.di.appGraph
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -28,7 +27,7 @@ class QuoteManager(private val context: Context) {
     }
 
     private val storageManager: StorageManager by lazy {
-        Injekt.get<StorageManager>()
+        context.appGraph.storageManager
     }
 
     private val quotesDir: UniFile? by lazy {

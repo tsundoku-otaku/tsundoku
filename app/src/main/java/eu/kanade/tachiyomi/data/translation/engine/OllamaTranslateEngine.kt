@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.translation.engine
 
+import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -13,8 +14,6 @@ import tachiyomi.domain.translation.model.TranslationEngine
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.domain.translation.service.TranslationPromptDefaults
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 
 /**
@@ -22,8 +21,9 @@ import java.util.concurrent.TimeUnit
  * Uses locally-hosted Ollama for offline AI translation.
  * https://github.com/ollama/ollama
  */
+@Inject
 class OllamaTranslateEngine(
-    private val preferences: TranslationPreferences = Injekt.get(),
+    private val preferences: TranslationPreferences,
 ) : TranslationEngine {
 
     override val id: Long = ENGINE_ID

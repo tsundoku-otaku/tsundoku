@@ -1,5 +1,6 @@
 package tachiyomi.domain.manga.interactor
 
+import dev.zacsweers.metro.Inject
 import tachiyomi.core.common.util.lang.compareToWithCollator
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.library.service.LibraryPreferences.DuplicateSortMode
@@ -7,6 +8,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.repository.MangaRepository
 
+@Inject
 class GetDuplicateLibraryManga(
     private val mangaRepository: MangaRepository,
     private val libraryPreferences: LibraryPreferences,

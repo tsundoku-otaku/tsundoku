@@ -1,5 +1,8 @@
 package tachiyomi.domain.download.service
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.interceptor.RateLimitSpec
 
 /**
@@ -12,6 +15,8 @@ import eu.kanade.tachiyomi.network.interceptor.RateLimitSpec
  * here - with request bursts (permits > 1), most calls resolve a spec without ever waiting, so
  * randomizing per-resolve would be meaningless for those and wrong for the ones that do wait.
  */
+@Inject
+@SingleIn(AppScope::class)
 class RateLimitResolver(
     private val prefs: NovelDownloadPreferences,
 ) {

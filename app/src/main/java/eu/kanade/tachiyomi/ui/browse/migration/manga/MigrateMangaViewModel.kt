@@ -4,10 +4,15 @@ import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.WorkInfo
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
+import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.filterEnabledLanguages
@@ -38,29 +43,24 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@AssistedInject
 class MigrateMangaViewModel(
-    private val sourceId: Long,
-    private val context: Context = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val getFavorites: GetFavorites = Injekt.get(),
+    @Assisted private val sourceId: Long,
+    private val context: Context,
+    private val sourceManager: SourceManager,
+    private val getFavorites: GetFavorites,
+    private val sourcePreferences: SourcePreferences,
 ) : ViewModel() {
 
     val state: StateFlow<MigrateMangaViewModel.State>
         field = MutableStateFlow<MigrateMangaViewModel.State>(State())
 
-    companion object {
-        val SOURCE_ID_KEY = CreationExtras.Key<Long>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                MigrateMangaViewModel(
-                    sourceId = get(SOURCE_ID_KEY)!!,
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(sourceId: Long): MigrateMangaViewModel
     }
 
     private val _events: Channel<MigrationMangaEvent> = Channel()
@@ -68,20 +68,26 @@ class MigrateMangaViewModel(
 
     private var quickMigrateJob: Job? = null
 
+    // Snapshot of the catalogue sources, loaded before the screen leaves its loading state so the
+    // quick migrate source picker can read it synchronously.
+    private var catalogueSources: List<CatalogueSource> = emptyList()
+
     val isSourceNovel: Boolean
-        get() = sourceManager.get(sourceId)?.isNovelSource() == true
+        get() = state.value.source?.isNovelSource() == true
 
     fun getAvailableSources(filterNovel: Boolean): List<CatalogueSource> {
-        return sourceManager.getAll().filterIsInstance<CatalogueSource>()
-            .filterEnabledLanguages()
+        return catalogueSources
+            .filterEnabledLanguages(sourcePreferences)
             .filter { it.id != sourceId && it.isNovelSource() == filterNovel }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.nameWithTypeTag() })
     }
 
     init {
         viewModelScope.launch {
+            catalogueSources = sourceManager.getAll().filterIsInstance<CatalogueSource>()
+            val source = sourceManager.getOrStub(sourceId)
             state.update { state ->
-                state.copy(source = sourceManager.getOrStub(sourceId))
+                state.copy(source = source)
             }
 
             getFavorites.subscribe(sourceId)

@@ -1,5 +1,6 @@
 package eu.kanade.domain.track.interactor
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
@@ -20,14 +21,16 @@ import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.track.interactor.InsertTrack
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
 class AddTracks(
     private val insertTrack: InsertTrack,
     private val syncChapterProgressWithTrack: SyncChapterProgressWithTrack,
     private val getChaptersByMangaId: GetChaptersByMangaId,
     private val trackerManager: TrackerManager,
+    private val getHistory: GetHistory,
+    private val updateManga: UpdateManga,
+    private val getManga: GetManga,
 ) {
 
     // TODO: update all trackers based on common data
@@ -45,8 +48,6 @@ class AddTracks(
             val synonyms = (item as? TrackSearch)?.synonyms.orEmpty()
             if (synonyms.isNotEmpty()) {
                 runCatching {
-                    val updateManga = Injekt.get<UpdateManga>()
-                    val getManga = Injekt.get<GetManga>()
                     val manga = getManga.await(mangaId)
                     if (manga != null) {
                         val merged = (manga.alternativeTitles + synonyms)
@@ -77,7 +78,7 @@ class AddTracks(
                 }
 
                 if (track.startDate <= 0) {
-                    val firstReadChapterDate = Injekt.get<GetHistory>().await(mangaId)
+                    val firstReadChapterDate = getHistory.await(mangaId)
                         .sortedBy { it.readAt }
                         .firstOrNull()
                         ?.readAt

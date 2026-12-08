@@ -8,14 +8,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import androidx.paging.filter
 import androidx.paging.map
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.asState
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.toSManga
@@ -27,6 +31,7 @@ import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.translation.TranslationEngineManager
 import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.util.removeCovers
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -55,7 +61,6 @@ import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.chapter.interactor.SetMangaDefaultChapterFlags
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
-import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
@@ -67,56 +72,48 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.LocalNovelSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
 import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
 
+@AssistedInject
 class BrowseSourceViewModel(
-    private val sourceId: Long,
-    listingQuery: String?,
-    sourceManager: SourceManager = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val coverCache: CoverCache = Injekt.get(),
-    private val getRemoteManga: GetRemoteManga = Injekt.get(),
-    private val getDuplicateLibraryManga: GetDuplicateLibraryManga = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-    private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getFavorites: GetFavorites = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
-    private val addTracks: AddTracks = Injekt.get(),
-    private val getIncognitoState: GetIncognitoState = Injekt.get(),
-    private val manageFilterPresets: ManageFilterPresets = Injekt.get(),
-    private val translationEngineManager: TranslationEngineManager = Injekt.get(),
-    private val translationPreferences: TranslationPreferences = Injekt.get(),
+    @Assisted private val sourceId: Long,
+    @Assisted listingQuery: String?,
+    private val sourceManager: SourceManager,
+    private val sourcePreferences: SourcePreferences,
+    private val libraryPreferences: LibraryPreferences,
+    private val coverCache: CoverCache,
+    private val getRemoteManga: GetRemoteManga,
+    private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
+    private val getCategories: GetCategories,
+    private val setMangaCategories: SetMangaCategories,
+    private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags,
+    private val getManga: GetManga,
+    private val getLibraryManga: GetLibraryManga,
+    private val updateManga: UpdateManga,
+    private val addTracks: AddTracks,
+    getIncognitoState: GetIncognitoState,
+    private val manageFilterPresets: ManageFilterPresets,
+    private val translationEngineManager: TranslationEngineManager,
+    private val translationPreferences: TranslationPreferences,
 ) : ViewModel() {
 
     val state: StateFlow<BrowseSourceViewModel.State>
         field = MutableStateFlow<BrowseSourceViewModel.State>(State(Listing.valueOf(listingQuery)))
 
-    companion object {
-        val SOURCE_ID_KEY = CreationExtras.Key<Long>()
-        val LISTING_QUERY_KEY = CreationExtras.Key<String?>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                BrowseSourceViewModel(
-                    sourceId = get(SOURCE_ID_KEY)!!,
-                    listingQuery = get(LISTING_QUERY_KEY),
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(sourceId: Long, listingQuery: String?): BrowseSourceViewModel
     }
 
     var displayMode by sourcePreferences.sourceDisplayMode.asState(viewModelScope)
 
     val titleMaxLines by libraryPreferences.titleMaxLines.asState(viewModelScope)
 
-    val source = sourceManager.getOrStub(sourceId)
+    /** Loaded asynchronously in [init]; null until the source manager has it. */
+    val source: Source? get() = state.value.source
 
     // Current page number from paging source
     val currentPage: StateFlow<Int> = tachiyomi.data.source.BaseSourcePagingSource.currentPage
@@ -194,12 +191,14 @@ class BrowseSourceViewModel(
             }
         }
 
-        if (source is CatalogueSource) {
-            // Get initial filters from source
-            var initialFilters = source.getFilterList()
+        viewModelScope.launchIO {
+            val source = sourceManager.getOrStub(sourceId)
 
-            // Apply default preset synchronously if enabled
-            if (manageFilterPresets.getAutoApplyEnabled()) {
+            // Get initial filters from source
+            val initialFilters = if (source is CatalogueSource) source.getFilterList() else FilterList()
+
+            // Apply default preset before the first search if enabled
+            if (source is CatalogueSource && manageFilterPresets.getAutoApplyEnabled()) {
                 val presetState = manageFilterPresets.getDefaultPresetState(sourceId)
                 if (presetState != null) {
                     ManageFilterPresets.applyPresetState(initialFilters, presetState)
@@ -217,16 +216,17 @@ class BrowseSourceViewModel(
                 }
 
                 it.copy(
+                    source = source,
                     listing = listing,
                     filters = initialFilters,
                     pendingFilters = initialFilters, // Initialize pending with same filters
                     toolbarQuery = query,
                 )
             }
-        }
 
-        if (!getIncognitoState.await(source.id)) {
-            sourcePreferences.lastUsedSource.set(source.id)
+            if (!getIncognitoState.await(source.id)) {
+                sourcePreferences.lastUsedSource.set(source.id)
+            }
         }
     }
 
@@ -241,11 +241,15 @@ class BrowseSourceViewModel(
      * to force recomposition, but we only want new Pagers when filters actually change.
      */
     private val hideInLibraryItems = sourcePreferences.hideInLibraryItems.get()
-    private fun normalizeUrlForLookup(url: String): String =
-        eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, url)
+    private fun normalizeUrlForLookup(url: String): String {
+        val source = source ?: return url
+        return eu.kanade.tachiyomi.util.source.normalizeSourcePath(source, url)
+    }
 
     val mangaPagerFlowFlow = kotlinx.coroutines.flow.combine(
-        state.map { Triple(it.listing.query, it.filters, it.filters.hashCode()) }
+        // No pager until the source has loaded
+        state.filter { it.source != null }
+            .map { Triple(it.listing.query, it.filters, it.filters.hashCode()) }
             .distinctUntilChanged { old, new -> old.first == new.first && old.third == new.third },
         _initialPage,
         refreshGeneration,
@@ -289,7 +293,7 @@ class BrowseSourceViewModel(
     }
 
     fun resetFilters() {
-        if (source !is CatalogueSource) return
+        val source = source as? CatalogueSource ?: return
 
         // Get fresh filter list from source
         val freshFilters = source.getFilterList()
@@ -355,7 +359,7 @@ class BrowseSourceViewModel(
      * Creates a fresh FilterList with copied state to avoid reference sharing issues.
      */
     fun openFilterDialog() {
-        if (source !is CatalogueSource) return
+        val source = source as? CatalogueSource ?: return
         // Get fresh filters to avoid reference sharing
         val freshFilters = source.getFilterList()
         ManageFilterPresets.applyPresetState(freshFilters, ManageFilterPresets.serializeFilters(state.value.filters))
@@ -369,7 +373,7 @@ class BrowseSourceViewModel(
     }
 
     fun search(query: String? = null, filters: FilterList? = null) {
-        if (source !is CatalogueSource) return
+        val source = source as? CatalogueSource ?: return
         logcat(LogPriority.DEBUG) { "search called: query='$query', filters=${filters?.hashCode()}" }
 
         val input = state.value.listing as? Listing.Search
@@ -418,7 +422,7 @@ class BrowseSourceViewModel(
     }
 
     fun searchGenre(genreName: String) {
-        val defaultFilters = source.getFilterList()
+        val defaultFilters = source?.getFilterList() ?: return
         var genreExists = false
 
         filter@ for (sourceFilter in defaultFilters) {
@@ -484,7 +488,7 @@ class BrowseSourceViewModel(
                 new = new.removeCovers(coverCache)
             } else {
                 setMangaDefaultChapterFlags.await(manga)
-                addTracks.bindEnhancedTrackers(manga, source)
+                addTracks.bindEnhancedTrackers(manga, sourceManager.getOrStub(manga.source))
             }
 
             updateManga.await(new.toMangaUpdate())
@@ -500,7 +504,7 @@ class BrowseSourceViewModel(
     fun addFavorite(manga: Manga) {
         viewModelScope.launch {
             // Determine the appropriate content type based on source
-            val isNovel = source.isNovelSource()
+            val isNovel = source?.isNovelSource() == true
             val contentType = if (isNovel) Category.CONTENT_TYPE_NOVEL else Category.CONTENT_TYPE_MANGA
 
             // Use cached categories for instant response, filtered by content type
@@ -631,7 +635,7 @@ class BrowseSourceViewModel(
     }
 
     fun loadFilterPreset(presetId: Long) {
-        if (source !is CatalogueSource) return
+        val source = source as? CatalogueSource ?: return
 
         logcat(LogPriority.DEBUG) { "BrowseSource: loadFilterPreset presetId=$presetId, sourceId=$sourceId" }
         val preset = manageFilterPresets.getPreset(sourceId, presetId)
@@ -972,7 +976,7 @@ class BrowseSourceViewModel(
                 )
                 updateManga.await(newManga.toMangaUpdate())
                 setMangaDefaultChapterFlags.await(manga)
-                addTracks.bindEnhancedTrackers(manga, source)
+                source?.let { addTracks.bindEnhancedTrackers(manga, it) }
 
                 // Set category if specified
                 if (categoryId != null && categoryId != 0L) {
@@ -988,6 +992,7 @@ class BrowseSourceViewModel(
     @Immutable
     data class State(
         val listing: Listing,
+        val source: Source? = null,
         val filters: FilterList = FilterList(),
         val pendingFilters: FilterList = FilterList(), // Filters being edited in dialog
         val toolbarQuery: String? = null,

@@ -71,10 +71,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
 import logcat.logcat
+import mihon.app.di.appGraph
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.injectLazy
 import kotlin.math.roundToInt
 
 class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
@@ -88,14 +88,16 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private val textRenderer by lazy {
         NovelTextRenderer(activity, preferences, scope, ::onLinkClicked)
     }
-    private val preferences: ReaderPreferences by injectLazy()
-    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by injectLazy()
+    private val preferences: ReaderPreferences by lazy { activity.appGraph.readerPreferences }
+    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by lazy {
+        activity.appGraph.libraryPreferences
+    }
     private val contentPipeline = ContentPipeline(preferences)
     private var isAutoScrolling = false
     private var autoScrollJob: Job? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val config = NovelConfig(scope)
+    private val config = NovelConfig(scope, preferences)
     private val navigator get() = config.navigator
 
     private var loadJob: Job? = null
@@ -1302,7 +1304,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         context = activity,
         scope = scope,
         preferences = preferences,
-        localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
+        localSource = { activity.viewModel.source as? tachiyomi.source.local.LocalNovelSource },
         host = object : TextViewNarration.Host {
             override fun locate(chapterId: Long, texts: List<String?>): List<IntRange?>? {
                 val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return null
@@ -2522,7 +2524,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (activity.viewModel.state.value.isLoadingAdjacentChapter) return
         scope.launch {
             val base = withContext(Dispatchers.IO) {
-                activity.viewModel.getSource()?.getChapterUrlOrNull(loaded.chapter.chapter)
+                activity.viewModel.source?.getChapterUrlOrNull(loaded.chapter.chapter)
             }?.toHttpUrlOrNull() ?: NovelWebViewHosts.LOCAL_BASE_URL.toHttpUrlOrNull() ?: return@launch
             val url = base.resolve(span.url.trim())?.toString() ?: return@launch
             val chapter = activity.viewModel.findNovelChapterByLink(url)

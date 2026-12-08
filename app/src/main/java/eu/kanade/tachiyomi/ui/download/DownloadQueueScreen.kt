@@ -14,17 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -64,10 +56,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.updatePadding
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.recyclerview.widget.LinearLayoutManager
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.DropdownMenu
@@ -78,14 +70,22 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.databinding.DownloadListBinding
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import mihon.app.di.appGraph
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.automirroredrounded.Sort
+import mihon.icons.materialsymbols.rounded.Close
+import mihon.icons.materialsymbols.rounded.ContentCopy
+import mihon.icons.materialsymbols.rounded.DeleteSweep
+import mihon.icons.materialsymbols.rounded.FilterList
+import mihon.icons.materialsymbols.rounded.MoreVert
+import mihon.icons.materialsymbols.roundedfilled.Pause
+import mihon.icons.materialsymbols.roundedfilled.PlayArrow
 import tachiyomi.core.common.util.lang.launchUI
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.math.roundToInt
 
 private enum class DownloadQueueFilter {
@@ -100,13 +100,14 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
-        val viewModel = viewModel<DownloadQueueViewModel>()
+        val viewModel = metroViewModel<DownloadQueueViewModel>()
         val mangaList by viewModel.state.collectAsStateWithLifecycle()
         val novelList by viewModel.novelState.collectAsStateWithLifecycle()
         val pausedGroups by viewModel.pausedNovelMangaIds.collectAsStateWithLifecycle()
         val titleMaxLines by viewModel.titleMaxLines.collectAsStateWithLifecycle()
 
-        val translationService = remember { Injekt.get<TranslationService>() }
+        val context = LocalContext.current
+        val translationService = remember { context.appGraph.translationService }
         val translationProgress by translationService.progressState.collectAsStateWithLifecycle()
         val translationPaused by translationService.isPaused.collectAsStateWithLifecycle()
         val translationQueue by translationService.queueState.collectAsStateWithLifecycle()
@@ -228,9 +229,9 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 },
                                             ),
                                             icon = if (translationPaused) {
-                                                Icons.Filled.PlayArrow
+                                                MaterialSymbols.RoundedFilled.PlayArrow
                                             } else {
-                                                Icons.Outlined.Pause
+                                                MaterialSymbols.RoundedFilled.Pause
                                             },
                                             onClick = {
                                                 if (translationPaused) {
@@ -253,7 +254,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                     add(
                                         AppBar.Action(
                                             title = stringResource(MR.strings.pref_translation_clear_queue),
-                                            icon = Icons.Filled.DeleteSweep,
+                                            icon = MaterialSymbols.Rounded.DeleteSweep,
                                             onClick = { translationService.clearQueue() },
                                         ),
                                     )
@@ -459,12 +460,12 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                 listOf(
                                     AppBar.Action(
                                         title = stringResource(MR.strings.action_filter),
-                                        icon = Icons.Outlined.FilterList,
+                                        icon = MaterialSymbols.Rounded.FilterList,
                                         onClick = { filterExpanded = true },
                                     ),
                                     AppBar.Action(
                                         title = stringResource(MR.strings.action_sort),
-                                        icon = Icons.AutoMirrored.Outlined.Sort,
+                                        icon = MaterialSymbols.AutoMirroredRounded.Sort,
                                         onClick = { if (canReorder) sortExpanded = true },
                                     ),
                                     AppBar.OverflowAction(
@@ -491,9 +492,9 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                     },
                     icon = {
                         val icon = if (isRunning) {
-                            Icons.Outlined.Pause
+                            MaterialSymbols.RoundedFilled.Pause
                         } else {
-                            Icons.Filled.PlayArrow
+                            MaterialSymbols.RoundedFilled.PlayArrow
                         }
                         Icon(imageVector = icon, contentDescription = null)
                     },
@@ -715,7 +716,7 @@ private fun NovelDownloadCard(
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
+                            imageVector = MaterialSymbols.Rounded.MoreVert,
                             contentDescription = "More options",
                         )
                     }
@@ -739,9 +740,9 @@ private fun NovelDownloadCard(
                             leadingIcon = {
                                 Icon(
                                     imageVector = if (isPaused) {
-                                        Icons.Filled.PlayArrow
+                                        MaterialSymbols.RoundedFilled.PlayArrow
                                     } else {
-                                        Icons.Outlined.Pause
+                                        MaterialSymbols.RoundedFilled.Pause
                                     },
                                     contentDescription = null,
                                 )
@@ -781,7 +782,7 @@ private fun NovelDownloadCard(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = MaterialSymbols.Rounded.Close,
                                     contentDescription = null,
                                 )
                             },
@@ -869,7 +870,7 @@ private fun NovelDownloadCard(
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
+                            imageVector = MaterialSymbols.Rounded.ContentCopy,
                             contentDescription = stringResource(TDMR.strings.novel_downloads_copy_error),
                             tint = MaterialTheme.colorScheme.error,
                         )

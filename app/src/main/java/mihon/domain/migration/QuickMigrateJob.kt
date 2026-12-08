@@ -1,6 +1,5 @@
 package mihon.domain.migration
 
-import android.app.Application
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -26,6 +25,7 @@ import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
@@ -39,8 +39,6 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -58,18 +56,22 @@ import java.io.IOException
 class QuickMigrateJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val sourceManager: SourceManager by lazy { Injekt.get() }
-    private val getFavorites: GetFavorites by lazy { Injekt.get() }
-    private val updateManga: UpdateManga by lazy { Injekt.get() }
-    private val getCategories: GetCategories by lazy { Injekt.get() }
-    private val createCategoryWithName: CreateCategoryWithName by lazy { Injekt.get() }
-    private val setMangaCategories: SetMangaCategories by lazy { Injekt.get() }
-    private val sourceTrackerDispatcher: SourceTrackerDispatcher by lazy { Injekt.get() }
-    private val trackPreferences: TrackPreferences by lazy { Injekt.get() }
-    private val getManga: GetManga by lazy { Injekt.get() }
-    private val downloadManager: DownloadManager by lazy { Injekt.get() }
-    private val translatedChapterRepository: TranslatedChapterRepository by lazy { Injekt.get() }
-    private val quoteManager: QuoteManager by lazy { QuoteManager(Injekt.get<Application>()) }
+    private val appGraph by lazy { context.applicationContext.appGraph }
+
+    private val sourceManager: SourceManager by lazy { appGraph.sourceManager }
+    private val getFavorites: GetFavorites by lazy { appGraph.getFavorites }
+    private val updateManga: UpdateManga by lazy { appGraph.updateManga }
+    private val getCategories: GetCategories by lazy { appGraph.getCategories }
+    private val createCategoryWithName: CreateCategoryWithName by lazy { appGraph.createCategoryWithName }
+    private val setMangaCategories: SetMangaCategories by lazy { appGraph.setMangaCategories }
+    private val sourceTrackerDispatcher: SourceTrackerDispatcher by lazy { appGraph.sourceTrackerDispatcher }
+    private val trackPreferences: TrackPreferences by lazy { appGraph.trackPreferences }
+    private val getManga: GetManga by lazy { appGraph.getManga }
+    private val downloadManager: DownloadManager by lazy { appGraph.downloadManager }
+    private val translatedChapterRepository: TranslatedChapterRepository by lazy {
+        appGraph.translatedChapterRepository
+    }
+    private val quoteManager: QuoteManager by lazy { QuoteManager(context.applicationContext) }
 
     private val notificationBuilder = context.notificationBuilder(Notifications.CHANNEL_MIGRATION) {
         setSmallIcon(android.R.drawable.stat_notify_sync)

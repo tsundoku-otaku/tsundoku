@@ -34,8 +34,8 @@ data class SMManga(
 ) {
     fun altTitles(): List<String> = (listOf(russian) + english + japanese + synonyms).filterNotNull()
 
-    fun toTrack(trackId: Long): TrackSearch {
-        return TrackSearch.create(trackId).apply {
+    fun toTrack(trackerId: Long): TrackSearch {
+        return TrackSearch.create(trackerId).apply {
             remote_id = this@SMManga.id
             title = name
             synonyms = altTitles()

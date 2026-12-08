@@ -1,5 +1,8 @@
 package tachiyomi.domain.library.interactor
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.repository.MangaRepository
@@ -12,6 +15,8 @@ import tachiyomi.domain.manga.repository.MangaRepository
  * - Force a full recompute after bulk operations
  * - Recompute for a specific manga after manual changes
  */
+@Inject
+@SingleIn(AppScope::class)
 class RefreshLibraryCache(
     private val mangaRepository: MangaRepository,
 ) {

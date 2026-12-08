@@ -4,6 +4,9 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +31,8 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
+@Inject
+@SingleIn(AppScope::class)
 class GetLibraryMangaPaged(
     private val mangaRepository: MangaRepository,
     private val getLibraryManga: GetLibraryManga,

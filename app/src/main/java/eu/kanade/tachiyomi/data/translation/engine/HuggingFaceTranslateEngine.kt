@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.translation.engine
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.Dispatchers
@@ -13,15 +14,14 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import tachiyomi.domain.translation.model.TranslationEngine
 import tachiyomi.domain.translation.model.TranslationResult
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Free translation engine using Hugging Face's Helsinki-NLP models.
  * No API key required, but has limited language pairs.
  */
+@Inject
 class HuggingFaceTranslateEngine(
-    private val networkHelper: NetworkHelper = Injekt.get(),
+    private val networkHelper: NetworkHelper,
 ) : TranslationEngine {
 
     private val client: OkHttpClient get() = networkHelper.client.rateLimitExempt()

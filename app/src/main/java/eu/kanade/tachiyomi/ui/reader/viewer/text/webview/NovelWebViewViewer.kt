@@ -122,6 +122,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
+import mihon.app.di.appGraph
 import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -130,7 +131,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.injectLazy
 import java.io.File
 import kotlin.math.ceil
 
@@ -358,8 +358,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private val container = FrameLayout(activity)
     private lateinit var webView: WebView
     private var loadingIndicator: ReaderProgressIndicator? = null
-    private val preferences: ReaderPreferences by injectLazy()
-    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by injectLazy()
+    private val preferences: ReaderPreferences by lazy { activity.appGraph.readerPreferences }
+    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by lazy {
+        activity.appGraph.libraryPreferences
+    }
     private val contentPipeline = ContentPipeline(preferences)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -368,7 +370,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         context = activity,
         scope = scope,
         preferences = preferences,
-        localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
+        localSource = { activity.viewModel.source as? tachiyomi.source.local.LocalNovelSource },
         evaluateJs = { evaluateJavascriptSafe(it, null) },
         onChapterEnded = ::handoffNarrationToNextChapter,
         onSessionChanged = {
@@ -394,12 +396,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         File(activity.cacheDir, NovelWebViewImageCache.DIR_NAME),
         scope,
     )
-    private val networkHelper: NetworkHelper by injectLazy()
+    private val networkHelper: NetworkHelper by lazy { activity.appGraph.networkHelper }
 
     // Images on the source's own site keep its client, rate limit and interceptors. Other hosts are
     // exempt from source throttling, as WebView's own loads were, so they don't use up the source's budget.
     private val sourceImageClient by lazy {
-        val base = (activity.viewModel.getSource() as? HttpSource)?.client ?: networkHelper.client
+        val base = (activity.viewModel.source as? HttpSource)?.client ?: networkHelper.client
         NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
     }
 
@@ -506,7 +508,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private var findRequestGeneration = 0
 
-    private val config = NovelConfig(scope)
+    private val config = NovelConfig(scope, preferences)
     private val navigator get() = config.navigator
 
     private var handoffState: TtsHandoffState<Pair<ReaderChapter, ReaderPage>> = TtsHandoffState.Idle
@@ -2494,7 +2496,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val sourceHost = sourceBaseUrl()?.toHttpUrlOrNull()?.host
             val onSourceSite = NovelWebViewRemoteImageClient.isSourceHost(httpUrl.host, sourceHost)
             // The source's own headers (user agent, custom keys) go only to its own site.
-            val sourceHeaders = (activity.viewModel.getSource() as? HttpSource)?.headers
+            val sourceHeaders = (activity.viewModel.source as? HttpSource)?.headers
                 ?.takeIf { onSourceSite }
             val call = Request.Builder().url(httpUrl)
                 .apply { sourceHeaders?.let { headers(it) } }
@@ -2539,7 +2541,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         )
 
     // Site url of the current source, so relative asset paths in chapter HTML resolve like a browser.
-    private fun sourceBaseUrl(): String? = when (val source = activity.viewModel.getSource()) {
+    private fun sourceBaseUrl(): String? = when (val source = activity.viewModel.source) {
         is eu.kanade.tachiyomi.jsplugin.source.JsSource -> source.baseUrl.takeIf { it.isNotBlank() }
         is eu.kanade.tachiyomi.source.online.HttpSource -> source.baseUrl.takeIf { it.isNotBlank() }
         else -> null
@@ -2740,7 +2742,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private fun canNarrate(): Boolean =
         preferences.novelNarrationPreferred.get() &&
-            activity.viewModel.getSource() is tachiyomi.source.local.LocalNovelSource
+            activity.viewModel.source is tachiyomi.source.local.LocalNovelSource
 
     /** Defers [retry] while the overlay lookup that decides between narration and TTS runs. */
     // An explicit narration Play binds the reading chapter whatever the TTS/narration preference says.

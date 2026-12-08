@@ -53,7 +53,7 @@ object ThemeUtils {
         val accent = resolveColorAttribute(
             activity.theme,
             android.util.TypedValue(),
-            com.google.android.material.R.attr.colorPrimary,
+            androidx.appcompat.R.attr.colorPrimary,
             text.toLong(),
         )
         return if (contrastRatio(accent, background) >= MIN_READABLE_CONTRAST) accent else text
@@ -138,7 +138,7 @@ object ThemeUtils {
         val appTheme = activity.theme
 
         val mdSysColorPrimary =
-            resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorPrimary, 0xFF006A6A)
+            resolveColorAttribute(appTheme, typedValue, androidx.appcompat.R.attr.colorPrimary, 0xFF006A6A)
         val mdSysColorOnPrimary =
             resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorOnPrimary, 0xFFFFFFFF)
         val mdSysColorPrimaryContainer =
@@ -192,7 +192,7 @@ object ThemeUtils {
                 0xFF002020,
             )
         val mdSysColorError =
-            resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorError, 0xFFB3261E)
+            resolveColorAttribute(appTheme, typedValue, androidx.appcompat.R.attr.colorError, 0xFFB3261E)
         val mdSysColorOnError =
             resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorOnError, 0xFFFFFFFF)
         val mdSysColorErrorContainer =

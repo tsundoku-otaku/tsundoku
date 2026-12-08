@@ -2,6 +2,9 @@ package eu.kanade.tachiyomi.jsplugin
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
@@ -28,8 +31,6 @@ import logcat.LogPriority
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.nio.charset.StandardCharsets
 
@@ -37,12 +38,14 @@ import java.nio.charset.StandardCharsets
  * Manages JavaScript plugins from LNReader-compatible repositories.
  * Handles fetching plugin lists, downloading plugins, caching, and creating JsSource instances.
  */
+@Inject
+@SingleIn(AppScope::class)
 class JsPluginManager(
     private val context: Context,
+    private val networkHelper: NetworkHelper,
+    private val sourcePreferences: SourcePreferences,
+    private val storageManager: StorageManager,
 ) {
-    private val networkHelper: NetworkHelper = Injekt.get()
-    private val sourcePreferences: SourcePreferences = Injekt.get()
-    private val storageManager: StorageManager = Injekt.get()
 
     // Plugin repo/list/icon fetches, not a source's own content requests (JsSource routes
     // through JSLibraryProvider's fetch() instead) - not paced by novel-source throttling.

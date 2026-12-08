@@ -1,5 +1,6 @@
 package tachiyomi.domain.manga.interactor
 
+import dev.zacsweers.metro.Inject
 import tachiyomi.domain.manga.repository.MangaRepository
 
 /**
@@ -10,6 +11,7 @@ import tachiyomi.domain.manga.repository.MangaRepository
  * Matching happens in Kotlin so it is Unicode case-insensitive and supports regex, with no
  * SQL LIKE wildcard/escaping concerns.
  */
+@Inject
 class SearchMangaMetadata(
     private val mangaRepository: MangaRepository,
 ) {

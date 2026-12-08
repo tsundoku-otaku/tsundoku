@@ -373,6 +373,8 @@ class MassImportTokenizeLineTest {
             networkToLocalManga = mockk(relaxed = true),
             mangaRepository = mockk(relaxed = true),
             sourcePreferences = mockk(relaxed = true),
+            deeplinkResolverFactory = { mockk() },
+            uninstalledSourceBaseUrls = { emptyMap() },
         )
         val text = "Title,https://a.example.com/x\nhttps://a.example.com/x/\nurl,title"
         assertEquals(listOf("https://a.example.com/x"), massImport.parseUrls(text))

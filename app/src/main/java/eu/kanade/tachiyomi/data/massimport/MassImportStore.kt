@@ -8,8 +8,8 @@ import eu.kanade.tachiyomi.data.massimport.MassImportStore.loadErrors
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.storage.service.StorageManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -60,7 +60,7 @@ object MassImportStore {
     )
 
     private fun dir(): UniFile? = runCatching {
-        Injekt.get<StorageManager>().getMassImportDirectory()
+        Injekt.get<Context>().appGraph.storageManager.getMassImportDirectory()
     }.getOrNull()
 
     private fun urlsName(batchId: String) = "$URLS_PREFIX$batchId$URLS_SUFFIX"

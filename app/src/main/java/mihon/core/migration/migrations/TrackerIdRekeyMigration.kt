@@ -1,5 +1,8 @@
 package mihon.core.migration.migrations
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoSet
+import dev.zacsweers.metro.Inject
 import mihon.core.migration.Migration
 import mihon.core.migration.MigrationContext
 import tachiyomi.core.common.preference.Preference
@@ -19,12 +22,14 @@ import tachiyomi.core.common.util.lang.withIOContext
  * this migration only carries forward the per-tracker credential/token preferences, which are
  * keyed by id and would otherwise be orphaned under the old id and silently log the user out.
  */
-class TrackerIdRekeyMigration : Migration {
+@Inject
+@ContributesIntoSet(AppScope::class)
+class TrackerIdRekeyMigration(
+    private val preferenceStore: PreferenceStore,
+) : Migration {
     override val version: Float = 23f
 
     override suspend fun invoke(migrationContext: MigrationContext): Boolean = withIOContext {
-        val preferenceStore = migrationContext.get<PreferenceStore>() ?: return@withIOContext false
-
         val idRemaps = listOf(
             10L to 100L, // NovelUpdates
             11L to 101L, // NovelList

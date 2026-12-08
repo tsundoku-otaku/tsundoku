@@ -1,0 +1,6 @@
+-- Port of mihon 14.sqm blob 1519cd665d
+-- rescale Kitsu (sync_id 3) scores to native 2-20 int scale
+-- old scores were rescaled from Kitsu's 2-20 down to 1, 1.5, ..., 10 at the API boundary
+UPDATE manga_sync
+SET score = score * 2
+WHERE sync_id = 3;

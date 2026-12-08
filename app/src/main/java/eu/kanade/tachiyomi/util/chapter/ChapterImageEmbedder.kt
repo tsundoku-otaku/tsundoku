@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import coil3.imageLoader
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,9 +23,10 @@ import java.net.URL
 /**
  * Utility class for extracting image URLs from HTML and embedding them as base64.
  */
+@Inject
 class ChapterImageEmbedder(
-    private val networkHelper: NetworkHelper = Injekt.get(),
-    private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get(),
+    private val networkHelper: NetworkHelper,
+    private val novelDownloadPreferences: NovelDownloadPreferences,
 ) {
     private val client: OkHttpClient get() = networkHelper.client
 

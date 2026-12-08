@@ -10,11 +10,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.data.translation.TranslationEngineManager
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.domain.translation.service.TranslationPromptDefaults
@@ -22,8 +24,6 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsTranslationScreen : SearchableSettings {
 
@@ -31,7 +31,8 @@ object SettingsTranslationScreen : SearchableSettings {
 
     @Composable
     override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
-        val prefs = remember { Injekt.get<TranslationPreferences>() }
+        val context = LocalContext.current
+        val prefs = remember { context.appGraph.translationPreferences }
         return listOf(
             prefs.rateLimitDelayMs(),
             prefs.translationTimeoutMs(),
@@ -45,9 +46,10 @@ object SettingsTranslationScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val translationPreferences = remember { Injekt.get<TranslationPreferences>() }
-        val engineManager = remember { Injekt.get<TranslationEngineManager>() }
-        val translationService = remember { Injekt.get<eu.kanade.tachiyomi.data.translation.TranslationService>() }
+        val context = LocalContext.current
+        val translationPreferences = remember { context.appGraph.translationPreferences }
+        val engineManager = remember { context.appGraph.translationEngineManager }
+        val translationService = remember { context.appGraph.translationService }
         val navigator = LocalNavigator.currentOrThrow
 
         val progress by translationService.progressState.collectAsState()

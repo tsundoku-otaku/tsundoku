@@ -1,12 +1,10 @@
 package eu.kanade.tachiyomi.ui.library
 
 import eu.kanade.domain.manga.model.toSManga
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import tachiyomi.domain.library.model.LibraryManga
-import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 data class LibraryItem(
     val libraryManga: LibraryManga,
@@ -14,6 +12,11 @@ data class LibraryItem(
     val unreadCount: Long = -1,
     val isLocal: Boolean = false,
     val sourceLanguage: String = "",
+    /**
+     * Resolved by the builder: source lookups suspend, and these items are read synchronously
+     * (search matching, list URLs). Null when the source isn't loaded yet.
+     */
+    val source: Source? = null,
 ) {
     val id: Long = libraryManga.id
 
@@ -26,16 +29,11 @@ data class LibraryItem(
             sourceLanguage = sourceLanguage,
         )
 
-    companion object {
-        private val sourceManager: SourceManager by lazy { Injekt.get() }
-    }
-
     /**
      * Gets the full URL by combining the source base URL with the manga URL path
      */
     val fullUrl: String by lazy {
-        val source = sourceManager.getOrStub(libraryManga.manga.source)
-        source.getMangaUrlOrNull(libraryManga.manga.toSManga()) ?: libraryManga.manga.url
+        source?.getMangaUrlOrNull(libraryManga.manga.toSManga()) ?: libraryManga.manga.url
     }
 
     /**
@@ -70,7 +68,7 @@ data class LibraryItem(
     // Memoized: source resolution + name build is otherwise repeated per sub-term per item,
     // which is wasteful when filtering a 200k library.
     private val sourceName: String by lazy {
-        sourceManager.getOrStub(libraryManga.manga.source).getNameForMangaInfo()
+        source?.getNameForMangaInfo() ?: libraryManga.manga.source.toString()
     }
 
     private fun matchesDefault(

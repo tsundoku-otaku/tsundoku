@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.extension
 
 import eu.kanade.tachiyomi.source.CatalogueSource
+import mihon.domain.extension.model.ContentWarning
 
 /**
  * Interface for discovering extensions at test time.
@@ -32,7 +33,7 @@ data class ExtensionInfo(
     val pkgName: String,
     val versionName: String,
     val lang: String,
-    val isNsfw: Boolean,
+    val contentWarning: ContentWarning,
     val isNovel: Boolean,
     val sources: List<SourceInfo>,
 )
@@ -54,13 +55,13 @@ class RealExtensionDiscovery(
 ) : ExtensionDiscovery {
 
     override fun getInstalledExtensions(): List<ExtensionInfo> {
-        return extensionManager.installedExtensionsFlow.value.map { ext ->
+        return extensionManager.getLoadedExtensionsSnapshot().map { ext ->
             ExtensionInfo(
                 name = ext.name,
                 pkgName = ext.pkgName,
                 versionName = ext.versionName,
                 lang = ext.lang,
-                isNsfw = ext.isNsfw,
+                contentWarning = ext.contentWarning,
                 isNovel = ext.isNovel,
                 sources = ext.sources.map { source ->
                     SourceInfo(
@@ -76,20 +77,20 @@ class RealExtensionDiscovery(
     }
 
     override fun getTestableSources(): List<CatalogueSource> {
-        return extensionManager.installedExtensionsFlow.value
+        return extensionManager.getLoadedExtensionsSnapshot()
             .flatMap { ext -> ext.sources }
             .filterIsInstance<CatalogueSource>()
     }
 
     override fun getNovelSources(): List<CatalogueSource> {
-        return extensionManager.installedExtensionsFlow.value
+        return extensionManager.getLoadedExtensionsSnapshot()
             .filter { it.isNovel }
             .flatMap { ext -> ext.sources }
             .filterIsInstance<CatalogueSource>()
     }
 
     override fun getMangaSources(): List<CatalogueSource> {
-        return extensionManager.installedExtensionsFlow.value
+        return extensionManager.getLoadedExtensionsSnapshot()
             .filter { !it.isNovel }
             .flatMap { ext -> ext.sources }
             .filterIsInstance<CatalogueSource>()
@@ -119,7 +120,7 @@ class MockExtensionDiscovery : ExtensionDiscovery {
                 pkgName = "mock.${mock.name.lowercase().replace(" ", ".")}",
                 versionName = "1.0.0",
                 lang = "en",
-                isNsfw = false,
+                contentWarning = ContentWarning.SAFE,
                 isNovel = mock.isNovel,
                 sources = mock.sources.map { source ->
                     SourceInfo(

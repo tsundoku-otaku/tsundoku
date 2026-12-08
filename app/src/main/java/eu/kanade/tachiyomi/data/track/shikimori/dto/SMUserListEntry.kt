@@ -30,8 +30,8 @@ data class SMUserListManga(
 ) {
     fun altTitles(): List<String> = (listOf(russian) + english + japanese + synonyms).filterNotNull()
 
-    fun toTrack(trackId: Long): Track {
-        return Track.create(trackId).apply {
+    fun toTrack(trackerId: Long): Track {
+        return Track.create(trackerId).apply {
             title = name
             total_chapters = totalChapters
             tracking_url = url

@@ -1,5 +1,6 @@
 package tachiyomi.domain.manga.interactor
 
+import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -39,6 +40,7 @@ data class DuplicateScanResult(
  * Interactor to find duplicate novels in the library.
  * Uses database queries for efficient duplicate detection without blocking UI thread.
  */
+@Inject
 class FindDuplicateNovels(
     private val mangaRepository: MangaRepository,
 ) {

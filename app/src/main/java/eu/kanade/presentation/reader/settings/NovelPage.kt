@@ -30,6 +30,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -74,6 +75,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.i18n.MR
@@ -153,7 +155,7 @@ internal fun ColumnScope.NovelReadingTab(viewModel: ReaderSettingsViewModel, ren
     val autoSplitEnabled by viewModel.preferences.novelAutoSplitText.collectAsState()
 
     // Load custom fonts from FontManager
-    val fontManager = remember { FontManager(context) }
+    val fontManager = remember { context.appGraph.fontManager }
     val resolvedSystemFonts = systemFonts.map { (labelRes, value) -> stringResource(labelRes) to value }
     val allFonts by produceState(initialValue = resolvedSystemFonts) {
         val customFonts = fontManager.getInstalledFonts().map { font ->

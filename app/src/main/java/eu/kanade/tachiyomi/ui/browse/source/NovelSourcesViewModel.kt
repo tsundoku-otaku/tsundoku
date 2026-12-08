@@ -3,6 +3,11 @@ package eu.kanade.tachiyomi.ui.browse.source
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.interactor.DeleteSourcePinGroup
 import eu.kanade.domain.source.interactor.GetEnabledNovelSources
 import eu.kanade.domain.source.interactor.GetSourcePinGroups
@@ -23,18 +28,19 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Source
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.TreeMap
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class NovelSourcesViewModel(
-    private val getEnabledNovelSources: GetEnabledNovelSources = Injekt.get(),
-    private val toggleSource: ToggleSource = Injekt.get(),
-    private val toggleSourcePin: ToggleSourcePin = Injekt.get(),
-    private val manageFilterPresets: ManageFilterPresets = Injekt.get(),
-    private val setSourcePinGroups: SetSourcePinGroups = Injekt.get(),
-    private val getSourcePinGroups: GetSourcePinGroups = Injekt.get(),
-    private val deleteSourcePinGroup: DeleteSourcePinGroup = Injekt.get(),
+    private val getEnabledNovelSources: GetEnabledNovelSources,
+    private val toggleSource: ToggleSource,
+    private val toggleSourcePin: ToggleSourcePin,
+    private val manageFilterPresets: ManageFilterPresets,
+    private val setSourcePinGroups: SetSourcePinGroups,
+    private val getSourcePinGroups: GetSourcePinGroups,
+    private val deleteSourcePinGroup: DeleteSourcePinGroup,
 ) : ViewModel() {
 
     val state: StateFlow<NovelSourcesViewModel.State>

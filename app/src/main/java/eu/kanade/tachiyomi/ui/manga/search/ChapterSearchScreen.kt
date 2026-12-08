@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.ui.manga.search
 
-import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -8,12 +8,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.manga.ChapterSearchScreenContent
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
@@ -48,8 +52,6 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentSkipListMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -68,12 +70,7 @@ class ChapterSearchScreen(
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
 
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.MANGA_ID_KEY, mangaId)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> { create(mangaId) }
         val state by viewModel.state.collectAsStateWithLifecycle()
 
         ChapterSearchScreenContent(
@@ -89,17 +86,25 @@ class ChapterSearchScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val mangaId: Long,
-        private val getManga: GetManga = Injekt.get(),
-        private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-        private val sourceManager: SourceManager = Injekt.get(),
-        private val downloadManager: DownloadManager = Injekt.get(),
-        private val contentReader: ChapterContentReader = ChapterContentReader(
-            Injekt.get<Application>(),
-            Injekt.get<DownloadProvider>(),
-        ),
+        @Assisted private val mangaId: Long,
+        private val getManga: GetManga,
+        private val getChaptersByMangaId: GetChaptersByMangaId,
+        private val sourceManager: SourceManager,
+        private val downloadManager: DownloadManager,
+        context: Context,
+        downloadProvider: DownloadProvider,
     ) : ViewModel() {
+
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(mangaId: Long): Model
+        }
+
+        private val contentReader: ChapterContentReader = ChapterContentReader(context, downloadProvider)
 
         val state: StateFlow<State>
             field = MutableStateFlow<State>(State())
@@ -305,14 +310,6 @@ class ChapterSearchScreen(
                 val trimmed = text.trim()
                 if (trimmed.isEmpty()) return Double.NaN
                 return trimmed.replace(',', '.').toDoubleOrNull()
-            }
-
-            val MANGA_ID_KEY = CreationExtras.Key<Long>()
-
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(mangaId = get(MANGA_ID_KEY)!!)
-                }
             }
         }
     }

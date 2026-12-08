@@ -5,7 +5,6 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
@@ -15,10 +14,9 @@ import tachiyomi.domain.source.service.SourceManager
 @Execution(ExecutionMode.CONCURRENT)
 class SourceRateLimitPolicyTest {
 
-    private fun policy(vararg candidates: RateLimitCandidate, isInitialized: Boolean = true): SourceRateLimitPolicy {
+    private fun policy(vararg candidates: RateLimitCandidate): SourceRateLimitPolicy {
         val sourceManager = mockk<SourceManager> {
             every { getRateLimitCandidates() } returns candidates.toList()
-            every { this@mockk.isInitialized } returns MutableStateFlow(isInitialized)
         }
         val resolver = RateLimitResolver(NovelDownloadPreferences(InMemoryPreferenceStore()))
         return SourceRateLimitPolicy(sourceManager, resolver)
@@ -49,7 +47,6 @@ class SourceRateLimitPolicyTest {
         prefs.enableRequestThrottling().set(false)
         val sourceManager = mockk<SourceManager> {
             every { getRateLimitCandidates() } returns emptyList()
-            every { isInitialized } returns MutableStateFlow(true)
         }
         val policy = SourceRateLimitPolicy(sourceManager, RateLimitResolver(prefs))
 
@@ -192,7 +189,6 @@ class SourceRateLimitPolicyTest {
         val candidate = novelCandidate("example.com")
         val sourceManager = mockk<SourceManager> {
             every { getRateLimitCandidates() } returns listOf(candidate)
-            every { isInitialized } returns MutableStateFlow(true)
         }
         val resolver = RateLimitResolver(NovelDownloadPreferences(InMemoryPreferenceStore()))
         val policy = SourceRateLimitPolicy(sourceManager, resolver)
@@ -205,21 +201,20 @@ class SourceRateLimitPolicyTest {
     }
 
     @Test
-    fun `an uninitialized source manager is re-queried on every call instead of caching a cold result`() {
-        // Regression test: caching an empty/partial list from before extensions finish loading
+    fun `an empty list from before sources load is re-queried instead of cached`() {
+        // Regression test: caching the empty list from before extensions finish loading
         // would leave a real source's requests unthrottled for the whole cache TTL.
         val candidate = novelCandidate("example.com")
         val sourceManager = mockk<SourceManager> {
-            every { getRateLimitCandidates() } returns listOf(candidate)
-            every { isInitialized } returns MutableStateFlow(false)
+            every { getRateLimitCandidates() } returnsMany listOf(emptyList(), listOf(candidate))
         }
         val resolver = RateLimitResolver(NovelDownloadPreferences(InMemoryPreferenceStore()))
         val policy = SourceRateLimitPolicy(sourceManager, resolver)
 
         policy.specFor("example.com")
-        policy.specFor("example.com")
+        policy.specFor("example.com") shouldBe policy(candidate).specFor("example.com")
         policy.specFor("example.com")
 
-        verify(exactly = 3) { sourceManager.getRateLimitCandidates() }
+        verify(exactly = 2) { sourceManager.getRateLimitCandidates() }
     }
 }

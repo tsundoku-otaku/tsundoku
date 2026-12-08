@@ -7,10 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.manga.repository.MangaRepository
-import tachiyomi.domain.source.service.SourceManager
-import tachiyomi.domain.storage.service.StorageManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -24,9 +22,10 @@ object QuotesPortableMigrator {
 
     suspend fun run(): Int = withContext(Dispatchers.IO) {
         val context = Injekt.get<Application>()
-        val storageManager = Injekt.get<StorageManager>()
-        val mangaRepository = Injekt.get<MangaRepository>()
-        val sourceManager = Injekt.get<SourceManager>()
+        val appGraph = context.appGraph
+        val storageManager = appGraph.storageManager
+        val mangaRepository = appGraph.mangaRepository
+        val sourceManager = appGraph.sourceManager
 
         val quotesDir = storageManager.getQuotesDirectory() ?: return@withContext 0
         val legacyFiles = quotesDir.listFiles()

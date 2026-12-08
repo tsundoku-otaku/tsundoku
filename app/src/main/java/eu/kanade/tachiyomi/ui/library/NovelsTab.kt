@@ -22,13 +22,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.util.fastAll
 import androidx.lifecycle.compose.LifecycleStartEffect
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.library.DeleteLibraryMangaDialog
 import eu.kanade.presentation.library.LibrarySettingsDialog
@@ -55,6 +54,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import mihon.feature.migration.config.MigrationConfigScreen
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
@@ -69,8 +69,6 @@ import tachiyomi.presentation.core.screens.EmptyScreenAction
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 data object NovelsTab : Tab {
 
@@ -79,7 +77,8 @@ data object NovelsTab : Tab {
         get() {
             val isSelected = LocalTabNavigator.current.current.key == key
             val image = AnimatedImageVector.animatedVectorResource(R.drawable.anim_library_enter)
-            val libraryPreferences = remember { Injekt.get<tachiyomi.domain.library.service.LibraryPreferences>() }
+            val context = LocalContext.current
+            val libraryPreferences = remember { context.appGraph.libraryPreferences }
             val isJoined by libraryPreferences.joinedLibrary.collectAsState()
             return TabOptions(
                 index = 0u,
@@ -99,21 +98,15 @@ data object NovelsTab : Tab {
         val scope = rememberCoroutineScope()
         val haptic = LocalHapticFeedback.current
 
-        val libraryPreferences = remember { Injekt.get<tachiyomi.domain.library.service.LibraryPreferences>() }
+        val libraryPreferences = remember { context.appGraph.libraryPreferences }
         val isJoined by libraryPreferences.joinedLibrary.collectAsState()
         val libraryType = if (isJoined) LibraryViewModel.LibraryType.All else LibraryViewModel.LibraryType.Novel
-        val viewModel = viewModel<LibraryViewModel>(
-            factory = LibraryViewModel.Factory,
-            extras = CreationExtras {
-                set(LibraryViewModel.TYPE_KEY, libraryType)
-            },
-        )
-        val settingsViewModel = viewModel<LibrarySettingsViewModel>(
-            factory = LibrarySettingsViewModel.Factory,
-            extras = CreationExtras {
-                set(LibrarySettingsViewModel.TYPE_KEY, libraryType)
-            },
-        )
+        val viewModel = assistedMetroViewModel<LibraryViewModel, LibraryViewModel.Factory> {
+            create(libraryType)
+        }
+        val settingsViewModel = assistedMetroViewModel<LibrarySettingsViewModel, LibrarySettingsViewModel.Factory> {
+            create(libraryType)
+        }
         val state by viewModel.state.collectAsState()
 
         if (viewModel.paginationEnabled) {
@@ -212,11 +205,13 @@ data object NovelsTab : Tab {
                         navigator.push(MigrationConfigScreen(selection))
                     },
                     onCopyLinksClicked = {
-                        val urls = viewModel.getSelectedMangaUrls()
-                        if (urls.isNotEmpty()) {
-                            context.copyToClipboard("Novel Links", urls.joinToString("\n"))
+                        scope.launch {
+                            val urls = viewModel.getSelectedMangaUrls()
+                            if (urls.isNotEmpty()) {
+                                context.copyToClipboard("Novel Links", urls.joinToString("\n"))
+                            }
+                            viewModel.clearSelection()
                         }
-                        viewModel.clearSelection()
                     },
                     onUpdateClicked = viewModel::openUpdateSelectedDialog,
                     onTranslateClicked = {

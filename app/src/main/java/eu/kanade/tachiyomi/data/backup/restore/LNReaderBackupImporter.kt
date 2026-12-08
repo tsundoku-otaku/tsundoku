@@ -39,6 +39,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.intOrNull
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.manga.interactor.GetMangaByUrlAndSourceId
@@ -46,8 +47,6 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.LocalNovelSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -90,14 +89,15 @@ private object FlexibleBoolAsIntSerializer : KSerializer<Int> {
 class LNReaderBackupImporter(
     private val context: Context,
     private val notifier: BackupNotifier? = null,
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-    private val categoriesRestorer: CategoriesRestorer = CategoriesRestorer(),
-    private val mangaRestorer: MangaRestorer = MangaRestorer(),
-    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId = Injekt.get(),
-    private val stubSourceRepository: StubSourceRepository = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadProvider: DownloadProvider = Injekt.get(),
-    private val coverCache: CoverCache = Injekt.get(),
+    // Built by LNReaderImportJob with a runtime notifier, so dependencies come from the app graph.
+    private val jsPluginManager: JsPluginManager = context.appGraph.jsPluginManager,
+    private val categoriesRestorer: CategoriesRestorer = context.appGraph.categoriesRestorer,
+    private val mangaRestorer: MangaRestorer = context.appGraph.mangaRestorer,
+    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId = context.appGraph.getMangaByUrlAndSourceId,
+    private val stubSourceRepository: StubSourceRepository = context.appGraph.stubSourceRepository,
+    private val sourceManager: SourceManager = context.appGraph.sourceManager,
+    private val downloadProvider: DownloadProvider = context.appGraph.downloadProvider,
+    private val coverCache: CoverCache = context.appGraph.coverCache,
 ) {
 
     private val json = Json {

@@ -24,14 +24,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.tachiyomi.data.translation.TranslationEngineManager
+import mihon.app.di.appGraph
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Data class representing a translation language option.
@@ -89,7 +89,8 @@ private fun DialogContent(
     var selected by remember { mutableStateOf(currentLanguage) }
 
     // Use the selected engine's supported languages, falling back to a basic list
-    val engineManager = remember { Injekt.get<TranslationEngineManager>() }
+    val context = LocalContext.current
+    val engineManager = remember { context.appGraph.translationEngineManager }
     val languages = remember {
         val engineLangs = engineManager.getSupportedLanguages()
         if (engineLangs.isNotEmpty()) {
