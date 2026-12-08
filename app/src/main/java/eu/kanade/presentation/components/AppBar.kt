@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
@@ -251,6 +252,16 @@ fun AppBarActions(
                         showMenu = false
                     },
                     text = { Text(it.title, fontWeight = FontWeight.Normal) },
+                    trailingIcon = if (it.isChecked) {
+                        {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = stringResource(MR.strings.selected),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
         }
@@ -429,5 +440,6 @@ sealed interface AppBar {
     data class OverflowAction(
         val title: String,
         val onClick: () -> Unit,
+        val isChecked: Boolean = false,
     ) : AppBarAction
 }
