@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.ui.download
 
 import android.content.Context
-import android.view.MenuItem
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.zacsweers.metro.AppScope
@@ -9,25 +9,17 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.presentation.util.chapterTitleOrNumber
-import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
-import eu.kanade.tachiyomi.databinding.DownloadListBinding
 import eu.kanade.tachiyomi.source.isNovelSource
-import eu.kanade.tachiyomi.source.model.Page
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.WhileSubscribed
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -93,18 +85,11 @@ class DownloadQueueViewModel(
     private val libraryPreferences: LibraryPreferences,
 ) : ViewModel() {
 
-    // Manga groups: structural changes only. Per-row status/progress is driven by the
-    // RecyclerView via getDownloadStatusFlow()/getDownloadProgressFlow().
-    val state: StateFlow<List<DownloadHeaderItem>> = downloadManager.queueState
+    val state: StateFlow<List<DownloadQueueSection>> = downloadManager.queueState
         .map { downloads ->
             downloads.filterNot { it.source.isNovelSource() }
-                .groupBy { it.source.id }
-                .map { (sourceId, group) ->
-                    val source = group.first().source
-                    DownloadHeaderItem(sourceId, source.name, group.size).apply {
-                        addSubItems(0, group.map { DownloadItem(it, this) })
-                    }
-                }
+                .groupBy { it.source }
+                .map { (source, downloads) -> DownloadQueueSection(source.id, source.name, downloads) }
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), emptyList())
@@ -117,90 +102,6 @@ class DownloadQueueViewModel(
 
     val titleMaxLines = libraryPreferences.titleMaxLines.changes()
         .stateIn(viewModelScope, SharingStarted.Lazily, libraryPreferences.titleMaxLines.get())
-
-    lateinit var controllerBinding: DownloadListBinding
-
-    /**
-     * Adapter containing the active downloads.
-     */
-    var adapter: DownloadAdapter? = null
-
-    /**
-     * Map of jobs for active downloads.
-     */
-    private val progressJobs = mutableMapOf<Download, Job>()
-
-    val listener = object : DownloadAdapter.DownloadItemListener {
-        /**
-         * Called when an item is released from a drag.
-         *
-         * @param position The position of the released item.
-         */
-        override fun onItemReleased(position: Int) {
-            val adapter = adapter ?: return
-            val downloads = adapter.headerItems.flatMap { header ->
-                adapter.getSectionItems(header).map { item ->
-                    (item as DownloadItem).download
-                }
-            }
-            reorder(downloads)
-        }
-
-        /**
-         * Called when the menu item of a download is pressed
-         *
-         * @param position The position of the item
-         * @param menuItem The menu Item pressed
-         */
-        override fun onMenuItemClick(position: Int, menuItem: MenuItem) {
-            val item = adapter?.getItem(position) ?: return
-            if (item is DownloadItem) {
-                when (menuItem.itemId) {
-                    R.id.move_to_top, R.id.move_to_bottom -> {
-                        val headerItems = adapter?.headerItems ?: return
-                        val newDownloads = mutableListOf<Download>()
-                        headerItems.forEach { headerItem ->
-                            headerItem as DownloadHeaderItem
-                            if (headerItem == item.header) {
-                                headerItem.removeSubItem(item)
-                                if (menuItem.itemId == R.id.move_to_top) {
-                                    headerItem.addSubItem(0, item)
-                                } else {
-                                    headerItem.addSubItem(item)
-                                }
-                            }
-                            newDownloads.addAll(headerItem.subItems.map { it.download })
-                        }
-                        reorder(newDownloads)
-                    }
-                    R.id.move_to_top_series, R.id.move_to_bottom_series -> {
-                        val (selectedSeries, otherSeries) = adapter?.currentItems
-                            ?.filterIsInstance<DownloadItem>()
-                            ?.map(DownloadItem::download)
-                            ?.partition { item.download.mangaId == it.mangaId }
-                            ?: Pair(emptyList(), emptyList())
-                        if (menuItem.itemId == R.id.move_to_top_series) {
-                            reorder(selectedSeries + otherSeries)
-                        } else {
-                            reorder(otherSeries + selectedSeries)
-                        }
-                    }
-                    R.id.cancel_download -> {
-                        cancel(listOf(item.download))
-                    }
-                    R.id.cancel_series -> {
-                        val allDownloadsForSeries = adapter?.currentItems
-                            ?.filterIsInstance<DownloadItem>()
-                            ?.filter { item.download.mangaId == it.download.mangaId }
-                            ?.map(DownloadItem::download)
-                        if (!allDownloadsForSeries.isNullOrEmpty()) {
-                            cancel(allDownloadsForSeries)
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     init {
         // Novel groups: this is a Compose list, so it must also re-emit on per-download status
@@ -244,19 +145,8 @@ class DownloadQueueViewModel(
         }
     }
 
-    override fun onCleared() {
-        for (job in progressJobs.values) {
-            job.cancel()
-        }
-        progressJobs.clear()
-        adapter = null
-    }
-
     val isDownloaderRunning = downloadManager.isDownloaderRunning
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), false)
-
-    fun getDownloadStatusFlow() = downloadManager.statusFlow()
-    fun getDownloadProgressFlow() = downloadManager.progressFlow()
 
     fun startDownloads() {
         downloadManager.startDownloads()
@@ -312,19 +202,20 @@ class DownloadQueueViewModel(
         viewModelScope.launch { downloadManager.cancelQueuedDownloads(downloads) }
     }
 
-    fun <R : Comparable<R>> reorderQueue(selector: (DownloadItem) -> R?, reverse: Boolean = false) {
-        val adapter = adapter ?: return
-        val newDownloads = mutableListOf<Download>()
-        adapter.headerItems.forEach { headerItem ->
-            headerItem as DownloadHeaderItem
-            headerItem.subItems = headerItem.subItems.sortedBy(selector).toMutableList().apply {
-                if (reverse) {
-                    reverse()
+    /**
+     * Moves [download] to the top or bottom of its section.
+     */
+    fun move(download: Download, toTop: Boolean) {
+        reorder(
+            state.value.flatMap { section ->
+                if (download in section.downloads) {
+                    val others = section.downloads - download
+                    if (toTop) listOf(download) + others else others + download
+                } else {
+                    section.downloads
                 }
-            }
-            newDownloads.addAll(headerItem.subItems.map { it.download })
-        }
-        reorderSubsetKeepingOthers(newDownloads)
+            },
+        )
     }
 
     fun reorderNovelQueueByGroupOrder(groupOrder: List<Long>) {
@@ -337,88 +228,42 @@ class DownloadQueueViewModel(
     }
 
     /**
-     * Called when the status of a download changes.
-     *
-     * @param download the download whose status has changed.
+     * Moves all the downloads of the manga of [download] to the top or bottom of the queue.
      */
-    fun onStatusChange(download: Download) {
-        // Keep the row UI (e.g., error text) in sync with state changes.
-        getHolder(download)?.notifyStatus()
-        when (download.status) {
-            Download.State.DOWNLOADING -> {
-                launchProgressJob(download)
-                // Initial update of the downloaded pages
-                onUpdateDownloadedPages(download)
-            }
-            Download.State.DOWNLOADED -> {
-                cancelProgressJob(download)
-                onUpdateProgress(download)
-                onUpdateDownloadedPages(download)
-            }
-            Download.State.ERROR -> cancelProgressJob(download)
-            else -> {
-                /* unused */
-            }
+    fun moveSeries(download: Download, toTop: Boolean) {
+        val (selectedSeries, otherSeries) = state.value
+            .flatMap { it.downloads }
+            .partition { it.mangaId == download.mangaId }
+        reorder(if (toTop) selectedSeries + otherSeries else otherSeries + selectedSeries)
+    }
+
+    fun cancelSeries(download: Download) {
+        val allDownloadsForSeries = state.value
+            .flatMap { it.downloads }
+            .filter { it.mangaId == download.mangaId }
+        if (allDownloadsForSeries.isNotEmpty()) {
+            cancel(allDownloadsForSeries)
         }
     }
 
     /**
-     * Observe the progress of a download and notify the view.
-     *
-     * @param download the download to observe its progress.
+     * Sorts the downloads of every section by [selector].
      */
-    private fun launchProgressJob(download: Download) {
-        val job = viewModelScope.launch {
-            val pages = download.pagesFlow.filterNotNull().first()
-            val progressFlows = pages.map(Page::progressFlow)
-            combine(progressFlows, Array<Int>::sum)
-                .distinctUntilChanged()
-                .debounce(50.milliseconds)
-                .collectLatest {
-                    onUpdateProgress(download)
-                }
-        }
-
-        // Avoid leaking jobs
-        progressJobs.remove(download)?.cancel()
-
-        progressJobs[download] = job
-    }
-
-    /**
-     * Unsubscribes the given download from the progress subscriptions.
-     *
-     * @param download the download to unsubscribe.
-     */
-    private fun cancelProgressJob(download: Download) {
-        progressJobs.remove(download)?.cancel()
-    }
-
-    /**
-     * Called when the progress of a download changes.
-     *
-     * @param download the download whose progress has changed.
-     */
-    private fun onUpdateProgress(download: Download) {
-        getHolder(download)?.notifyProgress()
-    }
-
-    /**
-     * Called when a page of a download is downloaded.
-     *
-     * @param download the download whose page has been downloaded.
-     */
-    fun onUpdateDownloadedPages(download: Download) {
-        getHolder(download)?.notifyDownloadedPages()
-    }
-
-    /**
-     * Returns the holder for the given download.
-     *
-     * @param download the download to find.
-     * @return the holder of the download or null if it's not bound.
-     */
-    private fun getHolder(download: Download): DownloadHolder? {
-        return controllerBinding.root.findViewHolderForItemId(download.chapterId) as? DownloadHolder
+    fun <R : Comparable<R>> reorderQueue(selector: (Download) -> R?, reverse: Boolean = false) {
+        reorder(
+            state.value.flatMap { section ->
+                section.downloads.sortedBy(selector).let { if (reverse) it.reversed() else it }
+            },
+        )
     }
 }
+
+/**
+ * Downloads of the queue from one source.
+ */
+@Immutable
+data class DownloadQueueSection(
+    val id: Long,
+    val name: String,
+    val downloads: List<Download>,
+)

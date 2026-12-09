@@ -1,18 +1,21 @@
 package eu.kanade.tachiyomi.ui.download
 
-import android.view.LayoutInflater
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -36,7 +39,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,17 +48,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.ViewCompat
-import androidx.core.view.updatePadding
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.metroViewModel
@@ -64,14 +61,11 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.presentation.components.NestedMenuItem
+import eu.kanade.presentation.download.DownloadQueueList
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.data.download.model.Download
-import eu.kanade.tachiyomi.data.translation.TranslationService
-import eu.kanade.tachiyomi.databinding.DownloadListBinding
 import eu.kanade.tachiyomi.util.system.copyToClipboard
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.Sort
@@ -87,7 +81,6 @@ import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
-import kotlin.math.roundToInt
 
 private enum class DownloadQueueFilter {
     All,
@@ -100,7 +93,6 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val scope = rememberCoroutineScope()
         val viewModel = metroViewModel<DownloadQueueViewModel>()
         val mangaList by viewModel.state.collectAsStateWithLifecycle()
         val novelList by viewModel.novelState.collectAsStateWithLifecycle()
@@ -122,28 +114,17 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
             derivedStateOf {
                 if (filterMode == DownloadQueueFilter.All) return@derivedStateOf mangaList
 
-                mangaList.mapNotNull { header ->
-                    val filteredDownloads = header.subItems
-                        .map { it.download }
-                        .filter {
-                            when (filterMode) {
-                                DownloadQueueFilter.Active ->
-                                    it.status == Download.State.DOWNLOADING ||
-                                        it.status == Download.State.QUEUE
-                                DownloadQueueFilter.Errors -> it.status == Download.State.ERROR
-                                DownloadQueueFilter.All -> true
-                            }
+                mangaList.mapNotNull { section ->
+                    val filteredDownloads = section.downloads.filter {
+                        when (filterMode) {
+                            DownloadQueueFilter.Active ->
+                                it.status == Download.State.DOWNLOADING ||
+                                    it.status == Download.State.QUEUE
+                            DownloadQueueFilter.Errors -> it.status == Download.State.ERROR
+                            DownloadQueueFilter.All -> true
                         }
-
-                    if (filteredDownloads.isEmpty()) return@mapNotNull null
-
-                    DownloadHeaderItem(
-                        id = header.id,
-                        name = header.name,
-                        size = filteredDownloads.size,
-                    ).apply {
-                        addSubItems(0, filteredDownloads.map { DownloadItem(it, this) })
                     }
+                    if (filteredDownloads.isEmpty()) null else section.copy(downloads = filteredDownloads)
                 }
             }
         }
@@ -162,7 +143,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
         }
 
         val mangaCount by remember {
-            derivedStateOf { mangaList.sumOf { it.subItems.size } }
+            derivedStateOf { mangaList.sumOf { it.downloads.size } }
         }
         val novelCount by remember {
             derivedStateOf { novelList.sumOf { it.totalChapters } }
@@ -353,7 +334,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 text = { Text(text = stringResource(MR.strings.action_newest)) },
                                                 onClick = {
                                                     viewModel.reorderQueue(
-                                                        { it.download.chapterDateUpload },
+                                                        { it.chapterDateUpload },
                                                         true,
                                                     )
                                                     closeMenu()
@@ -363,7 +344,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 text = { Text(text = stringResource(MR.strings.action_oldest)) },
                                                 onClick = {
                                                     viewModel.reorderQueue(
-                                                        { it.download.chapterDateUpload },
+                                                        { it.chapterDateUpload },
                                                         false,
                                                     )
                                                     closeMenu()
@@ -380,7 +361,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 text = { Text(text = stringResource(MR.strings.action_asc)) },
                                                 onClick = {
                                                     viewModel.reorderQueue(
-                                                        { it.download.chapterNumber },
+                                                        { it.chapterNumber },
                                                         false,
                                                     )
                                                     closeMenu()
@@ -390,7 +371,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 text = { Text(text = stringResource(MR.strings.action_desc)) },
                                                 onClick = {
                                                     viewModel.reorderQueue(
-                                                        { it.download.chapterNumber },
+                                                        { it.chapterNumber },
                                                         true,
                                                     )
                                                     closeMenu()
@@ -408,7 +389,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 text = { Text(text = stringResource(MR.strings.action_desc)) },
                                                 onClick = {
                                                     viewModel.reorderQueue(
-                                                        { it.download.progress },
+                                                        { it.progress },
                                                         true,
                                                     )
                                                     closeMenu()
@@ -418,7 +399,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 text = { Text(text = stringResource(MR.strings.action_asc)) },
                                                 onClick = {
                                                     viewModel.reorderQueue(
-                                                        { it.download.progress },
+                                                        { it.progress },
                                                         false,
                                                     )
                                                     closeMenu()
@@ -436,7 +417,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 text = { Text(text = stringResource(MR.strings.action_asc)) },
                                                 onClick = {
                                                     viewModel.reorderQueue(
-                                                        { it.download.source.name.lowercase() },
+                                                        { it.source.name.lowercase() },
                                                         false,
                                                     )
                                                     closeMenu()
@@ -446,7 +427,7 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                                 text = { Text(text = stringResource(MR.strings.action_desc)) },
                                                 onClick = {
                                                     viewModel.reorderQueue(
-                                                        { it.download.source.name.lowercase() },
+                                                        { it.source.name.lowercase() },
                                                         true,
                                                     )
                                                     closeMenu()
@@ -538,16 +519,6 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                         },
                     )
                 } else {
-                    val density = LocalDensity.current
-                    val layoutDirection = LocalLayoutDirection.current
-                    val left = with(density) {
-                        contentPadding.calculateLeftPadding(layoutDirection).toPx().roundToInt()
-                    }
-                    val right = with(density) {
-                        contentPadding.calculateRightPadding(layoutDirection).toPx().roundToInt()
-                    }
-                    val bottom = with(density) { contentPadding.calculateBottomPadding().toPx().roundToInt() }
-
                     Box(modifier = Modifier.nestedScroll(nestedScrollConnection)) {
                         if (selectedTab == 2) {
                             TranslationQueueContent(
@@ -560,45 +531,19 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                 onRemoveTask = translationService::dequeue,
                             )
                         } else if (selectedTab == 1) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxWidth(),
-                                factory = { context ->
-                                    viewModel.controllerBinding =
-                                        DownloadListBinding.inflate(LayoutInflater.from(context))
-                                    viewModel.adapter = DownloadAdapter(viewModel.listener)
-                                    viewModel.controllerBinding.root.adapter = viewModel.adapter
-                                    viewModel.adapter?.isHandleDragEnabled = canReorder
-                                    viewModel.controllerBinding.root.layoutManager =
-                                        LinearLayoutManager(context)
-
-                                    ViewCompat.setNestedScrollingEnabled(
-                                        viewModel.controllerBinding.root,
-                                        true,
-                                    )
-
-                                    scope.launch(Dispatchers.Main) {
-                                        viewModel.getDownloadStatusFlow()
-                                            .collect(viewModel::onStatusChange)
-                                    }
-                                    scope.launch(Dispatchers.Main) {
-                                        viewModel.getDownloadProgressFlow()
-                                            .collect(viewModel::onUpdateDownloadedPages)
-                                    }
-
-                                    viewModel.controllerBinding.root
-                                },
-                                update = {
-                                    viewModel.controllerBinding.root
-                                        .updatePadding(
-                                            left = left,
-                                            top = 0,
-                                            right = right,
-                                            bottom = bottom,
-                                        )
-
-                                    viewModel.adapter?.isHandleDragEnabled = canReorder
-                                    viewModel.adapter?.updateDataSet(filteredMangaList)
-                                },
+                            DownloadQueueList(
+                                sections = filteredMangaList,
+                                lazyListState = rememberLazyListState(),
+                                contentPadding = PaddingValues(
+                                    start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
+                                    end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
+                                    bottom = contentPadding.calculateBottomPadding(),
+                                ),
+                                onReorder = viewModel::reorder,
+                                onMove = viewModel::move,
+                                onMoveSeries = viewModel::moveSeries,
+                                onCancel = { viewModel.cancel(listOf(it)) },
+                                onCancelSeries = viewModel::cancelSeries,
                             )
                         } else {
                             androidx.compose.foundation.lazy.LazyColumn(

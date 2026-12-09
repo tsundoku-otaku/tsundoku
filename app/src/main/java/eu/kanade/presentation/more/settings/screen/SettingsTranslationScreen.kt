@@ -342,8 +342,9 @@ object SettingsTranslationScreen : SearchableSettings {
                     error != null -> error
                     else -> loadModelsSummaryStr
                 },
-                enabled = loadingModelsEngineId == null,
-                onClick = {
+                onClick = onClick@{
+                    // Settings items can't be disabled here, so a tap during a load is ignored
+                    if (loadingModelsEngineId != null) return@onClick
                     loadingModelsEngineId = engineId
                     modelListErrors.remove(engineId)
                     scope.launch {

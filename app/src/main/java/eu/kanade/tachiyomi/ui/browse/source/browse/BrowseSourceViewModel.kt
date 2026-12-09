@@ -125,8 +125,10 @@ class BrowseSourceViewModel(
 
     // Every Local novels entry listed while this screen has been alive, which the Delete action resolves rows
     // against. Declared here so that it is registered before the pager can load anything.
-    private val localNovelListings = (source as? LocalNovelSource)?.let {
+    private val localNovelListings = if (sourceId == LocalNovelSource.ID) {
         LocalNovelListingRecord().also(LocalNovelSource::registerListingRecord)
+    } else {
+        null
     }
 
     // Current page number from paging source
@@ -199,10 +201,9 @@ class BrowseSourceViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val source = sourceManager.getOrStub(sourceId)
 
-            // Get initial filters from source
+            // Get initial filters from source, with the default preset applied before the first search
             val initialFilters = if (source is CatalogueSource) source.getFilterList() else FilterList()
-
-            val defaultPreset = if (source is CatalogueSource) filterPresets.value.find { it.isDefault } else null
+            val defaultPreset = filterPresets.value.find { it.isDefault }.takeIf { source is CatalogueSource }
             defaultPreset?.let { ManageFilterPresets.applyPresetState(initialFilters, it.filterState) }
 
             state.update {
@@ -507,11 +508,8 @@ class BrowseSourceViewModel(
     fun changeMangaFavorite(manga: Manga) {
         appScope.launch {
             val update = if (manga.favorite) {
-                val coverLastModified = manga.removeCovers(coverCache).coverLastModified
-                MangaUpdate(manga.id) {
-                    favoriteAt = null
-                    if (coverLastModified != manga.coverLastModified) this.coverLastModified = coverLastModified
-                }
+                manga.removeCovers(coverCache)
+                MangaUpdate(manga.id) { favoriteAt = null }
             } else {
                 setMangaDefaultChapterFlags.await(manga)
                 addTracks.bindEnhancedTrackers(manga, sourceManager.getOrStub(manga.source))

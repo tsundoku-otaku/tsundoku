@@ -32,6 +32,7 @@ import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.storage.service.StorageManager
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 
 /**
@@ -257,11 +258,9 @@ class JsPluginManager(
             }
 
             // Save to disk
-            val pluginFile = dir.replaceFile("${plugin.id}.js") ?: throw Exception("Failed to create plugin file")
-            pluginFile.writeUtf8(code)
+            dir.replaceFileWith("${plugin.id}.js", code)
 
             // Save metadata
-            val metadataFile = dir.replaceFile("${plugin.id}.json") ?: throw Exception("Failed to create metadata file")
             val installedPlugin = InstalledJsPlugin(
                 plugin = plugin,
                 code = code,
@@ -270,7 +269,7 @@ class JsPluginManager(
             )
             val metadataJson = json.encodeToString(installedPlugin.plugin)
             logcat(LogPriority.INFO) { "Saving metadata for ${plugin.id}: ${metadataJson.take(200)}" }
-            metadataFile.writeText(metadataJson)
+            dir.replaceFileWith("${plugin.id}.json", metadataJson)
 
             // Update state
             _installedPlugins.update { current ->
@@ -353,12 +352,10 @@ class JsPluginManager(
                 return@withContext false
             }
 
-            val pluginFile = dir.replaceFile("${plugin.id}.js") ?: throw Exception("Failed to create plugin file")
-            pluginFile.writeUtf8(code)
+            dir.replaceFileWith("${plugin.id}.js", code)
 
-            val metadataFile = dir.replaceFile("${plugin.id}.json") ?: throw Exception("Failed to create metadata file")
             val metadataJson = json.encodeToString(plugin)
-            metadataFile.writeText(metadataJson)
+            dir.replaceFileWith("${plugin.id}.json", metadataJson)
 
             val installedPlugin = InstalledJsPlugin(
                 plugin = plugin,
@@ -763,6 +760,27 @@ class JsPluginManager(
             return null
         }
         return findFile(name) ?: tmpFile
+    }
+
+    /**
+     * Writes [text] to a staged file first, so a failed write keeps the installed file.
+     */
+    private fun UniFile.replaceFileWith(name: String, text: String) {
+        val stagedName = "$name.part"
+        findFile(stagedName)?.delete()
+        val staged = createFile(stagedName) ?: throw IOException("Unable to create $stagedName")
+        try {
+            staged.writeUtf8(text)
+        } catch (e: Exception) {
+            staged.delete()
+            throw e
+        }
+        findFile(name)?.delete()
+        if (!staged.renameTo(name)) {
+            staged.delete()
+            val target = replaceFile(name) ?: throw IOException("Unable to replace $name")
+            target.writeUtf8(text)
+        }
     }
 
     private fun UniFile.readText(): String {

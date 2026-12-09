@@ -22,14 +22,8 @@ interface ChapterRepository {
 
     suspend fun getChapterByMangaId(mangaId: Long, applyScanlatorFilter: Boolean = false): List<Chapter>
 
-    /**
-     * Chapters of [mangaId] with the memo as stored bytes instead of [Chapter.memo], so backing up a large library
-     * doesn't parse and re-encode every chapter's memo.
-     */
-    suspend fun <T : Any> getChaptersForBackup(
-        mangaId: Long,
-        mapper: (chapter: Chapter, memo: ByteArray) -> T,
-    ): List<T>
+    suspend fun getChaptersByMangaIds(mangaIds: List<Long>): Map<Long, List<Chapter>>
+
     suspend fun getChapterSummaryByMangaId(mangaId: Long): ChapterSummary
 
     suspend fun getScanlatorsByMangaId(mangaId: Long): List<String>

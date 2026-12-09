@@ -68,8 +68,8 @@ class ChapterContentReaderTest {
             every { listFiles() } returns arrayOf(*dirs)
             every { findFile(any()) } answers { dirs.firstOrNull { it.name == firstArg() } }
         }
-        every { downloadProvider.findMangaDir(manga.title, source) } returns mangaDir
-        every { downloadProvider.findChapterDir(any(), any(), any(), manga.title, source) } answers {
+        coEvery { downloadProvider.findMangaDir(manga.title, source) } returns mangaDir
+        coEvery { downloadProvider.findChapterDir(any(), any(), any(), manga.title, source) } answers {
             dirs.firstOrNull { it.name == firstArg() }
         }
     }
@@ -84,8 +84,8 @@ class ChapterContentReaderTest {
         }
 
         assertEquals(listOf("<p>one</p>", "<p>two</p>"), texts)
-        verify(exactly = 1) { downloadProvider.findMangaDir(manga.title, source) }
-        verify(exactly = 0) { downloadProvider.findChapterDir(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { downloadProvider.findMangaDir(manga.title, source) }
+        coVerify(exactly = 0) { downloadProvider.findChapterDir(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -98,7 +98,7 @@ class ChapterContentReaderTest {
 
         assertNull(text)
         assertEquals(contentReader.readDownloadedContent(manga, missing, source), text)
-        verify { downloadProvider.findChapterDir("Chapter 9", any(), any(), manga.title, source) }
+        coVerify { downloadProvider.findChapterDir("Chapter 9", any(), any(), manga.title, source) }
     }
 
     @Test

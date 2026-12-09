@@ -347,7 +347,7 @@ class LibraryPreferences(
     )
     val enableChapterNameHash: Preference<Boolean> = preferenceStore.getBoolean(
         "pref_enable_chapter_name_hash",
-        false,
+        true,
     )
 
     val mangaReadProgress100: Preference<Boolean> = preferenceStore.getBoolean("pref_manga_read_progress_100", true)

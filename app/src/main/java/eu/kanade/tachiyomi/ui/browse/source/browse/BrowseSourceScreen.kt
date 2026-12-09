@@ -292,7 +292,7 @@ data class BrowseSourceScreen(
                         icon = Icons.Outlined.Image,
                         onClick = {
                             viewModel.refreshLocalNovelCovers(state.selection) { count ->
-                                scope.launchIO {
+                                scope.launch(Dispatchers.IO) {
                                     snackbarHostState.showSnackbar(
                                         context.stringResource(TDMR.strings.local_novel_source_covers_refreshed, count),
                                         duration = SnackbarDuration.Short,
