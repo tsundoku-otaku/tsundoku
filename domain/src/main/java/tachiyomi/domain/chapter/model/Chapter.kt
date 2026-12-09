@@ -16,8 +16,6 @@ data class Chapter(
     val dateUpload: Long,
     val chapterNumber: Double,
     val scanlator: String?,
-    val lastModifiedAt: Long,
-    val version: Long,
     val locked: Boolean = false,
     val memo: JsonObject,
 ) {
@@ -49,8 +47,6 @@ data class Chapter(
             dateUpload = -1,
             chapterNumber = -1.0,
             scanlator = null,
-            lastModifiedAt = 0,
-            version = 1,
             locked = false,
             memo = JsonObject.EMPTY,
         )

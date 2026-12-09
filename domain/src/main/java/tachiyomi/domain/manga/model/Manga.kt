@@ -19,11 +19,10 @@ import java.io.Serializable as JavaSerializable
 data class Manga(
     val id: Long,
     val source: Long,
-    val favorite: Boolean,
     val lastUpdate: Long,
     val nextUpdate: Long,
     val fetchInterval: Int,
-    val dateAdded: Long,
+    val favoriteAt: Long?,
     val viewerFlags: Long,
     val chapterFlags: Long,
     val coverLastModified: Long,
@@ -38,13 +37,13 @@ data class Manga(
     val thumbnailUrl: String?,
     val updateStrategy: UpdateStrategy,
     val initialized: Boolean,
-    val lastModifiedAt: Long,
-    val favoriteModifiedAt: Long?,
-    val version: Long,
     val notes: String,
     val isNovel: Boolean = false,
     val memo: JsonObject,
 ) : JavaSerializable {
+
+    val favorite: Boolean
+        get() = favoriteAt != null
 
     val expectedNextUpdate: Instant?
         get() = nextUpdate
@@ -120,11 +119,10 @@ data class Manga(
             url = "",
             title = "",
             source = -1L,
-            favorite = false,
             lastUpdate = 0L,
             nextUpdate = 0L,
             fetchInterval = 0,
-            dateAdded = 0L,
+            favoriteAt = null,
             viewerFlags = 0L,
             chapterFlags = 0L,
             coverLastModified = 0L,
@@ -136,9 +134,6 @@ data class Manga(
             thumbnailUrl = null,
             updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
             initialized = false,
-            lastModifiedAt = 0L,
-            favoriteModifiedAt = null,
-            version = 0L,
             notes = "",
             alternativeTitles = emptyList(),
             isNovel = false,

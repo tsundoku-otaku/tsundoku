@@ -1,46 +1,43 @@
 package eu.kanade.tachiyomi.data.backup.restore.restorers
 
-import app.cash.sqldelight.async.coroutines.awaitAsOne
 import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
-import tachiyomi.data.Database
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
+import tachiyomi.domain.category.model.NewCategory
+import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.library.service.LibraryPreferences
 
 @Inject
 class CategoriesRestorer(
-    private val database: Database,
+    private val categoryRepository: CategoryRepository,
     private val getCategories: GetCategories,
     private val libraryPreferences: LibraryPreferences,
 ) {
 
     suspend operator fun invoke(backupCategories: List<BackupCategory>) {
-        if (backupCategories.isNotEmpty()) {
-            val dbCategories = getCategories.await()
-            val dbCategoriesByName = dbCategories.groupByTo(mutableMapOf()) { it.name }
-            var nextOrder = dbCategories.maxOfOrNull { it.order }?.plus(1) ?: 0
-            val backupNames = backupCategories.mapTo(mutableSetOf()) { it.name }
+        if (backupCategories.isEmpty()) return
 
-            val categories = backupCategories
-                .sortedBy { it.order }
-                .map {
-                    val name = dbCategoriesByName.restoreName(it.name, it.contentType, backupNames)
-                    dbCategoriesByName[name]?.restoreMatch(it.contentType)?.let { dbCategory -> return@map dbCategory }
-                    val order = nextOrder++
-                    database.categoriesQueries.insert(name, order, it.flags, it.contentType.toLong())
-                    database.categoriesQueries.selectLastInsertedRowId()
-                        .awaitAsOne()
-                        .let { id -> it.toCategory(id).copy(name = name, order = order) }
-                        .also { category -> dbCategoriesByName.getOrPut(name) { mutableListOf() }.add(category) }
-                }
+        val dbCategories = getCategories.await()
+        val categoriesByName = dbCategories.groupByTo(mutableMapOf()) { it.name }
+        val backupNames = backupCategories.mapTo(mutableSetOf()) { it.name }
 
-            libraryPreferences.categorizedDisplaySettings.set(
-                (dbCategories + categories)
-                    .distinctBy { it.flags }
-                    .size > 1,
-            )
+        val newCategories = backupCategories
+            .sortedBy { it.order }
+            .mapNotNull {
+                val name = categoriesByName.restoreName(it.name, it.contentType, backupNames)
+                if (categoriesByName[name]?.restoreMatch(it.contentType) != null) return@mapNotNull null
+                // Not stored yet, only here so later backup categories see the name as taken
+                categoriesByName.getOrPut(name) { mutableListOf() }.add(it.toCategory(id = -1).copy(name = name))
+                NewCategory(name = name, flags = it.flags, contentType = it.contentType)
+            }
+        categoryRepository.insertAll(newCategories)
+
+        val flags = buildSet {
+            dbCategories.mapTo(this) { it.flags }
+            newCategories.mapTo(this) { it.flags }
         }
+        libraryPreferences.categorizedDisplaySettings.set(flags.size > 1)
     }
 }
 

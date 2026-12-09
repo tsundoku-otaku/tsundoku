@@ -51,6 +51,7 @@ class NovelExtensionsUpdateAllTest {
         hasUpdate = hasUpdate,
         isObsolete = false,
         isShared = true,
+        signatures = emptyList(),
         store = null,
     )
 
@@ -90,6 +91,7 @@ class NovelExtensionsUpdateAllTest {
         versionCode = 1L,
         libVersion = 1.5,
         isShared = true,
+        signatures = emptyList(),
         contentWarning = ContentWarning.SAFE,
         isNovel = true,
         reason = Extension.NotLoaded.Reason.Untrusted("abc"),

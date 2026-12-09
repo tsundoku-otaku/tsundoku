@@ -252,7 +252,12 @@ class QuickMigrateJob(private val context: Context, workerParams: WorkerParamete
                             logcat(LogPriority.ERROR, it) { "Failed to move quotes on quick migrate" }
                         }
                     }
-                    pendingUpdates.add(MangaUpdate(id = manga.id, source = targetSourceId, url = newUrl))
+                    pendingUpdates.add(
+                        MangaUpdate(manga.id) {
+                            source = targetSourceId
+                            url = newUrl
+                        },
+                    )
                     pendingIds.add(manga.id)
                     flushUpdates(force = false)
                 } catch (e: Exception) {
@@ -429,7 +434,7 @@ class QuickMigrateJob(private val context: Context, workerParams: WorkerParamete
                 }
                 onItemDone()
             }
-            if (updateManga.awaitAll(chunk.map { MangaUpdate(id = it.id, favorite = false) })) {
+            if (updateManga.awaitAll(chunk.map { MangaUpdate(it.id) { favoriteAt = null } })) {
                 removed += chunk.size
             } else {
                 logcat(LogPriority.ERROR) { "Failed to remove a chunk of ${chunk.size} skipped entries" }

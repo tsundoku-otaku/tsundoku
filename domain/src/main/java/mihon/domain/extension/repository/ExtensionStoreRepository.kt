@@ -9,6 +9,8 @@ interface ExtensionStoreRepository {
 
     suspend fun insertFromPreference(indexUrl: String, name: String)
 
+    suspend fun upsert(store: ExtensionStore)
+
     suspend fun refreshAll()
 
     suspend fun fetchExtensions(disabledIndexUrls: Set<String> = emptySet()): List<Extension.Available>

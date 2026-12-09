@@ -3,6 +3,7 @@
 package eu.kanade.tachiyomi.data.database.models
 
 import kotlinx.serialization.json.JsonObject
+import mihon.core.common.extensions.EMPTY
 
 class ChapterImpl : Chapter {
 
@@ -30,13 +31,9 @@ class ChapterImpl : Chapter {
 
     override var source_order: Int = 0
 
-    override var last_modified: Long = 0
-
-    override var version: Long = 0
-
     override var locked: Boolean = false
 
-    override var memo: JsonObject = JsonObject(emptyMap())
+    override var memo: JsonObject = JsonObject.EMPTY
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

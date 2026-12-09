@@ -171,11 +171,10 @@ class MangaCoverViewModel(
                 }
                 coverCache.deleteCustomCover(manga.id)
                 updateManga.await(
-                    MangaUpdate(
-                        id = manga.id,
-                        thumbnailUrl = "",
-                        coverLastModified = System.currentTimeMillis(),
-                    ),
+                    MangaUpdate(manga.id) {
+                        thumbnailUrl = ""
+                        coverLastModified = System.currentTimeMillis()
+                    },
                 )
                 notifyCoverUpdated(context)
             } catch (e: Exception) {

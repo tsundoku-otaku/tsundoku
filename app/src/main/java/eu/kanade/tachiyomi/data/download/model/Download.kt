@@ -143,8 +143,6 @@ data class Download(
             dateUpload = chapterDateUpload,
             chapterNumber = chapterNumber,
             scanlator = chapterScanlator,
-            lastModifiedAt = 0,
-            version = 1,
             locked = false,
             memo = chapterMemo,
         )

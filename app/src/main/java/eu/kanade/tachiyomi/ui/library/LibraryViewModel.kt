@@ -1254,7 +1254,7 @@ class LibraryViewModel(
                     manga1.libraryManga.chapterFetchedAt.compareTo(manga2.libraryManga.chapterFetchedAt)
                 }
                 LibrarySort.Type.DateAdded -> {
-                    manga1.libraryManga.manga.dateAdded.compareTo(manga2.libraryManga.manga.dateAdded)
+                    compareValues(manga1.libraryManga.manga.favoriteAt, manga2.libraryManga.manga.favoriteAt)
                 }
                 LibrarySort.Type.TrackerMean -> {
                     val item1Score = trackerScores[manga1.id] ?: defaultTrackerScoreSortValue
@@ -1365,7 +1365,7 @@ class LibraryViewModel(
                 val toUpdate = libraryManga
                     .filter { !it.manga.isNovel }
                     .filter { sourceManager.get(it.manga.source)?.isNovelSource() == true }
-                    .map { MangaUpdate(id = it.manga.id, isNovel = true) }
+                    .map { MangaUpdate(it.manga.id) { isNovel = true } }
                 if (toUpdate.isNotEmpty()) {
                     viewModelScope.launchIO { updateManga.awaitAll(toUpdate) }
                 }
@@ -1621,10 +1621,9 @@ class LibraryViewModel(
             if (deleteFromLibrary) {
                 val toDelete = mangas.map {
                     it.removeCovers(coverCache)
-                    MangaUpdate(
-                        favorite = false,
-                        id = it.id,
-                    )
+                    MangaUpdate(it.id) {
+                        favoriteAt = null
+                    }
                 }
                 updateManga.awaitAll(toDelete)
             }
@@ -1710,7 +1709,7 @@ class LibraryViewModel(
 
                 if (deleteFromLibrary) {
                     mangas.forEach { it.removeCovers(coverCache) }
-                    updateManga.awaitAll(chunk.map { MangaUpdate(id = it, favorite = false) })
+                    updateManga.awaitAll(chunk.map { MangaUpdate(it) { favoriteAt = null } })
                 }
             }
 

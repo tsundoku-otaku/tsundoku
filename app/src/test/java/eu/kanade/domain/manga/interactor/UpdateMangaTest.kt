@@ -14,7 +14,7 @@ import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.model.CustomMangaInfo
 import tachiyomi.domain.manga.model.CustomMangaInfo.Companion.writeInto
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 
 class UpdateMangaTest {
@@ -38,7 +38,7 @@ class UpdateMangaTest {
     fun `custom author, description, genre and status survive a refresh`() = runBlocking {
         val localManga = Manga.create().copy(
             id = 1L,
-            favorite = true,
+            favoriteAt = 1L,
             author = "My author",
             description = "My description",
             genre = listOf("My genre"),
@@ -61,8 +61,8 @@ class UpdateMangaTest {
 
         val mangaRepository = mockk<MangaRepository>(relaxed = true)
         coEvery { mangaRepository.getMemo(localManga.id) } returns memo
-        val updateSlot = slot<MangaUpdate>()
-        coEvery { mangaRepository.update(capture(updateSlot)) } returns true
+        val updateSlot = slot<MangaRemoteUpdate>()
+        coEvery { mangaRepository.updateRemote(capture(updateSlot)) } returns true
 
         updateManga(mangaRepository).awaitUpdateFromSource(
             localManga = localManga,
@@ -82,7 +82,7 @@ class UpdateMangaTest {
 
     @Test
     fun `fields flow through from source when no override is stored`() = runBlocking {
-        val localManga = Manga.create().copy(id = 1L, favorite = true)
+        val localManga = Manga.create().copy(id = 1L, favoriteAt = 1L)
         val remoteManga = SManga.create().apply {
             title = "Title"
             author = "Scraped author"
@@ -93,8 +93,8 @@ class UpdateMangaTest {
 
         val mangaRepository = mockk<MangaRepository>(relaxed = true)
         coEvery { mangaRepository.getMemo(localManga.id) } returns JsonObject(emptyMap())
-        val updateSlot = slot<MangaUpdate>()
-        coEvery { mangaRepository.update(capture(updateSlot)) } returns true
+        val updateSlot = slot<MangaRemoteUpdate>()
+        coEvery { mangaRepository.updateRemote(capture(updateSlot)) } returns true
 
         updateManga(mangaRepository).awaitUpdateFromSource(
             localManga = localManga,

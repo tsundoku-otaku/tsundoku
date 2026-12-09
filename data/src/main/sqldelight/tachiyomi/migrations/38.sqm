@@ -1,0 +1,64 @@
+-- Port of mihon 15.sqm blob f15b471b5b
+-- The fork's delete trigger read mangas.is_syncing to skip per-row recomputes during bulk deletes.
+-- tsundoku_aggregate_suspension takes over that role.
+
+DROP TRIGGER IF EXISTS manga_agg_chapter_delete;
+
+-- Remove the sync scaffolding: version, is_syncing and last_modified_at.
+
+DROP TRIGGER IF EXISTS update_manga_version;
+DROP TRIGGER IF EXISTS update_last_modified_at_mangas;
+DROP TRIGGER IF EXISTS update_chapter_and_manga_version;
+DROP TRIGGER IF EXISTS update_last_modified_at_chapters;
+DROP TRIGGER IF EXISTS insert_manga_category_update_version;
+
+ALTER TABLE mangas DROP COLUMN version;
+ALTER TABLE mangas DROP COLUMN is_syncing;
+ALTER TABLE mangas DROP COLUMN last_modified_at;
+
+ALTER TABLE chapters DROP COLUMN version;
+ALTER TABLE chapters DROP COLUMN is_syncing;
+ALTER TABLE chapters DROP COLUMN last_modified_at;
+
+CREATE TABLE tsundoku_aggregate_suspension(
+    manga_id INTEGER NOT NULL PRIMARY KEY
+);
+
+CREATE TRIGGER manga_agg_chapter_delete
+AFTER DELETE ON chapters
+WHEN (SELECT favorite FROM mangas WHERE _id = old.manga_id) = 1
+AND NOT EXISTS (SELECT 1 FROM tsundoku_aggregate_suspension WHERE manga_id = old.manga_id)
+BEGIN
+    UPDATE mangas SET
+        total_count = coalesce((
+            SELECT count(*) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0),
+        read_count = coalesce((
+            SELECT sum(read) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0),
+        bookmark_count = coalesce((
+            SELECT sum(bookmark) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0),
+        latest_upload = coalesce((
+            SELECT max(date_upload) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0),
+        chapter_fetched_at = coalesce((
+            SELECT max(date_fetch) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0)
+    WHERE _id = old.manga_id;
+END;

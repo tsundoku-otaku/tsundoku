@@ -15,8 +15,8 @@ internal object LibraryPageSql {
 
     // Column order is what [MangaRepositoryImpl] reads by index.
     private const val COLUMNS = """
-        M._id, M.source, M.url, M.genre, M.title, M.status, M.thumbnail_url, M.favorite,
-        M.last_update, M.next_update, M.cover_last_modified, M.date_added, M.calculate_interval,
+        M._id, M.source, M.url, M.genre, M.title, M.status, M.thumbnail_url, M.favorite_at,
+        M.last_update, M.next_update, M.cover_last_modified, M.calculate_interval,
         M.is_novel, M.total_count, M.read_count, M.latest_upload, M.chapter_fetched_at, M.last_read,
         M.bookmark_count,
         coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0')
@@ -37,13 +37,13 @@ internal object LibraryPageSql {
         "idx_library_page_total" to "total_count",
         "idx_library_page_latest_upload" to "latest_upload",
         "idx_library_page_fetched_at" to "chapter_fetched_at",
-        "idx_library_page_date_added" to "date_added",
+        "idx_library_page_date_added" to "favorite_at",
     )
 
     fun normalizeDdl(sql: String): String = sql.replace("IF NOT EXISTS ", "").replace(Regex("""\s+"""), " ").trim()
 
     fun createIndexStatements(): List<String> = indexes.map { (name, key) ->
-        "CREATE INDEX IF NOT EXISTS $name ON mangas(is_novel, $key) WHERE favorite = 1"
+        "CREATE INDEX IF NOT EXISTS $name ON mangas(is_novel, $key) WHERE favorite_at IS NOT NULL"
     }
 
     fun page(
@@ -227,7 +227,7 @@ internal object LibraryPageSql {
     fun countFavorites(isNovel: Boolean?): LibraryPageQuery {
         val args = ArrayList<Any>()
         val sql = buildString {
-            append("SELECT count(*) FROM mangas M WHERE M.favorite = 1")
+            append("SELECT count(*) FROM mangas M WHERE M.favorite_at IS NOT NULL")
             if (isNovel != null) {
                 append(" AND M.is_novel = ?")
                 args.add(isNovel.toLong())
@@ -241,7 +241,7 @@ internal object LibraryPageSql {
         val args = ArrayList<Any>()
         val sql = buildString {
             append("SELECT count(*) FROM (SELECT 1 FROM mangas_categories MC JOIN mangas M ON M._id = MC.manga_id ")
-            append("WHERE MC.category_id = ? AND M.favorite = 1")
+            append("WHERE MC.category_id = ? AND M.favorite_at IS NOT NULL")
             args.add(categoryId)
             if (isNovel != null) {
                 append(" AND M.is_novel = ?")
@@ -259,7 +259,7 @@ internal object LibraryPageSql {
         val sql = buildString {
             append("SELECT EXISTS (SELECT 1 FROM ")
             append(if (scanLimit != null) "(SELECT _id FROM mangas M" else "mangas M")
-            append(" WHERE M.favorite = 1")
+            append(" WHERE M.favorite_at IS NOT NULL")
             if (isNovel != null) {
                 append(" AND M.is_novel = ?")
                 args.add(isNovel.toLong())
@@ -284,7 +284,7 @@ internal object LibraryPageSql {
         LibraryPageSpec.SORT_TOTAL_CHAPTERS -> "M.total_count"
         LibraryPageSpec.SORT_LATEST_CHAPTER -> "M.latest_upload"
         LibraryPageSpec.SORT_CHAPTER_FETCH_DATE -> "M.chapter_fetched_at"
-        else -> "M.date_added"
+        else -> "M.favorite_at"
     }
 
     private enum class Membership {
@@ -320,7 +320,7 @@ internal object LibraryPageSql {
         mode: Membership,
     ): String {
         val clauses = ArrayList<String>()
-        clauses.add("M.favorite = 1")
+        clauses.add("M.favorite_at IS NOT NULL")
         if (isNovel != null) {
             clauses.add("M.is_novel = ?")
             args.add(isNovel.toLong())

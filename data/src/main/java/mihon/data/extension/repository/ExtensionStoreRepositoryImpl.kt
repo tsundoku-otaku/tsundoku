@@ -1,6 +1,7 @@
 package mihon.data.extension.repository
 
 import app.cash.sqldelight.async.coroutines.awaitAsList
+import app.cash.sqldelight.async.coroutines.awaitAsOne
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
@@ -50,6 +51,9 @@ class ExtensionStoreRepositoryImpl(
                 service.fetch(store.index_url)
                     .mapCatching {
                         database.transaction {
+                            if (!database.extension_storeQueries.contains(store.index_url).awaitAsOne()) {
+                                return@transaction
+                            }
                             // Preserve the content-type tag across a refresh; the fetched store
                             // doesn't carry it.
                             upsert(it.copy(isNovel = store.is_novel))
@@ -69,7 +73,7 @@ class ExtensionStoreRepositoryImpl(
         }
     }
 
-    private suspend fun upsert(store: ExtensionStore) {
+    override suspend fun upsert(store: ExtensionStore) {
         database.extension_storeQueries.upsert(
             indexUrl = store.indexUrl,
             name = store.name,

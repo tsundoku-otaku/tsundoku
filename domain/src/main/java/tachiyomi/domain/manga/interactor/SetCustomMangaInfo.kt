@@ -45,15 +45,14 @@ class SetCustomMangaInfo(
         ).takeUnless { it.isEmpty() }
         val newMemo = updated.writeInto(baseMemo)
         return mangaRepository.update(
-            MangaUpdate(
-                id = mangaId,
-                memo = newMemo,
-                author = author,
-                artist = artist,
-                description = description,
-                status = status,
-                genre = genre,
-            ),
+            MangaUpdate(mangaId) {
+                this.memo = newMemo
+                this.author = author
+                this.artist = artist
+                this.description = description
+                this.status = status
+                this.genre = genre
+            },
         )
     }
 
@@ -67,17 +66,16 @@ class SetCustomMangaInfo(
         val source = CustomMangaInfo.fromSource(memo)
         val newMemo = (null as CustomMangaInfo?).writeInto((null as CustomMangaInfo?).writeSourceInto(memo))
         val update = if (source != null) {
-            MangaUpdate(
-                id = mangaId,
-                memo = newMemo,
-                author = source.author,
-                artist = source.artist,
-                description = source.description,
-                genre = source.genre,
-                status = source.status,
-            )
+            MangaUpdate(mangaId) {
+                this.memo = newMemo
+                author = source.author
+                artist = source.artist
+                description = source.description
+                genre = source.genre
+                status = source.status
+            }
         } else {
-            MangaUpdate(id = mangaId, memo = newMemo)
+            MangaUpdate(mangaId) { this.memo = newMemo }
         }
         mangaRepository.update(update)
         return source != null

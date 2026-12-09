@@ -352,6 +352,13 @@ class ReaderViewModel(
     private val chapterList by lazy {
         val manga = manga!!
         val chapters = runBlocking { getChaptersByMangaId.await(manga.id, applyScanlatorFilter = true) }
+            .let { filtered ->
+                if (filtered.any { it.id == chapterId }) {
+                    filtered
+                } else {
+                    filtered + unfilteredChapterList.filter { it.id == chapterId }
+                }
+            }
 
         val selectedChapter = chapters.find { it.id == chapterId }
             ?: error("Requested chapter of id $chapterId not found in chapter list")
@@ -1030,11 +1037,10 @@ class ReaderViewModel(
                 }
 
                 updateChapter.await(
-                    ChapterUpdate(
-                        id = selectedChapter.chapter.id!!,
-                        read = selectedChapter.chapter.read,
-                        lastPageRead = selectedChapter.chapter.last_page_read.toLong(),
-                    ),
+                    ChapterUpdate(selectedChapter.chapter.id!!) {
+                        read = selectedChapter.chapter.read
+                        lastPageRead = selectedChapter.chapter.last_page_read.toLong()
+                    },
                 )
 
                 // Notify library of badge changes (important for unread count accuracy)
@@ -1183,11 +1189,10 @@ class ReaderViewModel(
             }
 
             updateChapter.await(
-                ChapterUpdate(
-                    id = readerChapter.chapter.id!!,
-                    read = readerChapter.chapter.read,
-                    lastPageRead = readerChapter.chapter.last_page_read.toLong(),
-                ),
+                ChapterUpdate(readerChapter.chapter.id!!) {
+                    read = readerChapter.chapter.read
+                    lastPageRead = readerChapter.chapter.last_page_read.toLong()
+                },
             )
 
             if (isComplete) {
@@ -1224,7 +1229,7 @@ class ReaderViewModel(
                     chapter.isRecognizedNumber &&
                     chapter.chapterNumber.toFloat() == readerChapter.chapter.chapter_number
                 ) {
-                    ChapterUpdate(id = chapter.id, read = true)
+                    ChapterUpdate(chapter.id) { read = true }
                 } else {
                     null
                 }
@@ -1270,6 +1275,7 @@ class ReaderViewModel(
         val chapterId = readerChapter.chapter.id!!
         val endTime = Date()
         val sessionReadDuration = chapterReadStartTime?.let { endTime.time - it } ?: 0
+        chapterReadStartTime = null
 
         // Novels stamp last_read on chapter entry via setNovelVisibleChapter, which owns recency.
         // Re-stamping it here (on a chapter switch or pause flush) can push the just-left chapter's
@@ -1281,7 +1287,6 @@ class ReaderViewModel(
             upsertHistory.await(HistoryUpdate(chapterId, endTime, sessionReadDuration))
             manga?.let { m -> getLibraryManga.applyChapterUpdates(mangaId = m.id, lastRead = endTime.time) }
         }
-        chapterReadStartTime = null
     }
 
     /**
@@ -1360,10 +1365,9 @@ class ReaderViewModel(
 
         viewModelScope.launchNonCancellable {
             updateChapter.await(
-                ChapterUpdate(
-                    id = chapter.id!!,
-                    bookmark = bookmarked,
-                ),
+                ChapterUpdate(chapter.id!!) {
+                    bookmark = bookmarked
+                },
             )
         }
 

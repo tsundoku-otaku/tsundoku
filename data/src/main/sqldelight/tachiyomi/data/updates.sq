@@ -20,7 +20,7 @@ SELECT
     C.bookmark,
     C.last_page_read,
     M.source,
-    M.favorite,
+    M.favorite_at IS NOT NULL AS favorite,
     M.thumbnail_url AS thumbnailUrl,
     M.cover_last_modified AS coverLastModified,
     C.date_upload AS dateUpload,
@@ -29,8 +29,8 @@ SELECT
 FROM chapters C
 INNER JOIN mangas M ON M._id = C.manga_id
 LEFT JOIN excluded_scanlators ES ON C.manga_id = ES.manga_id AND C.scanlator = ES.scanlator
-WHERE M.favorite = 1
-AND C.date_fetch > M.date_added
+WHERE M.favorite_at IS NOT NULL
+AND C.date_fetch > M.favorite_at
 AND C.date_upload > :after
 AND (:filterUnread IS NULL OR C.read != :filterUnread)
 AND (:filterStarted IS NULL OR (CASE WHEN :filterStarted THEN C.last_page_read > 0 ELSE C.last_page_read = 0 END))
@@ -80,7 +80,7 @@ SELECT
     C.bookmark,
     C.last_page_read,
     M.source,
-    M.favorite,
+    M.favorite_at IS NOT NULL AS favorite,
     M.thumbnail_url AS thumbnailUrl,
     M.cover_last_modified AS coverLastModified,
     C.date_upload AS dateUpload,
@@ -91,8 +91,8 @@ INNER JOIN mangas M ON M._id = C.manga_id
 LEFT JOIN excluded_scanlators ES ON C.manga_id = ES.manga_id AND C.scanlator = ES.scanlator
 WHERE C.read = :read
 AND C.date_upload > :after
-AND M.favorite = 1
-AND C.date_fetch > M.date_added
+AND M.favorite_at IS NOT NULL
+AND C.date_fetch > M.favorite_at
 ORDER BY C.date_fetch DESC
 LIMIT :limit
 OFFSET :offset;

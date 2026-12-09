@@ -147,7 +147,7 @@ class CategoryViewModel(
             .groupBy { it.source }
             .filterKeys { sourceManager.get(it)?.isNovelSource() == true }
             .values.flatten()
-            .map { MangaUpdate(id = it.id, isNovel = true) }
+            .map { MangaUpdate(it.id) { isNovel = true } }
         if (updates.isEmpty()) return
         check(updateManga.awaitAll(updates)) { "Could not mark ${updates.size} entries as novels" }
         getLibraryManga.applyBatchMangaDetailUpdates(updates.associate { it.id to { m -> m.copy(isNovel = true) } })

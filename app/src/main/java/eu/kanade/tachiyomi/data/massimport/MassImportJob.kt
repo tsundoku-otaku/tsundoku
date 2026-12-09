@@ -1007,11 +1007,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 val manga = networkToLocalManga(placeholderManga.toDomainManga(source.id, source.isNovelSource()))
                 if (addToLibrary) {
                     mangaRepository.update(
-                        MangaUpdate(
-                            id = manga.id,
-                            favorite = true,
-                            dateAdded = System.currentTimeMillis(),
-                        ),
+                        MangaUpdate(manga.id) {
+                            favoriteAt = System.currentTimeMillis()
+                        },
                     )
                     pendingAddIds.add(manga.id)
                     if (pendingAddIds.size >= flushBatchSize) {
@@ -1023,11 +1021,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 }
             } else if (addToLibrary && !existingManga.favorite) {
                 mangaRepository.update(
-                    MangaUpdate(
-                        id = existingManga.id,
-                        favorite = true,
-                        dateAdded = System.currentTimeMillis(),
-                    ),
+                    MangaUpdate(existingManga.id) {
+                        favoriteAt = System.currentTimeMillis()
+                    },
                 )
                 pendingAddIds.add(existingManga.id)
                 if (pendingAddIds.size >= flushBatchSize) {
@@ -1048,11 +1044,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
 
         if (addToLibrary) {
             mangaRepository.update(
-                MangaUpdate(
-                    id = manga.id,
-                    favorite = true,
-                    dateAdded = System.currentTimeMillis(),
-                ),
+                MangaUpdate(manga.id) {
+                    favoriteAt = System.currentTimeMillis()
+                },
             )
             pendingAddIds.add(manga.id)
             if (pendingAddIds.size >= flushBatchSize) {
@@ -1073,7 +1067,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                             fetchChapters = true,
                         ).chapters
                     } ?: throw java.io.IOException("Timed out fetching chapters for $url")
-                    syncChaptersWithSource.await(sChapters, manga.copy(favorite = true), source)
+                    syncChaptersWithSource.await(sChapters, manga.copy(favoriteAt = System.currentTimeMillis()), source)
                 } catch (e: Exception) {
                     logcat(LogPriority.WARN, e) { "Failed to sync chapters for $url" }
                 }

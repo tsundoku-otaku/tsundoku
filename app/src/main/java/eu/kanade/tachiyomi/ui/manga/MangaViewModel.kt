@@ -1159,7 +1159,7 @@ class MangaViewModel(
         viewModelScope.launchIO {
             chapters
                 .filterNot { it.bookmark == bookmarked }
-                .map { ChapterUpdate(id = it.id, bookmark = bookmarked) }
+                .map { ChapterUpdate(it.id) { bookmark = bookmarked } }
                 .let { updateChapter.awaitAll(it) }
 
             val changedIds = chapters.map { it.id }.toSet()

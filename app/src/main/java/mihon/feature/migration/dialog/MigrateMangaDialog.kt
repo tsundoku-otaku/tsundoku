@@ -207,12 +207,11 @@ class MigrateDialogViewModel(
         val target = snapshot.target ?: return
         state.update { it.copy(isMigrating = true) }
         updateManga.await(
-            MangaUpdate(
-                id = current.id,
-                source = target.source,
-                url = target.url,
-                thumbnailUrl = target.thumbnailUrl,
-            ),
+            MangaUpdate(current.id) {
+                source = target.source
+                url = target.url
+                thumbnailUrl = target.thumbnailUrl
+            },
         )
         state.update { it.copy(isMigrating = false, isMigrated = true) }
     }

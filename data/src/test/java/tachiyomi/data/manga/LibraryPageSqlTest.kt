@@ -52,11 +52,10 @@ class LibraryPageSqlTest {
                     alternative_titles TEXT,
                     status INTEGER NOT NULL,
                     thumbnail_url TEXT,
-                    favorite INTEGER NOT NULL,
+                    favorite_at INTEGER,
                     last_update INTEGER,
                     next_update INTEGER,
                     cover_last_modified INTEGER NOT NULL DEFAULT 0,
-                    date_added INTEGER NOT NULL,
                     calculate_interval INTEGER NOT NULL DEFAULT 0,
                     is_novel INTEGER NOT NULL DEFAULT 0,
                     total_count INTEGER NOT NULL DEFAULT 0,
@@ -78,8 +77,12 @@ class LibraryPageSqlTest {
                 """.trimIndent(),
             )
             // Same alternatives the real schema gives the planner.
-            st.executeUpdate("CREATE INDEX library_favorite_index ON mangas(favorite) WHERE favorite = 1")
-            st.executeUpdate("CREATE INDEX idx_mangas_library_is_novel ON mangas(is_novel) WHERE favorite = 1")
+            st.executeUpdate(
+                "CREATE INDEX library_favorite_at_index ON mangas(favorite_at) WHERE favorite_at IS NOT NULL",
+            )
+            st.executeUpdate(
+                "CREATE INDEX idx_mangas_library_is_novel ON mangas(is_novel) WHERE favorite_at IS NOT NULL",
+            )
             st.executeUpdate("CREATE INDEX idx_mangas_source ON mangas(source)")
             st.executeUpdate(
                 "CREATE INDEX mangas_categories_manga_category_index ON mangas_categories(manga_id, category_id)",
@@ -97,9 +100,9 @@ class LibraryPageSqlTest {
     private fun insert(rows: List<Row>) {
         db.prepareStatement(
             """
-            INSERT INTO mangas(_id, source, url, genre, title, status, favorite, last_update, date_added,
+            INSERT INTO mangas(_id, source, url, genre, title, status, favorite_at, last_update,
                 is_novel, total_count, read_count, last_read)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
         ).use { st ->
             for (row in rows) {
@@ -109,13 +112,12 @@ class LibraryPageSqlTest {
                 st.setString(4, row.genre)
                 st.setString(5, row.title)
                 st.setLong(6, row.status)
-                st.setInt(7, if (row.favorite) 1 else 0)
+                if (row.favorite) st.setLong(7, row.dateAdded) else st.setNull(7, java.sql.Types.INTEGER)
                 if (row.lastUpdate == null) st.setNull(8, java.sql.Types.INTEGER) else st.setLong(8, row.lastUpdate)
-                st.setLong(9, row.dateAdded)
-                st.setInt(10, if (row.isNovel) 1 else 0)
-                st.setLong(11, row.total)
-                st.setLong(12, row.read)
-                st.setLong(13, row.lastRead)
+                st.setInt(9, if (row.isNovel) 1 else 0)
+                st.setLong(10, row.total)
+                st.setLong(11, row.read)
+                st.setLong(12, row.lastRead)
                 st.addBatch()
             }
             st.executeBatch()
@@ -386,7 +388,7 @@ class LibraryPageSqlTest {
 
         // Different definitions must stay different, or a stale index would pass as current.
         LibraryPageSql.normalizeDdl(expected) shouldNotBe
-            LibraryPageSql.normalizeDdl(expected.replace("WHERE favorite = 1", "WHERE favorite = 0"))
+            LibraryPageSql.normalizeDdl(expected.replace("WHERE favorite_at IS NOT NULL", "WHERE favorite_at IS NULL"))
         LibraryPageSql.createIndexStatements().map(LibraryPageSql::normalizeDdl).distinct().size shouldBe
             LibraryPageSql.createIndexStatements().size
         LibraryPageSql.normalizeDdl(expected) shouldBe

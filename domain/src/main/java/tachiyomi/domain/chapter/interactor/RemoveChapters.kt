@@ -17,7 +17,7 @@ class RemoveChapters(
 
     suspend fun awaitByIds(chapterIds: List<Long>) {
         try {
-            chapterRepository.removeChaptersWithIds(chapterIds)
+            chapterRepository.updateFromRemote(removedIds = chapterIds, added = emptyList(), updated = emptyList())
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
         }

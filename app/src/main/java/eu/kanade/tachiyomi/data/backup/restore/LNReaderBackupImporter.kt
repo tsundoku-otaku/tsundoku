@@ -397,7 +397,7 @@ class LNReaderBackupImporter(
                     mangaRestorer.restoreExistingChapters(existingManga, backupManga, backupCategories)
                     skippedCount++
                 } else {
-                    mangaRestorer.restore(backupManga, backupCategories)
+                    mangaRestorer.restore(listOf(backupManga), backupCategories)
                 }
                 novelCount++
                 logcat(LogPriority.DEBUG) {

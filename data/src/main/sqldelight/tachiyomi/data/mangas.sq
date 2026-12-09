@@ -16,20 +16,14 @@ CREATE TABLE mangas(
     alternative_titles TEXT AS List<String>,
     status INTEGER NOT NULL,
     thumbnail_url TEXT,
-    favorite INTEGER AS Boolean NOT NULL,
     last_update INTEGER,
     next_update INTEGER,
     initialized INTEGER AS Boolean NOT NULL,
     viewer INTEGER NOT NULL,
     chapter_flags INTEGER NOT NULL,
     cover_last_modified INTEGER NOT NULL,
-    date_added INTEGER NOT NULL,
     update_strategy INTEGER AS UpdateStrategy NOT NULL DEFAULT 0,
     calculate_interval INTEGER DEFAULT 0 NOT NULL,
-    last_modified_at INTEGER NOT NULL DEFAULT 0,
-    favorite_modified_at INTEGER,
-    version INTEGER NOT NULL DEFAULT 0,
-    is_syncing INTEGER NOT NULL DEFAULT 0,
     notes TEXT NOT NULL DEFAULT "",
     is_novel INTEGER AS Boolean NOT NULL DEFAULT 0,
     -- Aggregate columns (maintained by triggers on chapters/history/mangas_categories)
@@ -39,41 +33,15 @@ CREATE TABLE mangas(
     chapter_fetched_at INTEGER NOT NULL DEFAULT 0,
     last_read INTEGER NOT NULL DEFAULT 0,
     bookmark_count INTEGER NOT NULL DEFAULT 0,
-    memo BLOB AS JsonObject NOT NULL DEFAULT '{}'
+    memo BLOB AS JsonObject NOT NULL DEFAULT '{}',
+    favorite_at INTEGER
 );
 
-CREATE INDEX library_favorite_index ON mangas(favorite) WHERE favorite = 1;
+CREATE INDEX library_favorite_at_index ON mangas(favorite_at) WHERE favorite_at IS NOT NULL;
 CREATE INDEX mangas_url_index ON mangas(url);
 CREATE INDEX idx_mangas_source ON mangas(source);
 CREATE INDEX idx_mangas_source_url ON mangas(source, url);
-CREATE INDEX idx_mangas_library_is_novel ON mangas(is_novel) WHERE favorite = 1;
-
-CREATE TRIGGER update_last_favorited_at_mangas
-AFTER UPDATE OF favorite ON mangas
-BEGIN
-  UPDATE mangas
-  SET favorite_modified_at = strftime('%s', 'now')
-  WHERE _id = new._id;
-END;
-
-CREATE TRIGGER update_last_modified_at_mangas
-AFTER UPDATE ON mangas
-FOR EACH ROW
-BEGIN
-  UPDATE mangas
-  SET last_modified_at = strftime('%s', 'now')
-  WHERE _id = new._id;
-END;
-
-CREATE TRIGGER update_manga_version AFTER UPDATE ON mangas
-BEGIN
-    UPDATE mangas SET version = version + 1
-    WHERE _id = new._id AND new.is_syncing = 0 AND (
-        new.url != old.url OR
-        new.description != old.description OR
-        new.favorite != old.favorite
-    );
-END;
+CREATE INDEX idx_mangas_library_is_novel ON mangas(is_novel) WHERE favorite_at IS NOT NULL;
 
 getMangaById:
 SELECT *
@@ -102,9 +70,6 @@ UPDATE mangas SET description = '', genre = '' WHERE _id IN :ids;
 clearThumbnailsForIds:
 UPDATE mangas SET thumbnail_url = '', cover_last_modified = :coverLastModified WHERE _id IN :ids;
 
-setIsSyncingForIds:
-UPDATE mangas SET is_syncing = :value WHERE _id IN :ids;
-
 resetChapterAggregatesForIds:
 UPDATE mangas
 SET total_count = 0, read_count = 0, bookmark_count = 0, latest_upload = 0, chapter_fetched_at = 0
@@ -131,20 +96,15 @@ SELECT
     NULL AS alternative_titles,
     0 AS status,
     thumbnail_url,
-    favorite,
+    favorite_at,
     last_update,
     next_update,
     0 AS initialized,
     0 AS viewer,
     0 AS chapter_flags,
     cover_last_modified,
-    date_added,
     0 AS update_strategy,
     0 AS calculate_interval,
-    0 AS last_modified_at,
-    NULL AS favorite_modified_at,
-    0 AS version,
-    0 AS is_syncing,
     '' AS notes,
     0 AS is_novel
 FROM mangas
@@ -155,42 +115,42 @@ LIMIT 1;
 getFavorites:
 SELECT *
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 getFavoritesPaged:
 SELECT *
 FROM mangas
-WHERE favorite = 1
+WHERE favorite_at IS NOT NULL
 ORDER BY _id
 LIMIT :limit OFFSET :offset;
 
 getFavoritesCount:
 SELECT COUNT(*)
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 getFavoritesEntry:
-SELECT _id, source, url, title, artist, author, thumbnail_url, cover_last_modified, favorite, is_novel
+SELECT _id, source, url, title, artist, author, thumbnail_url, cover_last_modified, favorite_at, is_novel
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 getFavoritesEntryPaged:
-SELECT _id, source, url, title, artist, author, thumbnail_url, cover_last_modified, favorite, is_novel
+SELECT _id, source, url, title, artist, author, thumbnail_url, cover_last_modified, favorite_at, is_novel
 FROM mangas
-WHERE favorite = 1 AND _id > :afterId
+WHERE favorite_at IS NOT NULL AND _id > :afterId
 ORDER BY _id
 LIMIT :limit;
 
 getFavoritesEntryBySourceId:
-SELECT _id, source, url, title, artist, author, thumbnail_url, cover_last_modified, favorite, is_novel
+SELECT _id, source, url, title, artist, author, thumbnail_url, cover_last_modified, favorite_at, is_novel
 FROM mangas
-WHERE favorite = 1
+WHERE favorite_at IS NOT NULL
 AND source = :sourceId;
 
 getReadMangaNotInLibrary:
 SELECT *
 FROM mangas m
-WHERE m.favorite = 0 AND EXISTS (
+WHERE m.favorite_at IS NULL AND EXISTS (
     SELECT 1
     FROM chapters c
     WHERE c.manga_id = m._id AND (c.read = 1 OR c.last_page_read != 0)
@@ -208,12 +168,7 @@ FROM mangas;
 getFavoriteSourceAndUrl:
 SELECT source, url
 FROM mangas
-WHERE favorite = 1;
-
-getMangasWithFavoriteTimestamp:
-SELECT *
-FROM mangas
-WHERE favorite_modified_at IS NOT NULL;
+WHERE favorite_at IS NOT NULL;
 
 getSourceIdWithFavoriteCount:
 SELECT
@@ -221,64 +176,64 @@ source,
 count(*),
 max(is_novel) AS isNovel
 FROM mangas
-WHERE favorite = 1
+WHERE favorite_at IS NOT NULL
 GROUP BY source;
 
 -- Get just unique source IDs from favorites - ultra-lightweight for extension listing
 getFavoriteSourceIds:
 SELECT DISTINCT source
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 -- Lightweight query to get only genres for tag counting (avoids expensive libraryView JOIN)
 getFavoriteGenres:
 SELECT _id, genre
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 -- Lightweight query to get genres with source ID for tag counting filtered by content type
 getFavoriteGenresWithSource:
 SELECT _id, source, genre
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 -- Ultra-lightweight query for MassImport duplicate checking (only source + url)
 -- Avoids expensive libraryView JOIN entirely
 getFavoriteSourceAndUrlPairs:
 SELECT source, url
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 -- Lightweight query for URL matching in SettingsAdvancedScreen (only _id + url + source)
 getFavoriteIdUrlAndSource:
 SELECT _id, url, source
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 -- Lightweight query for tag normalization (only _id + genre, avoids loading full Manga objects)
 getFavoriteIdAndGenre:
 SELECT _id, genre
 FROM mangas
-WHERE favorite = 1 AND genre IS NOT NULL AND genre != '';
+WHERE favorite_at IS NOT NULL AND genre IS NOT NULL AND genre != '';
 
 -- Lightweight query for export (only _id + total_count, avoids loading full Manga/LibraryManga)
 getFavoriteIdAndTotalCount:
 SELECT _id, total_count
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 getFavoriteBySourceId:
 SELECT *
 FROM mangas
-WHERE favorite = 1
+WHERE favorite_at IS NOT NULL
 AND source = :sourceId;
 
 getDuplicateLibraryManga:
-SELECT M._id, M.source, M.url, M.artist, M.author, M.description, M.genre, M.title, M.alternative_titles, M.status, M.thumbnail_url, M.favorite, M.last_update, M.next_update, M.initialized, M.viewer, M.chapter_flags, M.cover_last_modified, M.date_added, M.update_strategy, M.calculate_interval, M.last_modified_at, M.favorite_modified_at, M.version, M.is_syncing, M.notes, M.is_novel,
+SELECT M._id, M.source, M.url, M.artist, M.author, M.description, M.genre, M.title, M.alternative_titles, M.status, M.thumbnail_url, M.favorite_at, M.last_update, M.next_update, M.initialized, M.viewer, M.chapter_flags, M.cover_last_modified, M.update_strategy, M.calculate_interval, M.notes, M.is_novel,
     (SELECT COUNT(*) FROM chapters WHERE manga_id = M._id) AS totalCount,
     (SELECT COUNT(*) FROM chapters WHERE manga_id = M._id AND read = 1) AS readCount
 FROM mangas M
-WHERE M.favorite = 1
+WHERE M.favorite_at IS NOT NULL
 AND M._id != :id
 AND (
     lower(trim(M.title)) = lower(trim(:title))
@@ -311,7 +266,7 @@ SELECT
     CAST(group_concat(_id) AS TEXT) AS ids,
     count(*) AS duplicate_count
 FROM mangas
-WHERE favorite = 1 AND (:includeBlank OR trim(title) <> '')
+WHERE favorite_at IS NOT NULL AND (:includeBlank OR trim(title) <> '')
 GROUP BY lower(trim(title))
 HAVING count(*) > 1
 ORDER BY duplicate_count DESC;
@@ -323,14 +278,14 @@ ORDER BY duplicate_count DESC;
 getFavoriteMetadataForSearch:
 SELECT _id, author, artist, description, alternative_titles
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 -- Same as getFavoriteMetadataForSearch but skips alternative_titles: avoids decoding the
 -- U+001F-joined column adapter on every favorite row when alt-title matching isn't requested.
 getFavoriteMetadataForSearchBasic:
 SELECT _id, author, artist, description
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 -- Find all duplicate groups with contains match (one title contains another)
 -- Optimized: use substr index and smaller comparisons to avoid full table scans
@@ -343,8 +298,8 @@ SELECT
 FROM mangas a
 JOIN mangas b
     ON a._id < b._id
-   AND a.favorite = 1
-   AND b.favorite = 1
+   AND a.favorite_at IS NOT NULL
+   AND b.favorite_at IS NOT NULL
    -- Filter by first character to reduce comparison set
    AND substr(lower(trim(a.title)), 1, 1) = substr(lower(trim(b.title)), 1, 1)
    -- Only check containment if lengths differ significantly
@@ -362,7 +317,7 @@ SELECT
     CAST(group_concat(_id) AS TEXT) AS ids,
     count(*) AS duplicate_count
 FROM mangas
-WHERE favorite = 1 AND (:includeBlank OR trim(url) <> '')
+WHERE favorite_at IS NOT NULL AND (:includeBlank OR trim(url) <> '')
 GROUP BY url, source
 HAVING count(*) > 1
 ORDER BY duplicate_count DESC;
@@ -370,7 +325,7 @@ ORDER BY duplicate_count DESC;
 -- Get manga with chapter count for duplicate detection (optimized with JOIN)
 getMangaWithCounts:
 SELECT
-    M._id, M.source, M.url, M.artist, M.author, M.description, M.genre, M.title, M.alternative_titles, M.status, M.thumbnail_url, M.favorite, M.last_update, M.next_update, M.initialized, M.viewer, M.chapter_flags, M.cover_last_modified, M.date_added, M.update_strategy, M.calculate_interval, M.last_modified_at, M.favorite_modified_at, M.version, M.is_syncing, M.notes, M.is_novel,
+    M._id, M.source, M.url, M.artist, M.author, M.description, M.genre, M.title, M.alternative_titles, M.status, M.thumbnail_url, M.favorite_at, M.last_update, M.next_update, M.initialized, M.viewer, M.chapter_flags, M.cover_last_modified, M.update_strategy, M.calculate_interval, M.notes, M.is_novel,
     COALESCE(CC.totalCount, 0) AS totalCount,
     COALESCE(CC.readCount, 0) AS readCount
 FROM mangas M
@@ -389,7 +344,7 @@ ORDER BY totalCount DESC;
 -- Uses same columns to keep SQLDelight column adapters working
 getMangaWithCountsLight:
 SELECT
-    M._id, M.source, M.url, M.artist, M.author, NULL AS description, NULL AS genre, M.title, M.alternative_titles, M.status, M.thumbnail_url, M.favorite, M.last_update, M.next_update, M.initialized, M.viewer, M.chapter_flags, M.cover_last_modified, M.date_added, M.update_strategy, M.calculate_interval, M.last_modified_at, M.favorite_modified_at, M.version, M.is_syncing, '' AS notes, M.is_novel,
+    M._id, M.source, M.url, M.artist, M.author, NULL AS description, NULL AS genre, M.title, M.alternative_titles, M.status, M.thumbnail_url, M.favorite_at, M.last_update, M.next_update, M.initialized, M.viewer, M.chapter_flags, M.cover_last_modified, M.update_strategy, M.calculate_interval, '' AS notes, M.is_novel,
     COALESCE(CC.totalCount, 0) AS totalCount,
     COALESCE(CC.readCount, 0) AS readCount
 FROM mangas M
@@ -409,7 +364,7 @@ ORDER BY totalCount DESC;
 -- extra column is trivial next to skipping description.
 getMangaWithCountsLightWithGenre:
 SELECT
-    M._id, M.source, M.url, M.artist, M.author, NULL AS description, M.genre, M.title, M.alternative_titles, M.status, M.thumbnail_url, M.favorite, M.last_update, M.next_update, M.initialized, M.viewer, M.chapter_flags, M.cover_last_modified, M.date_added, M.update_strategy, M.calculate_interval, M.last_modified_at, M.favorite_modified_at, M.version, M.is_syncing, '' AS notes, M.is_novel,
+    M._id, M.source, M.url, M.artist, M.author, NULL AS description, M.genre, M.title, M.alternative_titles, M.status, M.thumbnail_url, M.favorite_at, M.last_update, M.next_update, M.initialized, M.viewer, M.chapter_flags, M.cover_last_modified, M.update_strategy, M.calculate_interval, '' AS notes, M.is_novel,
     COALESCE(CC.totalCount, 0) AS totalCount,
     COALESCE(CC.readCount, 0) AS readCount
 FROM mangas M
@@ -435,7 +390,7 @@ getUpcomingManga:
 SELECT *
 FROM mangas
 WHERE next_update >= :startOfDay
-AND favorite = 1
+AND favorite_at IS NOT NULL
 AND status IN :statuses
 AND (
     -- includedEmpty being true expresses "don't care" state and bypasses the membership filter
@@ -470,20 +425,15 @@ resetViewerFlags:
 UPDATE mangas
 SET viewer = 0;
 
-resetIsSyncing:
-UPDATE mangas
-SET is_syncing = 0
-WHERE is_syncing = 1;
-
 getSourceIdsWithNonLibraryManga:
 SELECT source, COUNT(*) AS manga_count
 FROM mangas
-WHERE favorite = 0
+WHERE favorite_at IS NULL
 GROUP BY source;
 
 deleteNonLibraryManga:
 DELETE FROM mangas
-WHERE favorite = 0
+WHERE favorite_at IS NULL
 AND source IN :sourceIds
 AND (
     :keepReadManga = 0
@@ -504,8 +454,8 @@ DELETE FROM mangas
 WHERE _id IN :mangaIds;
 
 insertReturningId:
-INSERT INTO mangas(source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, version, notes, is_novel, memo)
-VALUES (:source, :url, :artist, :author, :description, :genre, :title, :alternativeTitles, :status, :thumbnailUrl, :favorite, :lastUpdate, :nextUpdate, :initialized, :viewerFlags, :chapterFlags, :coverLastModified, :dateAdded, :updateStrategy, :calculateInterval, 0, :version, :notes, :isNovel, :memo)
+INSERT INTO mangas(source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite_at, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, update_strategy, calculate_interval, notes, is_novel, memo)
+VALUES (:source, :url, :artist, :author, :description, :genre, :title, :alternativeTitles, :status, :thumbnailUrl, :favoriteAt, :lastUpdate, :nextUpdate, :initialized, :viewerFlags, :chapterFlags, :coverLastModified, :updateStrategy, :calculateInterval, :notes, :isNovel, :memo)
 RETURNING _id;
 
 update:
@@ -520,21 +470,60 @@ UPDATE mangas SET
     alternative_titles = coalesce(:alternativeTitles, alternative_titles),
     status = coalesce(:status, status),
     thumbnail_url = coalesce(:thumbnailUrl, thumbnail_url),
-    favorite = coalesce(:favorite, favorite),
+    -- NULL is a real value here (not in the library), which coalesce cannot write
+    favorite_at = CASE WHEN :favoriteAtSet THEN :favoriteAt ELSE favorite_at END,
     last_update = coalesce(:lastUpdate, last_update),
     next_update = coalesce(:nextUpdate, next_update),
     initialized = coalesce(:initialized, initialized),
     viewer = coalesce(:viewer, viewer),
     chapter_flags = coalesce(:chapterFlags, chapter_flags),
     cover_last_modified = coalesce(:coverLastModified, cover_last_modified),
-    date_added = coalesce(:dateAdded, date_added),
     update_strategy = coalesce(:updateStrategy, update_strategy),
     calculate_interval = coalesce(:calculateInterval, calculate_interval),
-    version = coalesce(:version, version),
-    is_syncing = coalesce(:isSyncing, is_syncing),
     notes = coalesce(:notes, notes),
     is_novel = coalesce(:isNovel, is_novel),
     memo = coalesce(:memo, memo)
+WHERE _id = :mangaId;
+
+updateGenre:
+UPDATE mangas SET genre = coalesce(:genre, genre) WHERE _id = :mangaId;
+
+updateFromBackup:
+UPDATE mangas SET
+    artist = coalesce(:artist, artist),
+    author = coalesce(:author, author),
+    description = coalesce(:description, description),
+    genre = coalesce(:genre, genre),
+    title = coalesce(:title, title),
+    alternative_titles = coalesce(:alternativeTitles, alternative_titles),
+    status = coalesce(:status, status),
+    thumbnail_url = coalesce(:thumbnailUrl, thumbnail_url),
+    favorite_at = :favoriteAt,
+    last_update = coalesce(:lastUpdate, last_update),
+    initialized = coalesce(:initialized, initialized),
+    viewer = coalesce(:viewer, viewer),
+    chapter_flags = coalesce(:chapterFlags, chapter_flags),
+    cover_last_modified = coalesce(:coverLastModified, cover_last_modified),
+    update_strategy = coalesce(:updateStrategy, update_strategy),
+    notes = coalesce(:notes, notes),
+    is_novel = coalesce(:isNovel, is_novel),
+    memo = coalesce(:memo, memo)
+WHERE _id = :mangaId;
+
+updateRemote:
+UPDATE mangas SET
+    artist = coalesce(:artist, artist),
+    author = coalesce(:author, author),
+    description = coalesce(:description, description),
+    genre = coalesce(:genre, genre),
+    title = coalesce(:title, title),
+    alternative_titles = coalesce(:alternativeTitles, alternative_titles),
+    status = :status,
+    thumbnail_url = coalesce(:thumbnailUrl, thumbnail_url),
+    initialized = :initialized,
+    cover_last_modified = coalesce(:coverLastModified, cover_last_modified),
+    update_strategy = :updateStrategy,
+    memo = :memo
 WHERE _id = :mangaId;
 
 selectLastInsertedRowId:
@@ -543,14 +532,14 @@ SELECT last_insert_rowid();
 insertNetworkManga {
     -- Insert the manga if it doesn't exist already
     INSERT INTO mangas(
-        source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite,
-        last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added,
-        update_strategy, calculate_interval, last_modified_at, version, is_novel, memo
+        source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite_at,
+        last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified,
+        update_strategy, calculate_interval, is_novel, memo
     )
     SELECT
-        :source, :url, :artist, :author, :description, :genre, :title, :alternativeTitles, :status, :thumbnailUrl, :favorite,
-        :lastUpdate, :nextUpdate, :initialized, :viewerFlags, :chapterFlags, :coverLastModified, :dateAdded,
-        :updateStrategy, :calculateInterval, 0, :version, :isNovel, :memo
+        :source, :url, :artist, :author, :description, :genre, :title, :alternativeTitles, :status, :thumbnailUrl, :favoriteAt,
+        :lastUpdate, :nextUpdate, :initialized, :viewerFlags, :chapterFlags, :coverLastModified,
+        :updateStrategy, :calculateInterval, :isNovel, :memo
     WHERE NOT EXISTS(SELECT 0 FROM mangas WHERE source = :source AND url = :url);
 
     -- Update the relevant details if applicable and not favorite
@@ -570,7 +559,7 @@ insertNetworkManga {
         memo = :memo
     WHERE source = :source
     AND url = :url
-    AND favorite = 0;
+    AND favorite_at IS NULL;
 
     -- Finally return the manga
     SELECT *
@@ -595,20 +584,15 @@ SELECT
     NULL AS alternative_titles,
     M.status,
     M.thumbnail_url,
-    M.favorite,
+    M.favorite_at,
     M.last_update,
     M.next_update,
     0 AS initialized,
     0 AS viewer,
     0 AS chapter_flags,
     M.cover_last_modified,
-    M.date_added,
     0 AS update_strategy,
     M.calculate_interval,
-    0 AS last_modified_at,
-    NULL AS favorite_modified_at,
-    0 AS version,
-    0 AS is_syncing,
     '' AS notes,
     M.is_novel,
     M.total_count AS totalCount,
@@ -619,7 +603,7 @@ SELECT
     CAST(M.bookmark_count AS REAL) AS bookmarkCount,
     coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0') AS categories
 FROM mangas M
-WHERE M.favorite = 1;
+WHERE M.favorite_at IS NOT NULL;
 
 -- Fetch a single library item by manga ID
 libraryGridById:
@@ -635,20 +619,15 @@ SELECT
     NULL AS alternative_titles,
     M.status,
     M.thumbnail_url,
-    M.favorite,
+    M.favorite_at,
     M.last_update,
     M.next_update,
     0 AS initialized,
     0 AS viewer,
     0 AS chapter_flags,
     M.cover_last_modified,
-    M.date_added,
     0 AS update_strategy,
     M.calculate_interval,
-    0 AS last_modified_at,
-    NULL AS favorite_modified_at,
-    0 AS version,
-    0 AS is_syncing,
     '' AS notes,
     M.is_novel,
     M.total_count AS totalCount,
@@ -665,7 +644,7 @@ LEFT JOIN (
     WHERE manga_id = :mangaId
     GROUP BY manga_id
 ) AS MC ON MC.manga_id = M._id
-WHERE M._id = :mangaId AND M.favorite = 1;
+WHERE M._id = :mangaId AND M.favorite_at IS NOT NULL;
 
 libraryGridByIds:
 SELECT
@@ -680,20 +659,15 @@ SELECT
     NULL AS alternative_titles,
     M.status,
     M.thumbnail_url,
-    M.favorite,
+    M.favorite_at,
     M.last_update,
     M.next_update,
     0 AS initialized,
     0 AS viewer,
     0 AS chapter_flags,
     M.cover_last_modified,
-    M.date_added,
     0 AS update_strategy,
     M.calculate_interval,
-    0 AS last_modified_at,
-    NULL AS favorite_modified_at,
-    0 AS version,
-    0 AS is_syncing,
     '' AS notes,
     M.is_novel,
     M.total_count AS totalCount,
@@ -710,7 +684,7 @@ LEFT JOIN (
     WHERE manga_id IN :mangaIds
     GROUP BY manga_id
 ) AS MC ON MC.manga_id = M._id
-WHERE M._id IN :mangaIds AND M.favorite = 1;
+WHERE M._id IN :mangaIds AND M.favorite_at IS NOT NULL;
 
 libraryForUpdate:
 SELECT
@@ -719,7 +693,7 @@ SELECT
     M.url,
     M.title,
     M.status,
-    M.favorite,
+    M.favorite_at,
     M.last_update,
     M.next_update,
     M.update_strategy,
@@ -728,7 +702,7 @@ SELECT
     coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0') AS categories,
     M.is_novel
 FROM mangas M
-WHERE M.favorite = 1;
+WHERE M.favorite_at IS NOT NULL;
 
 recomputeAggregatesForManga:
 UPDATE mangas
@@ -824,19 +798,19 @@ SET
             AND chapters.scanlator = excluded_scanlators.scanlator
         WHERE chapters.manga_id = mangas._id AND excluded_scanlators.scanlator IS NULL
     ), 0)
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 getFavoriteIdAndTitle:
 SELECT _id, title
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 -- All favorite ids in a single category (categoryId 0 = the uncategorized bucket: no category rows).
 -- Id-only so a huge category can be acted on without materializing rows.
 getFavoriteIdsForCategory:
 SELECT M._id
 FROM mangas M
-WHERE M.favorite = 1
+WHERE M.favorite_at IS NOT NULL
   AND (
     (:categoryId = 0 AND NOT EXISTS (SELECT 1 FROM mangas_categories MCX WHERE MCX.manga_id = M._id))
     OR EXISTS (SELECT 1 FROM mangas_categories MCY WHERE MCY.manga_id = M._id AND MCY.category_id = :categoryId)
@@ -849,13 +823,13 @@ WHERE M.favorite = 1
 getFavoriteSelectionMetrics:
 SELECT _id, source, title, total_count, read_count
 FROM mangas
-WHERE favorite = 1;
+WHERE favorite_at IS NOT NULL;
 
 getFavoriteSelectionMetricsInCategories:
 SELECT DISTINCT M._id, M.source, M.title, M.total_count, M.read_count
 FROM mangas M
 JOIN mangas_categories MC ON MC.manga_id = M._id
-WHERE M.favorite = 1 AND MC.category_id IN :categoryIds;
+WHERE M.favorite_at IS NOT NULL AND MC.category_id IN :categoryIds;
 
 -- Targeted variant of getFavoriteSelectionMetrics scoped to a known id set (e.g. a truncated
 -- duplicate group's hidden tail), so hydrating a handful of ids doesn't require scanning every
@@ -881,7 +855,7 @@ WHERE _id IN :ids;
 getFavoriteIdsMatchingLibraryFilter:
 SELECT _id
 FROM mangas
-WHERE favorite = 1
+WHERE favorite_at IS NOT NULL
   AND source NOT IN :excludedSourceIds
   AND (:filterUnread = 0 OR (:filterUnread = 1 AND (total_count - read_count) > 0) OR (:filterUnread = 2 AND (total_count - read_count) <= 0))
   AND (:filterStarted = 0 OR (:filterStarted = 1 AND read_count > 0) OR (:filterStarted = 2 AND read_count = 0))
@@ -902,4 +876,3 @@ WHERE favorite = 1
         AND lower(coalesce(genre, '')) LIKE '%' || inc.tag || '%'
     )
   );
-

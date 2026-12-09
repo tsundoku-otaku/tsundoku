@@ -2,21 +2,33 @@ package tachiyomi.domain.chapter.repository
 
 import kotlinx.coroutines.flow.Flow
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterRemoteUpdate
 import tachiyomi.domain.chapter.model.ChapterUpdate
 
 interface ChapterRepository {
-
-    suspend fun addAll(chapters: List<Chapter>): List<Chapter>
 
     suspend fun update(chapterUpdate: ChapterUpdate)
 
     suspend fun updateAll(chapterUpdates: List<ChapterUpdate>)
 
-    suspend fun removeChaptersWithIds(chapterIds: List<Long>)
+    suspend fun updateFromRemote(
+        removedIds: List<Long>,
+        added: List<Chapter>,
+        updated: List<ChapterRemoteUpdate>,
+    ): List<Chapter>
 
     suspend fun removeChaptersByMangaIds(mangaIds: List<Long>)
 
     suspend fun getChapterByMangaId(mangaId: Long, applyScanlatorFilter: Boolean = false): List<Chapter>
+
+    /**
+     * Chapters of [mangaId] with the memo as stored bytes instead of [Chapter.memo], so backing up a large library
+     * doesn't parse and re-encode every chapter's memo.
+     */
+    suspend fun <T : Any> getChaptersForBackup(
+        mangaId: Long,
+        mapper: (chapter: Chapter, memo: ByteArray) -> T,
+    ): List<T>
 
     suspend fun getScanlatorsByMangaId(mangaId: Long): List<String>
 

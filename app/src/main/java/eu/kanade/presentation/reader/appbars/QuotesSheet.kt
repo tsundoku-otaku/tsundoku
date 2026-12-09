@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.quote.Quote
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.ArrowDownward
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -591,7 +593,7 @@ fun QuotesSheet(
                 ) {
                     if (hasMoreContent) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_arrow_down_24dp),
+                            imageVector = MaterialSymbols.Rounded.ArrowDownward,
                             contentDescription = "Scroll down for more quotes",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.size(16.dp),
