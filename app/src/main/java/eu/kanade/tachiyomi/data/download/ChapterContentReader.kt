@@ -37,7 +37,7 @@ class ChapterContentReader(
      *
      * @return the concatenated content, or `null` if nothing was found.
      */
-    fun readDownloadedContent(
+    suspend fun readDownloadedContent(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -147,7 +147,7 @@ class ChapterContentReader(
 
     // ── Internals ───────────────────────────────────────────────────
 
-    private fun readFromChapterDir(
+    private suspend fun readFromChapterDir(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -177,7 +177,7 @@ class ChapterContentReader(
      * When `findChapterDir` returns null, fall back to scanning the manga directory
      * for a CBZ whose base name matches the chapter.
      */
-    private fun readFromMangaDirCbz(
+    private suspend fun readFromMangaDirCbz(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -207,7 +207,7 @@ class ChapterContentReader(
      * Read all embedded images for [chapter] from its downloaded files.
      * Returns a map of filename → bytes, e.g. `"image_0.jpg" → ByteArray`.
      */
-    fun readChapterImages(
+    suspend fun readChapterImages(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -222,7 +222,7 @@ class ChapterContentReader(
         }
     }
 
-    private fun readImagesFromChapterDir(
+    private suspend fun readImagesFromChapterDir(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -239,7 +239,7 @@ class ChapterContentReader(
         return if (isCbz) readImagesFromCbz(chapterDirOrCbz) else readImagesFromDirectory(chapterDirOrCbz)
     }
 
-    private fun readImagesFromMangaDirCbz(
+    private suspend fun readImagesFromMangaDirCbz(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,

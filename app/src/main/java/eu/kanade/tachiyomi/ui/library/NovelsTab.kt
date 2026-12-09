@@ -41,7 +41,7 @@ import eu.kanade.presentation.manga.components.LibraryBottomActionMenu
 import eu.kanade.presentation.more.onboarding.GETTING_STARTED_URL
 import eu.kanade.presentation.util.Tab
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
+import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.NovelGlobalSearchScreen
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
@@ -50,6 +50,7 @@ import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -57,7 +58,6 @@ import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import mihon.feature.migration.config.MigrationConfigScreen
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
@@ -76,7 +76,7 @@ data object NovelsTab : Tab {
         @Composable
         get() {
             val isSelected = LocalTabNavigator.current.current.key == key
-            val image = AnimatedImageVector.animatedVectorResource(R.drawable.anim_library_enter)
+            val image = AnimatedImageVector.animatedVectorResource(R.drawable.animated_library)
             val context = LocalContext.current
             val libraryPreferences = remember { context.appGraph.libraryPreferences }
             val isJoined by libraryPreferences.joinedLibrary.collectAsState()
@@ -134,8 +134,8 @@ data object NovelsTab : Tab {
 
         // Global update - fetches from sources
         val restrictToNovel = if (isJoined) null else true
-        val onGlobalUpdate: (Category?) -> Boolean = { category ->
-            val started = LibraryUpdateJob.startNow(context, category, restrictToNovel = restrictToNovel)
+        val onGlobalUpdate: suspend (Category?) -> Boolean = { category ->
+            val started = LibraryUpdateWorker.startNow(context, category, restrictToNovel = restrictToNovel)
             scope.launch {
                 val msgRes = when {
                     !started -> MR.strings.update_already_running
@@ -163,7 +163,7 @@ data object NovelsTab : Tab {
                     onClickInvertSelection = viewModel::invertSelection,
                     onClickFilter = viewModel::showSettingsDialog,
                     onClickRefresh = onLocalRefresh,
-                    onClickGlobalUpdate = { onGlobalUpdate(null) },
+                    onClickGlobalUpdate = { scope.launch { onGlobalUpdate(null) } },
                     onClickOpenRandomManga = {
                         scope.launch {
                             val randomItem = viewModel.getRandomLibraryItemForCurrentCategory()
@@ -253,7 +253,7 @@ data object NovelsTab : Tab {
                         onChangeCurrentPage = viewModel::updateActiveCategoryIndex,
                         onClickManga = { navigator.push(MangaScreen(it)) },
                         onContinueReadingClicked = { it: LibraryManga ->
-                            scope.launchIO {
+                            scope.launch(Dispatchers.IO) {
                                 val chapter = viewModel.getNextUnreadChapter(it.manga)
                                 if (chapter != null) {
                                     context.startActivity(

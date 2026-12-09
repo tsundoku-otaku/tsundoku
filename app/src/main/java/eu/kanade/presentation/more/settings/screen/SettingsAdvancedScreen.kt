@@ -65,7 +65,7 @@ import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.advanced.ClearDatabaseScreen
 import eu.kanade.presentation.more.settings.screen.debug.DebugInfoScreen
 import eu.kanade.tachiyomi.data.database.DatabaseMaintenanceJob
-import eu.kanade.tachiyomi.data.library.MetadataUpdateJob
+import eu.kanade.tachiyomi.data.library.MetadataUpdateWorker
 import eu.kanade.tachiyomi.data.storage.QuotesPortableMigrator
 import eu.kanade.tachiyomi.data.storage.TranslationsPortableMigrator
 import eu.kanade.tachiyomi.network.NetworkPreferences
@@ -85,6 +85,7 @@ import eu.kanade.tachiyomi.ui.more.OnboardingScreen
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewImageCache
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewStorage
+import eu.kanade.tachiyomi.util.system.GLUtil
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.isReleaseBuildType
 import eu.kanade.tachiyomi.util.system.isShizukuInstalled
@@ -92,13 +93,13 @@ import eu.kanade.tachiyomi.util.system.powerManager
 import eu.kanade.tachiyomi.util.system.setDefaultSettings
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import okhttp3.Headers
-import tachiyomi.core.common.util.lang.launchNonCancellable
-import tachiyomi.core.common.util.lang.withIOContext
-import tachiyomi.core.common.util.lang.withUIContext
+import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.NovelDownloadPreferences
@@ -166,16 +167,15 @@ object SettingsAdvancedScreen : SearchableSettings {
                 },
             ),
             Preference.PreferenceItem.SliderPreference(
-                value = libraryPageSize,
+                preference = libraryPreferences.experimentalLibraryPageSize,
                 valueRange = 50..10000 step 500,
                 steps = 18,
                 title = stringResource(TDMR.strings.pref_experimental_library_page_size),
                 subtitle = stringResource(TDMR.strings.pref_experimental_library_page_size_summary, libraryPageSize),
-                valueString = libraryPageSize.toString(),
-                enabled = libraryPreferences.experimentalLibraryPagination.get(),
+                visible = libraryPreferences.experimentalLibraryPagination.get(),
                 onValueChanged = {
-                    libraryPreferences.experimentalLibraryPageSize.set(it)
                     context.toast(MR.strings.requires_app_restart)
+                    true
                 },
             ),
             Preference.PreferenceItem.TextPreference(
@@ -244,7 +244,8 @@ object SettingsAdvancedScreen : SearchableSettings {
                     TextButton(
                         onClick = {
                             clearScope.launch {
-                                val cleared = withIOContext { NovelWebViewStorage.create(context).clearAll() }
+                                val cleared =
+                                    withContext(Dispatchers.IO) { NovelWebViewStorage.create(context).clearAll() }
                                 context.toast(
                                     if (cleared) TDMR.strings.webview_reader_data_cleared else MR.strings.unknown_error,
                                 )
@@ -275,7 +276,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     preference = readerPreferences.novelConsoleErrorToast,
                     title = stringResource(TDMR.strings.pref_novel_console_error_toast),
                     subtitle = stringResource(TDMR.strings.pref_novel_console_error_toast_summary),
-                    enabled = devToolsEnabled,
+                    visible = devToolsEnabled,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelTtsLegacyNotification,
@@ -794,7 +795,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                                         }
                                     }
 
-                                    withUIContext {
+                                    withContext(Dispatchers.Main) {
                                         context.toast(
                                             buildString {
                                                 if (moveToCategoryMode) {
@@ -812,7 +813,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     pendingUrls = ""
                                 } catch (e: Exception) {
                                     logcat(LogPriority.ERROR, e) { "Bulk removal failed" }
-                                    withUIContext {
+                                    withContext(Dispatchers.Main) {
                                         context.toast("Error: ${e.message}")
                                     }
                                 } finally {
@@ -946,14 +947,14 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     }
                                 }
 
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.copyToClipboard("Database Stats", report)
                                     context.toast("Statistics copied to clipboard")
                                 }
                                 logcat(LogPriority.INFO) { report }
                             } catch (e: Exception) {
                                 logcat(LogPriority.ERROR, e) { "Failed to get database stats" }
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast("Error: ${e.message}")
                                 }
                             }
@@ -964,11 +965,15 @@ object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_db_maintenance),
                     subtitle = stringResource(MR.strings.pref_db_maintenance_subtitle),
                     onClick = {
-                        if (DatabaseMaintenanceJob.isRunning(context)) {
-                            context.toast(context.contextStringResource(TDMR.strings.db_maintenance_already_running))
-                        } else {
-                            DatabaseMaintenanceJob.start(context)
-                            context.toast(context.contextStringResource(TDMR.strings.db_maintenance_started))
+                        scope.launch {
+                            if (DatabaseMaintenanceJob.isRunning(context)) {
+                                context.toast(
+                                    context.contextStringResource(TDMR.strings.db_maintenance_already_running),
+                                )
+                            } else {
+                                DatabaseMaintenanceJob.start(context)
+                                context.toast(context.contextStringResource(TDMR.strings.db_maintenance_started))
+                            }
                         }
                     },
                 ),
@@ -988,12 +993,14 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     QuotesPortableMigrator.run()
                                 } catch (e: Exception) {
                                     logcat(LogPriority.ERROR, e)
-                                    withUIContext { context.toast(MR.strings.pref_portable_migration_error) }
+                                    withContext(Dispatchers.Main) {
+                                        context.toast(MR.strings.pref_portable_migration_error)
+                                    }
                                     return@launch
                                 } finally {
                                     portableMigrationRunning = false
                                 }
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(
                                         context.contextStringResource(MR.strings.pref_portable_migration_done, count),
                                     )
@@ -1013,12 +1020,14 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     TranslationsPortableMigrator.run()
                                 } catch (e: Exception) {
                                     logcat(LogPriority.ERROR, e)
-                                    withUIContext { context.toast(MR.strings.pref_portable_migration_error) }
+                                    withContext(Dispatchers.Main) {
+                                        context.toast(MR.strings.pref_portable_migration_error)
+                                    }
                                     return@launch
                                 } finally {
                                     portableMigrationRunning = false
                                 }
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(
                                         context.contextStringResource(MR.strings.pref_portable_migration_done, count),
                                     )
@@ -1084,14 +1093,14 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     clearedSize >= 1024 -> "%.2f KB".format(clearedSize / 1024.0)
                                     else -> "$clearedSize bytes"
                                 }
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(
                                         context.contextStringResource(MR.strings.pref_temp_files_cleared, sizeString),
                                     )
                                 }
                             } catch (e: Exception) {
                                 logcat(LogPriority.ERROR, e)
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(MR.strings.pref_temp_files_error)
                                 }
                             }
@@ -1109,7 +1118,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     onClick = {
                         scope.launch {
                             val count = context.appGraph.mangaRepository.normalizeAllTags()
-                            withUIContext {
+                            withContext(Dispatchers.Main) {
                                 context.toast("Normalized tags for $count novels")
                             }
                         }
@@ -1136,6 +1145,7 @@ object SettingsAdvancedScreen : SearchableSettings {
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
         val networkHelper = remember { context.appGraph.networkHelper }
+        val scope = rememberCoroutineScope()
 
         val userAgentPref = networkPreferences.defaultUserAgent
         val userAgent by userAgentPref.collectAsState()
@@ -1162,8 +1172,10 @@ object SettingsAdvancedScreen : SearchableSettings {
                                 clearSslPreferences()
                             }
                             WebStorage.getInstance().deleteAllData()
-                            context.applicationInfo?.dataDir?.let { File("$it/app_webview/").deleteRecursively() }
-                            context.toast(MR.strings.webview_data_deleted)
+                            scope.launch(Dispatchers.IO) {
+                                context.applicationInfo?.dataDir?.let { File("$it/app_webview/").deleteRecursively() }
+                                withContext(Dispatchers.Main) { context.toast(MR.strings.webview_data_deleted) }
+                            }
                         } catch (e: Throwable) {
                             logcat(LogPriority.ERROR, e)
                             context.toast(MR.strings.cache_delete_error)
@@ -1210,7 +1222,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_reset_user_agent_string),
-                    enabled = remember(userAgent) { userAgent != userAgentPref.defaultValue() },
+                    visible = remember(userAgent) { userAgent != userAgentPref.defaultValue() },
                     onClick = {
                         userAgentPref.delete()
                         context.toast(MR.strings.requires_app_restart)
@@ -1249,22 +1261,20 @@ object SettingsAdvancedScreen : SearchableSettings {
             preferenceItems = listOf(
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_refresh_library_covers),
-                    onClick = { MetadataUpdateJob.startNow(context.workManager) },
+                    onClick = { scope.launch { MetadataUpdateWorker.startNow(context.workManager) } },
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_reset_viewer_flags),
                     subtitle = stringResource(MR.strings.pref_reset_viewer_flags_summary),
                     onClick = {
-                        scope.launchNonCancellable {
+                        scope.launch {
                             val success = context.appGraph.resetViewerFlags.await()
-                            withUIContext {
-                                val message = if (success) {
-                                    MR.strings.pref_reset_viewer_flags_success
-                                } else {
-                                    MR.strings.pref_reset_viewer_flags_error
-                                }
-                                context.toast(message)
+                            val message = if (success) {
+                                MR.strings.pref_reset_viewer_flags_success
+                            } else {
+                                MR.strings.pref_reset_viewer_flags_error
                             }
+                            context.toast(message)
                         }
                     },
                 ),
@@ -1278,7 +1288,11 @@ object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_disallow_non_ascii_filenames),
                     subtitle = stringResource(MR.strings.pref_disallow_non_ascii_filenames_details),
                 ),
-
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = libraryPreferences.enableChapterNameHash,
+                    title = stringResource(MR.strings.pref_enable_chapter_name_hash),
+                    subtitle = stringResource(MR.strings.pref_enable_chapter_name_hash_details),
+                ),
             ),
         )
     }
@@ -1288,12 +1302,43 @@ object SettingsAdvancedScreen : SearchableSettings {
         basePreferences: BasePreferences,
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
+        val chooseColorProfile = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            uri?.let {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(uri, flags)
+                basePreferences.displayProfile.set(uri.toString())
+            }
+        }
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_reader),
             preferenceItems = listOf(
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = basePreferences.highQualityRenderer,
-                    title = stringResource(MR.strings.pref_high_quality_renderer),
+                Preference.PreferenceItem.ListPreference(
+                    preference = basePreferences.hardwareBitmapThreshold,
+                    entries = GLUtil.CUSTOM_TEXTURE_LIMIT_OPTIONS
+                        .mapIndexed { index, option ->
+                            val display = if (index == 0) {
+                                stringResource(MR.strings.pref_hardware_bitmap_threshold_default, option)
+                            } else {
+                                option.toString()
+                            }
+                            option to display
+                        }
+                        .toMap(),
+                    title = stringResource(MR.strings.pref_hardware_bitmap_threshold),
+                    subtitleProvider = { value, options ->
+                        stringResource(MR.strings.pref_hardware_bitmap_threshold_summary, options[value].orEmpty())
+                    },
+                    visible = !ImageUtil.HARDWARE_BITMAP_UNSUPPORTED &&
+                        GLUtil.DEVICE_TEXTURE_LIMIT > GLUtil.SAFE_TEXTURE_LIMIT,
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_display_profile),
+                    subtitle = basePreferences.displayProfile.get(),
+                    onClick = {
+                        chooseColorProfile.launch(arrayOf("*/*"))
+                    },
                 ),
             ),
         )

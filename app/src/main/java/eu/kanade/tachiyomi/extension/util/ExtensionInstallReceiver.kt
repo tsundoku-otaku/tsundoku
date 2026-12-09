@@ -8,22 +8,42 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.extension.model.Extension
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Broadcast receiver that listens for the system's packages installed, updated or removed, and only
  * notifies the given [listener] when the package is an extension.
  *
  * @param listener The listener that should be notified of extension installation events.
+ * @param scope The scope the listener is notified in.
  */
-internal class ExtensionInstallReceiver(private val listener: Listener) : BroadcastReceiver() {
+internal class ExtensionInstallReceiver(
+    private val listener: Listener,
+    private val scope: CoroutineScope,
+) : BroadcastReceiver() {
 
-    val scope = CoroutineScope(SupervisorJob())
+    // Handled one at a time in arrival order, so a quick removal can't overtake the load of an earlier install
+    private val events = Channel<Event>(Channel.UNLIMITED)
+
+    init {
+        scope.launch {
+            for (event in events) {
+                try {
+                    handle(event)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    logcat(LogPriority.ERROR, e) { "Failed to handle $event" }
+                }
+            }
+        }
+    }
 
     fun register(context: Context) {
         ContextCompat.registerReceiver(context, this, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -49,52 +69,14 @@ internal class ExtensionInstallReceiver(private val listener: Listener) : Broadc
         when (intent.action) {
             Intent.ACTION_PACKAGE_ADDED, ACTION_EXTENSION_ADDED -> {
                 if (isReplacing(intent)) return
-
-                scope.launch {
-                    when (val extension = getExtensionFromIntent(context, intent)) {
-                        is Extension.Loaded -> listener.onExtensionLoaded(extension)
-                        is Extension.NotLoaded -> listener.onExtensionNotLoaded(extension)
-                        null -> {}
-                    }
-                }
+                getPackageNameFromIntent(intent)?.let { events.trySend(Event.Installed(context, it)) }
             }
             Intent.ACTION_PACKAGE_REPLACED, ACTION_EXTENSION_REPLACED -> {
-                scope.launch {
-                    val pkgName = getPackageNameFromIntent(intent)
-                    logcat(LogPriority.INFO) { "Extension REPLACED event received for: $pkgName" }
-
-                    // Sometimes the package manager reports REPLACED before the new info is available,
-                    // so retry while the package can't be read or its classes fail to load.
-                    var extension = getExtensionFromIntent(context, intent)
-                    var retries = 0
-                    val maxRetries = 15
-                    while (extension.isLoadFailure() && retries < maxRetries) {
-                        retries++
-                        logcat(LogPriority.WARN) {
-                            "Extension load failed for $pkgName after REPLACED, retrying ($retries/$maxRetries)..."
-                        }
-                        delay(2000L) // Wait 2 seconds between retries
-                        extension = getExtensionFromIntent(context, intent)
-                    }
-                    when (extension) {
-                        is Extension.Loaded -> {
-                            logcat(LogPriority.INFO) { "Extension $pkgName loaded successfully after $retries retries" }
-                            listener.onExtensionLoaded(extension)
-                        }
-                        is Extension.NotLoaded -> listener.onExtensionNotLoaded(extension)
-                        null -> logcat(LogPriority.ERROR) {
-                            "Failed to load extension $pkgName after REPLACED event (after $maxRetries retries)"
-                        }
-                    }
-                }
+                getPackageNameFromIntent(intent)?.let { events.trySend(Event.Replaced(context, it)) }
             }
             Intent.ACTION_PACKAGE_REMOVED, ACTION_EXTENSION_REMOVED -> {
                 if (isReplacing(intent)) return
-
-                val pkgName = getPackageNameFromIntent(intent)
-                if (pkgName != null) {
-                    listener.onPackageUninstalled(pkgName)
-                }
+                getPackageNameFromIntent(intent)?.let { events.trySend(Event.Removed(it)) }
             }
         }
     }
@@ -108,19 +90,39 @@ internal class ExtensionInstallReceiver(private val listener: Listener) : Broadc
         return intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
     }
 
-    /**
-     * Returns the extension triggered by the given intent.
-     *
-     * @param context The application context.
-     * @param intent The intent containing the package name of the extension.
-     */
-    private suspend fun getExtensionFromIntent(context: Context, intent: Intent?): Extension.Installed? {
-        val pkgName = getPackageNameFromIntent(intent)
-        if (pkgName == null) {
-            logcat(LogPriority.WARN) { "Package name not found" }
-            return null
+    private suspend fun handle(event: Event) {
+        when (event) {
+            is Event.Installed -> when (
+                val extension = ExtensionLoader.loadExtensionFromPkgName(
+                    event.context,
+                    event.pkgName,
+                )
+            ) {
+                is Extension.Loaded -> listener.onExtensionLoaded(extension)
+                is Extension.NotLoaded -> listener.onExtensionNotLoaded(extension)
+                null -> {}
+            }
+            is Event.Replaced -> {
+                // The package manager can report REPLACED before the new package can be read or its
+                // classes loaded, so a failed load is retried for a while
+                var extension = ExtensionLoader.loadExtensionFromPkgName(event.context, event.pkgName)
+                var retries = 0
+                while (extension.isLoadFailure() && retries < MAX_REPLACE_RETRIES) {
+                    retries++
+                    logcat(LogPriority.WARN) {
+                        "Extension load failed for ${event.pkgName} after REPLACED, retrying ($retries/$MAX_REPLACE_RETRIES)"
+                    }
+                    delay(REPLACE_RETRY_DELAY)
+                    extension = ExtensionLoader.loadExtensionFromPkgName(event.context, event.pkgName)
+                }
+                when (extension) {
+                    is Extension.Loaded -> listener.onExtensionLoaded(extension)
+                    is Extension.NotLoaded -> listener.onExtensionNotLoaded(extension)
+                    null -> logcat(LogPriority.ERROR) { "Failed to load extension ${event.pkgName} after REPLACED" }
+                }
+            }
+            is Event.Removed -> listener.onPackageUninstalled(event.pkgName)
         }
-        return ExtensionLoader.loadExtensionFromPkgName(context, pkgName)
     }
 
     private fun Extension.Installed?.isLoadFailure(): Boolean {
@@ -138,12 +140,21 @@ internal class ExtensionInstallReceiver(private val listener: Listener) : Broadc
      * Listener that receives extension installation events.
      */
     interface Listener {
-        fun onExtensionLoaded(extension: Extension.Loaded)
-        fun onExtensionNotLoaded(extension: Extension.NotLoaded)
-        fun onPackageUninstalled(pkgName: String)
+        suspend fun onExtensionLoaded(extension: Extension.Loaded)
+        suspend fun onExtensionNotLoaded(extension: Extension.NotLoaded)
+        suspend fun onPackageUninstalled(pkgName: String)
+    }
+
+    private sealed interface Event {
+        data class Installed(val context: Context, val pkgName: String) : Event
+        data class Replaced(val context: Context, val pkgName: String) : Event
+        data class Removed(val pkgName: String) : Event
     }
 
     companion object {
+        private const val MAX_REPLACE_RETRIES = 15
+        private val REPLACE_RETRY_DELAY = 2.seconds
+
         private const val ACTION_EXTENSION_ADDED = "${BuildConfig.APPLICATION_ID}.ACTION_EXTENSION_ADDED"
         private const val ACTION_EXTENSION_REPLACED = "${BuildConfig.APPLICATION_ID}.ACTION_EXTENSION_REPLACED"
         private const val ACTION_EXTENSION_REMOVED = "${BuildConfig.APPLICATION_ID}.ACTION_EXTENSION_REMOVED"

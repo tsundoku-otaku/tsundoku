@@ -25,6 +25,7 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -39,9 +40,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
@@ -114,8 +114,8 @@ class ChapterSearchScreen(
         private var source: Source? = null
 
         init {
-            viewModelScope.launchIO {
-                val manga = getManga.await(mangaId) ?: return@launchIO
+            viewModelScope.launch(Dispatchers.IO) {
+                val manga = getManga.await(mangaId) ?: return@launch
                 val source = sourceManager.getOrStub(manga.source).also { source = it }
                 val readsLocally = source.isLocal() || manga.isLocalNovel()
                 if (!readsLocally) downloadManager.awaitDownloadCacheReady()
@@ -131,7 +131,7 @@ class ChapterSearchScreen(
                         )
                     }
                 // On the thread searches are submitted from, so one can't slip between the check and the replay.
-                withUIContext {
+                withContext(Dispatchers.Main) {
                     state.update { it.copy(manga = manga, chapters = chapters) }
                     val pending = state.value.submittedQuery
                     if (state.value.pendingSearch && pending != null) search(pending)
@@ -224,7 +224,7 @@ class ChapterSearchScreen(
 
             val isLiteral = !current.options.isRegex && !current.options.wholeWord
             val ignoreCase = !current.options.caseSensitive
-            searchJob = viewModelScope.launchIO {
+            searchJob = viewModelScope.launch(Dispatchers.IO) {
                 val context = currentCoroutineContext()
                 val found = ConcurrentSkipListMap<Int, ChapterSearchResult>()
                 val searched = AtomicInteger()

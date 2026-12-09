@@ -140,8 +140,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     ): Preference.PreferenceGroup {
         val enabled = prefs.enableRequestThrottling().collectAsState().value
         val requestDelay = prefs.requestDelay().collectAsState().value
-        val requestJitter = prefs.requestJitter().collectAsState().value
-        val requestPermits = prefs.requestPermits().collectAsState().value
 
         val lowDelayWarning = if (requestDelay < LOW_DELAY_THRESHOLD_MS && enabled) {
             stringResource(TDMR.strings.pref_novel_low_delay_warning)
@@ -158,33 +156,29 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.pref_novel_request_throttling_summary),
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = requestPermits,
+                    preference = prefs.requestPermits(),
                     valueRange = 1..20,
                     title = stringResource(TDMR.strings.pref_novel_request_permits),
                     subtitle = stringResource(TDMR.strings.pref_novel_request_permits_summary),
-                    valueString = "$requestPermits",
-                    onValueChanged = { prefs.requestPermits().set(it) },
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = requestDelay,
+                    preference = prefs.requestDelay(),
                     valueRange = 0..120000,
                     steps = 1000,
                     title = stringResource(TDMR.strings.pref_novel_request_delay),
                     subtitle = stringResource(TDMR.strings.pref_novel_request_delay_summary) + lowDelayWarning,
-                    valueString = "${requestDelay}ms",
-                    onValueChanged = { prefs.requestDelay().set(it) },
-                    enabled = enabled,
+                    valueText = { "${it}ms" },
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = requestJitter,
+                    preference = prefs.requestJitter(),
                     valueRange = 0..10000,
                     steps = 1000,
                     title = stringResource(TDMR.strings.pref_novel_request_jitter),
                     subtitle = stringResource(TDMR.strings.pref_novel_request_jitter_summary),
-                    valueString = "0-${requestJitter}ms",
-                    onValueChanged = { prefs.requestJitter().set(it) },
-                    enabled = enabled,
+                    valueText = { "0-${it}ms" },
+                    visible = enabled,
                 ),
             ),
         )
@@ -196,18 +190,15 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
         val downloadPreferences = remember { context.appGraph.downloadPreferences }
-        val parallelDownloads = prefs.parallelNovelDownloads().collectAsState().value
-        val compressionLevel = prefs.zipCompressionLevel().collectAsState().value
         val epubCompressionLevel = downloadPreferences.epubCompressionLevel.collectAsState().value
 
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_downloads),
             preferenceItems = listOf(
                 Preference.PreferenceItem.SliderPreference(
-                    value = parallelDownloads,
+                    preference = prefs.parallelNovelDownloads(),
                     valueRange = 1..50,
                     title = stringResource(TDMR.strings.pref_novel_parallel_downloads),
-                    onValueChanged = { prefs.parallelNovelDownloads().set(it) },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.resumeQueueOnNewChapters(),
@@ -215,20 +206,21 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.pref_novel_resume_queue_on_new_summary),
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = compressionLevel,
+                    preference = prefs.zipCompressionLevel(),
                     valueRange = 0..9,
                     title = stringResource(TDMR.strings.pref_novel_compression_level),
                     subtitle = stringResource(TDMR.strings.pref_novel_compression_level_summary),
-                    valueString = if (compressionLevel == 0) {
-                        stringResource(MR.strings.action_save) + " (store)"
-                    } else {
-                        stringResource(TDMR.strings.pref_novel_deflate_level, compressionLevel)
+                    valueText = {
+                        if (it == 0) {
+                            stringResource(MR.strings.action_save) + " (store)"
+                        } else {
+                            stringResource(TDMR.strings.pref_novel_deflate_level, it)
+                        }
                     },
-                    onValueChanged = { prefs.zipCompressionLevel().set(it) },
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = epubCompressionLevel + 1,
-                    valueRange = 0..10,
+                    preference = downloadPreferences.epubCompressionLevel,
+                    valueRange = -1..9,
                     title = stringResource(MR.strings.pref_epub_compression_level),
                     subtitle = when (epubCompressionLevel) {
                         -1 -> stringResource(MR.strings.pref_epub_compression_default)
@@ -238,12 +230,9 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                         in 7..9 -> stringResource(MR.strings.pref_epub_compression_high)
                         else -> stringResource(MR.strings.pref_epub_compression_level_label, epubCompressionLevel)
                     },
-                    valueString = if (epubCompressionLevel == -1) {
-                        stringResource(MR.strings.pref_epub_compression_default_label)
-                    } else {
-                        "$epubCompressionLevel"
+                    valueText = {
+                        if (it == -1) stringResource(MR.strings.pref_epub_compression_default_label) else "$it"
                     },
-                    onValueChanged = { downloadPreferences.epubCompressionLevel.set(it - 1) },
                 ),
             ),
         )
@@ -254,8 +243,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         prefs: NovelDownloadPreferences,
     ): Preference.PreferenceGroup {
         val enabled = prefs.downloadChapterImages().collectAsState().value
-        val maxSizeKb = prefs.maxImageSizeKb().collectAsState().value
-        val compressionQuality = prefs.imageCompressionQuality().collectAsState().value
 
         return Preference.PreferenceGroup(
             title = stringResource(TDMR.strings.pref_category_novel_images),
@@ -266,22 +253,20 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.pref_novel_download_images_summary),
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = maxSizeKb,
+                    preference = prefs.maxImageSizeKb(),
                     valueRange = 0..2000,
                     title = stringResource(TDMR.strings.pref_novel_max_image_size),
                     subtitle = stringResource(TDMR.strings.pref_novel_max_image_size_summary),
-                    valueString = if (maxSizeKb == 0) stringResource(TDMR.strings.no_limit) else "${maxSizeKb}KB",
-                    onValueChanged = { prefs.maxImageSizeKb().set(it) },
-                    enabled = enabled,
+                    valueText = { if (it == 0) stringResource(TDMR.strings.no_limit) else "${it}KB" },
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = compressionQuality,
+                    preference = prefs.imageCompressionQuality(),
                     valueRange = 10..100,
                     title = stringResource(TDMR.strings.pref_novel_image_quality),
                     subtitle = stringResource(TDMR.strings.pref_novel_image_quality_summary),
-                    valueString = "$compressionQuality%",
-                    onValueChanged = { prefs.imageCompressionQuality().set(it) },
-                    enabled = enabled,
+                    valueText = { "$it%" },
+                    visible = enabled,
                 ),
             ),
         )
@@ -291,8 +276,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     private fun getUpdateSettingsGroup(
         prefs: NovelDownloadPreferences,
     ): Preference.PreferenceGroup {
-        val parallelUpdates = prefs.parallelNovelUpdates().collectAsState().value
-
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_library_update),
             preferenceItems = listOf(
@@ -302,12 +285,10 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.pref_novel_update_staggersummary),
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = parallelUpdates,
+                    preference = prefs.parallelNovelUpdates(),
                     valueRange = 1..15,
                     title = stringResource(TDMR.strings.pref_novel_parallel_updates),
                     subtitle = stringResource(TDMR.strings.pref_novel_parallel_updates_summary),
-                    valueString = "$parallelUpdates",
-                    onValueChanged = { prefs.parallelNovelUpdates().set(it) },
                 ),
             ),
         )
@@ -321,26 +302,17 @@ object SettingsNovelDownloadScreen : SearchableSettings {
             title = stringResource(TDMR.strings.pref_novel_mass_import_category),
             preferenceItems = listOf(
                 Preference.PreferenceItem.SliderPreference(
-                    value = prefs.parallelMassImport().collectAsState().value,
+                    preference = prefs.parallelMassImport(),
                     valueRange = 1..30,
                     title = stringResource(TDMR.strings.pref_novel_concurrent_imports),
                     subtitle = stringResource(TDMR.strings.pref_novel_concurrent_imports_summary),
-                    valueString = "${prefs.parallelMassImport().collectAsState().value}",
-                    onValueChanged = { prefs.parallelMassImport().set(it) },
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = prefs.skipSourceIfFailedXTimes().collectAsState().value,
+                    preference = prefs.skipSourceIfFailedXTimes(),
                     valueRange = 0..20,
                     title = stringResource(TDMR.strings.skip_source_on_consecutive_errors),
                     subtitle = stringResource(TDMR.strings.skip_source_on_consecutive_errors_description),
-                    valueString = if (prefs.skipSourceIfFailedXTimes().collectAsState().value ==
-                        0
-                    ) {
-                        "Disabled"
-                    } else {
-                        "After ${prefs.skipSourceIfFailedXTimes().collectAsState().value} errors"
-                    },
-                    onValueChanged = { prefs.skipSourceIfFailedXTimes().set(it) },
+                    valueText = { if (it == 0) "Disabled" else "After $it errors" },
                 ),
             ),
         )

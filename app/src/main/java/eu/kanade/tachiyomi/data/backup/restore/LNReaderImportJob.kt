@@ -96,7 +96,7 @@ class LNReaderImportJob(private val context: Context, workerParams: WorkerParame
     }
 
     companion object {
-        fun isRunning(context: Context): Boolean {
+        suspend fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG)
         }
 

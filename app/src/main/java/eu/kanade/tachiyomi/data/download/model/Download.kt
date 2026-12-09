@@ -2,18 +2,18 @@ package eu.kanade.tachiyomi.data.download.model
 
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.Page
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonObject
 import mihon.core.common.extensions.EMPTY
 import tachiyomi.domain.chapter.model.Chapter
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 
 data class Download(
     val source: CatalogueSource,
@@ -23,12 +23,20 @@ data class Download(
     val chapterName: String,
     val chapterUrl: String,
     val chapterScanlator: String?,
-    val chapterDateUpload: Long,
+    val chapterDateUpload: Instant?,
     val chapterNumber: Double,
     val chapterMemo: JsonObject = JsonObject.EMPTY,
 ) {
+    @Transient
+    private val _pagesFlow = MutableStateFlow<List<Page>?>(null)
 
-    var pages: List<Page>? = null
+    @Transient
+    val pagesFlow = _pagesFlow.asStateFlow()
+    var pages: List<Page>?
+        get() = _pagesFlow.value
+        set(pages) {
+            _pagesFlow.value = pages
+        }
 
     /**
      * Whether this specific chapter's download should bypass rate limiting, e.g. the
@@ -79,17 +87,14 @@ data class Download(
         }
 
     @Transient
-    val progressFlow = flow {
-        if (pages == null) {
-            emit(0)
-            while (pages == null) {
-                delay(50.milliseconds)
+    val progressFlow = _pagesFlow
+        .flatMapLatest { pages ->
+            if (pages == null) {
+                flowOf(0)
+            } else {
+                combine(pages.map(Page::progressFlow)) { it.average().toInt() }
             }
         }
-
-        val progressFlows = pages!!.map(Page::progressFlow)
-        emitAll(combine(progressFlows) { it.average().toInt() })
-    }
         .distinctUntilChanged()
         .debounce(50.milliseconds)
 
@@ -136,7 +141,7 @@ data class Download(
             read = false,
             bookmark = false,
             lastPageRead = 0,
-            dateFetch = 0,
+            dateFetch = Instant.fromEpochMilliseconds(0),
             sourceOrder = 0,
             url = chapterUrl,
             name = chapterName,

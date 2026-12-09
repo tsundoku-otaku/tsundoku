@@ -34,6 +34,7 @@ import tachiyomi.core.common.util.lang.toLong
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.Database
+import tachiyomi.data.InstantColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.subscribeToList
 import tachiyomi.data.subscribeToOne
@@ -54,6 +55,7 @@ import tachiyomi.domain.manga.repository.DuplicatePair
 import tachiyomi.domain.manga.repository.FavoriteMetadataMatches
 import tachiyomi.domain.manga.repository.MangaRepository
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 private const val AGGREGATE_CHUNK_SIZE = 400
 
@@ -91,7 +93,7 @@ class MangaRepositoryImpl(
         clearFieldsForMangaIds(ids) { database.mangaQueries.clearDescriptionsAndGenresForIds(it) }
     }
 
-    override suspend fun clearCoversForMangaIds(ids: List<Long>, coverLastModified: Long) {
+    override suspend fun clearCoversForMangaIds(ids: List<Long>, coverLastModified: Instant) {
         clearFieldsForMangaIds(ids) { database.mangaQueries.clearThumbnailsForIds(coverLastModified, it) }
     }
 
@@ -140,8 +142,8 @@ class MangaRepositoryImpl(
                     title = title,
                     thumbnailUrl = cover,
                     favoriteAt = favoriteAt,
-                    lastUpdate = lastUpdate ?: 0,
-                    nextUpdate = nextUpdate ?: 0,
+                    lastUpdate = lastUpdate,
+                    nextUpdate = nextUpdate,
                     coverLastModified = coverLastModified,
                 )
             }
@@ -420,10 +422,10 @@ class MangaRepositoryImpl(
         remoteTitle = cursor.getString(4)!!,
         remoteStatus = cursor.getLong(5)!!,
         remoteCover = cursor.getString(6),
-        userFavoriteAt = cursor.getLong(7),
-        stateChapterLastUpdate = cursor.getLong(8),
-        stateChapterNextUpdate = cursor.getLong(9),
-        stateCoverLastModified = cursor.getLong(10)!!,
+        userFavoriteAt = cursor.getLong(7)?.let(InstantColumnAdapter::decode),
+        stateChapterLastUpdate = cursor.getLong(8)?.let(InstantColumnAdapter::decode),
+        stateChapterNextUpdate = cursor.getLong(9)?.let(InstantColumnAdapter::decode),
+        stateCoverLastModified = cursor.getLong(10)?.let(InstantColumnAdapter::decode),
         stateChapterFetchInterval = cursor.getLong(11)!!,
         stateIsNovel = cursor.getLong(12)!! != 0L,
         stateTotalCount = cursor.getLong(13)!!,
@@ -771,11 +773,10 @@ class MangaRepositoryImpl(
         includedCategories: List<Long>,
     ): Flow<List<Manga>> {
         val timeZone = TimeZone.currentSystemDefault()
-        val epochMillis =
-            Clock.System.now().toLocalDateTime(timeZone).date.atStartOfDayIn(timeZone).toEpochMilliseconds()
+        val startOfDay = Clock.System.now().toLocalDateTime(timeZone).date.atStartOfDayIn(timeZone)
         return database.mangaQueries
             .getUpcomingManga(
-                startOfDay = epochMillis,
+                startOfDay = startOfDay,
                 statuses = statuses,
                 includedEmpty = includedCategories.isEmpty(),
                 includedCategories = includedCategories,

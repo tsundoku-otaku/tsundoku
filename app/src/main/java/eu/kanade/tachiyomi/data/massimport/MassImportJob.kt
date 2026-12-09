@@ -30,6 +30,7 @@ import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -47,13 +48,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import mihon.domain.manga.model.toDomainManga
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.download.service.NovelDownloadPreferences
@@ -70,6 +71,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Clock
 
 // Back off fetches once heap usage crosses this fraction of the actual VM heap limit.
 private const val MEMORY_PRESSURE_THRESHOLD = 0.75
@@ -225,7 +227,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             val fetchDetails = inputData.getBoolean(KEY_FETCH_DETAILS, true)
             val fetchChapters = inputData.getBoolean(KEY_FETCH_CHAPTERS, false)
 
-            return withIOContext {
+            return withContext(Dispatchers.IO) {
                 try {
                     // Streaming count for the progress denominator; materializing would OOM.
                     // Same tokenizer as the flow below so the denominator matches what is walked.
@@ -279,7 +281,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         val fetchChapters = inputData.getBoolean(KEY_FETCH_CHAPTERS, false)
         val batchId = inputData.getString(KEY_BATCH_ID) ?: ""
 
-        return withIOContext {
+        return withContext(Dispatchers.IO) {
             try {
                 performImport(
                     urls.asFlow(),
@@ -1008,7 +1010,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 if (addToLibrary) {
                     mangaRepository.update(
                         MangaUpdate(manga.id) {
-                            favoriteAt = System.currentTimeMillis()
+                            favoriteAt = Clock.System.now()
                         },
                     )
                     pendingAddIds.add(manga.id)
@@ -1022,7 +1024,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             } else if (addToLibrary && !existingManga.favorite) {
                 mangaRepository.update(
                     MangaUpdate(existingManga.id) {
-                        favoriteAt = System.currentTimeMillis()
+                        favoriteAt = Clock.System.now()
                     },
                 )
                 pendingAddIds.add(existingManga.id)
@@ -1045,7 +1047,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         if (addToLibrary) {
             mangaRepository.update(
                 MangaUpdate(manga.id) {
-                    favoriteAt = System.currentTimeMillis()
+                    favoriteAt = Clock.System.now()
                 },
             )
             pendingAddIds.add(manga.id)
@@ -1067,7 +1069,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                             fetchChapters = true,
                         ).chapters
                     } ?: throw java.io.IOException("Timed out fetching chapters for $url")
-                    syncChaptersWithSource.await(sChapters, manga.copy(favoriteAt = System.currentTimeMillis()), source)
+                    syncChaptersWithSource.await(sChapters, manga.copy(favoriteAt = Clock.System.now()), source)
                 } catch (e: Exception) {
                     logcat(LogPriority.WARN, e) { "Failed to sync chapters for $url" }
                 }

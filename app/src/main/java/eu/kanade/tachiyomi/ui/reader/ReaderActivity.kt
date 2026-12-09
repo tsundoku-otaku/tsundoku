@@ -61,7 +61,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import com.google.android.material.transition.platform.MaterialContainerTransform
+import com.hippo.unifile.UniFile
 import dev.zacsweers.metro.Inject
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.reader.DisplayRefreshHost
@@ -86,6 +88,7 @@ import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.coil.ImageDecoder
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
@@ -110,7 +113,6 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelReaderViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.textview.NovelViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
-import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewer
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.readerBackgroundColor
@@ -118,6 +120,7 @@ import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -137,11 +140,10 @@ import mihon.app.di.AppGraph
 import mihon.core.metro.metroGraph
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.util.collectAsState
+import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -533,8 +535,8 @@ class ReaderActivity : BaseActivity() {
                 val chapter = state.novelVisibleChapter ?: state.currentChapter?.chapter
                 val showChapterSegment = novelStatusBarShowChapterNumber || novelStatusBarShowChapterTitle
                 val chapterText: String? = chapter?.takeIf { showChapterSegment }?.let { ch ->
-                    val numStr = if (novelStatusBarShowChapterNumber && ch.chapter_number >= 0f) {
-                        "Ch. ${formatChapterNumber(ch.chapter_number.toDouble())}"
+                    val numStr = if (novelStatusBarShowChapterNumber && ch.chapterNumber >= 0f) {
+                        "Ch. ${formatChapterNumber(ch.chapterNumber)}"
                     } else {
                         null
                     }
@@ -543,7 +545,7 @@ class ReaderActivity : BaseActivity() {
                             if (numStr ==
                                 null
                             ) {
-                                chapterTitleOrNumber("", ch.chapter_number.toDouble())
+                                chapterTitleOrNumber("", ch.chapterNumber)
                             } else {
                                 null
                             }
@@ -777,9 +779,7 @@ class ReaderActivity : BaseActivity() {
     override fun onPause() {
         (viewModel.state.value.viewer as? NovelReaderViewer)?.flushProgress()
 
-        lifecycleScope.launchNonCancellable {
-            viewModel.updateHistory()
-        }
+        viewModel.saveHistory()
 
         if (!isChangingConfigurations && !readerPreferences.novelTtsBackgroundPlayback.get()) {
             stopAnyActiveNovelTts()
@@ -1035,19 +1035,19 @@ class ReaderActivity : BaseActivity() {
                 } else {
                     when (chapterTitleDisplay) {
                         1 -> { // Number only
-                            if (chapter.chapter_number >= 0) {
-                                "Chapter ${chapter.chapter_number.let {
-                                    if (it == it.toLong().toFloat()) it.toLong().toString() else it.toString()
+                            if (chapter.chapterNumber >= 0) {
+                                "Chapter ${chapter.chapterNumber.let {
+                                    if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
                                 }}"
                             } else {
-                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
+                                chapterTitleOrNumber(chapter.name, chapter.chapterNumber)
                             }
                         }
                         2 -> { // Both name and number
-                            if (chapter.chapter_number >= 0) {
-                                val numStr = chapter.chapter_number.let {
+                            if (chapter.chapterNumber >= 0) {
+                                val numStr = chapter.chapterNumber.let {
                                     if (it ==
-                                        it.toLong().toFloat()
+                                        it.toLong().toDouble()
                                     ) {
                                         it.toLong().toString()
                                     } else {
@@ -1055,15 +1055,15 @@ class ReaderActivity : BaseActivity() {
                                     }
                                 }
                                 if (chapter.name.isBlank()) {
-                                    chapterTitleOrNumber("", chapter.chapter_number.toDouble())
+                                    chapterTitleOrNumber("", chapter.chapterNumber)
                                 } else {
                                     "Ch. $numStr: ${chapter.name}"
                                 }
                             } else {
-                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
+                                chapterTitleOrNumber(chapter.name, chapter.chapterNumber)
                             }
                         }
-                        else -> chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
+                        else -> chapterTitleOrNumber(chapter.name, chapter.chapterNumber)
                     }
                 }
             }
@@ -1310,7 +1310,7 @@ class ReaderActivity : BaseActivity() {
 
                 mangaTitle = state.manga?.title,
                 chapterTitle = state.currentChapter?.chapter?.let {
-                    chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+                    chapterTitleOrNumber(it.name, it.chapterNumber)
                 },
                 navigateUp = onBackPressedDispatcher::onBackPressed,
                 onClickTopAppBar = ::openMangaScreen,
@@ -1321,7 +1321,7 @@ class ReaderActivity : BaseActivity() {
                 onShare = ::shareChapter.takeIf { hasWebViewSupport },
 
                 chapterNavigatorType = if (!verticalNavigator) {
-                    if (state.viewer is R2LPagerViewer || (state.viewer as? WebGpuViewer)?.isReversed ?: false) {
+                    if (state.viewer is R2LPagerViewer) {
                         ChapterNavigatorType.HORIZONTAL_RTL
                     } else {
                         ChapterNavigatorType.HORIZONTAL_LTR
@@ -1470,7 +1470,7 @@ class ReaderActivity : BaseActivity() {
         val readerState = viewModel.state.value
         val novelTitle = readerState.manga?.title.orEmpty().ifBlank { "TTS playback" }
         val chapterTitle = (readerState.novelVisibleChapter ?: readerState.currentChapter?.chapter)
-            ?.let { chapterTitleOrNumber(it.name, it.chapter_number.toDouble()) }
+            ?.let { chapterTitleOrNumber(it.name, it.chapterNumber) }
             .orEmpty()
         val mangaId = readerState.manga?.id ?: -1L
         val chapterId = readerState.currentChapter?.chapter?.id ?: -1L
@@ -1645,7 +1645,7 @@ class ReaderActivity : BaseActivity() {
         binding.readerContainer.removeView(loadingIndicator)
         viewModel.state.value.viewer?.setChapters(viewerChapters)
 
-        lifecycleScope.launchIO {
+        lifecycleScope.launch(Dispatchers.IO) {
             viewModel.getChapterUrl()?.let { url ->
                 assistUrl = url
             }
@@ -1886,7 +1886,7 @@ class ReaderActivity : BaseActivity() {
      * the viewer is reaching the beginning or end of a chapter or the transition page is active.
      */
     fun requestPreloadChapter(chapter: ReaderChapter) {
-        lifecycleScope.launchIO { viewModel.preload(chapter) }
+        lifecycleScope.launch(Dispatchers.IO) { viewModel.preload(chapter) }
     }
 
     /**
@@ -2165,6 +2165,10 @@ class ReaderActivity : BaseActivity() {
                 }
                 .launchIn(lifecycleScope)
 
+            preferences.displayProfile.changes()
+                .onEach { setDisplayProfile(it) }
+                .launchIn(lifecycleScope)
+
             readerPreferences.keepScreenOn.changes()
                 .onEach(::setKeepScreenOn)
                 .launchIn(lifecycleScope)
@@ -2245,6 +2249,25 @@ class ReaderActivity : BaseActivity() {
                     }
                 }
                 .launchIn(lifecycleScope)
+        }
+
+        /**
+         * Sets the display profile to [path].
+         */
+        private fun setDisplayProfile(path: String) {
+            val file = UniFile.fromUri(baseContext, path.toUri())
+            if (file != null && file.exists()) {
+                val inputStream = file.openInputStream()
+                val outputStream = ByteArrayOutputStream()
+                inputStream.use { input ->
+                    outputStream.use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                val data = outputStream.toByteArray()
+                SubsamplingScaleImageView.setDisplayProfile(data)
+                ImageDecoder.displayProfile = data
+            }
         }
 
         /**

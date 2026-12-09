@@ -18,7 +18,6 @@ import eu.kanade.tachiyomi.source.model.Page
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +26,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -262,7 +263,7 @@ class DownloadQueueViewModel(
     }
 
     fun pauseDownloads() {
-        downloadManager.pauseDownloads()
+        viewModelScope.launch { downloadManager.pauseDownloads() }
     }
 
     val pausedNovelMangaIds = downloadManager.pausedNovelMangaIds
@@ -276,7 +277,7 @@ class DownloadQueueViewModel(
     }
 
     fun clearQueue() {
-        downloadManager.clearQueue()
+        viewModelScope.launch { downloadManager.clearQueue() }
     }
 
     fun reorder(downloads: List<Download>) {
@@ -284,7 +285,7 @@ class DownloadQueueViewModel(
     }
 
     fun reorderFullQueue(downloads: List<Download>) {
-        downloadManager.reorderQueue(downloads)
+        viewModelScope.launch { downloadManager.reorderQueue(downloads) }
     }
 
     private fun reorderSubsetKeepingOthers(downloads: List<Download>) {
@@ -304,14 +305,14 @@ class DownloadQueueViewModel(
             }
         }
 
-        downloadManager.reorderQueue(merged)
+        viewModelScope.launch { downloadManager.reorderQueue(merged) }
     }
 
     fun cancel(downloads: List<Download>) {
-        downloadManager.cancelQueuedDownloads(downloads)
+        viewModelScope.launch { downloadManager.cancelQueuedDownloads(downloads) }
     }
 
-    fun <R : Comparable<R>> reorderQueue(selector: (DownloadItem) -> R, reverse: Boolean = false) {
+    fun <R : Comparable<R>> reorderQueue(selector: (DownloadItem) -> R?, reverse: Boolean = false) {
         val adapter = adapter ?: return
         val newDownloads = mutableListOf<Download>()
         adapter.headerItems.forEach { headerItem ->
@@ -368,11 +369,8 @@ class DownloadQueueViewModel(
      */
     private fun launchProgressJob(download: Download) {
         val job = viewModelScope.launch {
-            while (download.pages == null) {
-                delay(50.milliseconds)
-            }
-
-            val progressFlows = download.pages!!.map(Page::progressFlow)
+            val pages = download.pagesFlow.filterNotNull().first()
+            val progressFlows = pages.map(Page::progressFlow)
             combine(progressFlows, Array<Int>::sum)
                 .distinctUntilChanged()
                 .debounce(50.milliseconds)

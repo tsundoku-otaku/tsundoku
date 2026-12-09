@@ -12,6 +12,8 @@ import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.tachiyomi.source.isNovelSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
 import tachiyomi.domain.category.interactor.DeleteCategory
@@ -43,6 +46,7 @@ import kotlin.time.Duration.Companion.seconds
 @ViewModelKey
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class CategoryViewModel(
+    @AppCoroutineScope private val appScope: CoroutineScope,
     private val getCategories: GetCategories,
     private val createCategoryWithName: CreateCategoryWithName,
     private val deleteCategory: DeleteCategory,
@@ -83,14 +87,14 @@ class CategoryViewModel(
 
     fun deleteCategory(categoryId: Long) {
         viewModelScope.launch {
-            // Get all manga-category pairs to find manga IDs for this category
             val allPairs = categoryRepository.getAllMangaCategoryPairs()
             val mangaIds = allPairs
                 .filter { it.second == categoryId }
                 .map { it.first }
                 .distinct()
 
-            when (deleteCategory.await(categoryId = categoryId)) {
+            // The deletion finishes even if the screen is left while it runs
+            when (appScope.async { deleteCategory.await(categoryId = categoryId) }.await()) {
                 is DeleteCategory.Result.InternalError -> _events.send(CategoryEvent.InternalError)
                 else -> {
                     // Refresh the manga that were in this category to update their category lists

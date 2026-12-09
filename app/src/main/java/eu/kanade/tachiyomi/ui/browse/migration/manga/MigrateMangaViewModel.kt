@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.source.filterEnabledLanguages
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.nameWithTypeTag
 import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -38,7 +39,6 @@ import logcat.LogPriority
 import mihon.core.common.utils.mutate
 import mihon.domain.migration.QuickMigrateJob
 import mihon.domain.migration.quickMigrateTargets
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.model.Manga
@@ -110,7 +110,7 @@ class MigrateMangaViewModel(
         // isRunningFor() does a blocking WorkManager query; keep it off the main dispatcher.
         // Scoped to this screen's sourceId - a bare isRunning() would also reattach to a quick
         // migrate started from a different, unrelated source screen.
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             if (QuickMigrateJob.isRunningFor(context, sourceId)) {
                 observeQuickMigrateJob(estimatedTotal = 0)
             }
@@ -145,7 +145,7 @@ class MigrateMangaViewModel(
     }
 
     fun checkQuickMigrate(targetSourceId: Long) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 val selectedManga = state.value.titles.filter { it.id in state.value.selection }
                 val targetSource = sourceManager.getOrStub(targetSourceId)
@@ -195,11 +195,11 @@ class MigrateMangaViewModel(
         }
 
         state.update { it.copy(dialog = Dialog.QuickMigrateProgress(0f)) }
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             if (QuickMigrateJob.isRunning(context)) {
                 state.update { it.copy(dialog = null) }
                 _events.send(MigrationMangaEvent.QuickMigrateAlreadyRunning)
-                return@launchIO
+                return@launch
             }
             val started = try {
                 QuickMigrateJob.start(context, sourceId, targetSourceId, mangaIds, categoryName, removeSkipped)
@@ -207,12 +207,12 @@ class MigrateMangaViewModel(
                 logcat(LogPriority.ERROR, e) { "Failed to start quick migrate" }
                 state.update { it.copy(dialog = null) }
                 _events.send(MigrationMangaEvent.FailedFetchingFavorites)
-                return@launchIO
+                return@launch
             }
             if (!started) {
                 state.update { it.copy(dialog = null) }
                 _events.send(MigrationMangaEvent.QuickMigrateAlreadyRunning)
-                return@launchIO
+                return@launch
             }
             observeQuickMigrateJob(estimatedTotal = mangaIds.size)
         }

@@ -5,10 +5,11 @@ import dev.zacsweers.metro.ContributesIntoSet
 import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import mihon.core.migration.Migration
 import mihon.core.migration.MigrationContext
 import tachiyomi.core.common.preference.PreferenceStore
-import tachiyomi.core.common.util.lang.withIOContext
 
 // Tsundoku ran this at 23. Upstream's copy is 25f and gated on previousVersion == 24, which would
 // overwrite every fork user's setting at the first 24 -> 25 bump, so the fork version stays.
@@ -20,7 +21,7 @@ class VerticalNavigatorMigration(
 ) : Migration {
     override val version: Float = 23f
 
-    override suspend fun invoke(migrationContext: MigrationContext): Boolean = withIOContext {
+    override suspend fun invoke(migrationContext: MigrationContext): Boolean = withContext(Dispatchers.IO) {
         val oldVerticalNavigator = preferenceStore.getBoolean("pref_webtoon_vertical_navigator", true)
         if (oldVerticalNavigator.isSet()) {
             if (oldVerticalNavigator.get()) {
@@ -35,6 +36,6 @@ class VerticalNavigatorMigration(
             oldVerticalNavigatorOnLeft.delete()
         }
 
-        return@withIOContext true
+        return@withContext true
     }
 }

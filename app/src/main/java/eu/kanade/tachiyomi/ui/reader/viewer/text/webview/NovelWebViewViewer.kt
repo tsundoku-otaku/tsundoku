@@ -1713,7 +1713,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
         val opensAtLink = pendingLinkAnchor?.chapterId == page.chapter.chapter.id
         val jumpProgress = if (opensAtLink) null else activity.viewModel.takeJumpProgress(page.chapter)
-        val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
+        val savedProgress = jumpProgress ?: page.chapter.chapter.lastPageRead
         val isRead = page.chapter.chapter.read
 
         val shouldRestore = if (opensAtLink) {
@@ -1970,7 +1970,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (!preferences.novelMarkShortChapterAsRead.get()) return false
         val chapter = page?.chapter?.chapter ?: return false
         // A search jump sets last_page_read to the match, but a chapter that fits on screen is still read whole.
-        return !chapter.read && (chapter.last_page_read <= 0 || activity.viewModel.isSearchJumpChapter(chapter.id))
+        return !chapter.read && (chapter.lastPageRead <= 0 || activity.viewModel.isSearchJumpChapter(chapter.id))
     }
 
     private fun syncShortChapterProgressIfNeeded() {
@@ -2271,7 +2271,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                                 finalProcessed,
                                 chapterId,
                                 chapter.chapter.name,
-                                chapter.chapter.chapter_number,
+                                chapter.chapter.chapterNumber,
                                 chapter.chapter.url,
                             )
                         } else {
@@ -2280,7 +2280,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                                 finalProcessed,
                                 chapterId,
                                 chapter.chapter.name,
-                                chapter.chapter.chapter_number,
+                                chapter.chapter.chapterNumber,
                                 chapter.chapter.url,
                             )
                         }
@@ -2305,7 +2305,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         processed: ProcessedContent,
         chapterId: Long,
         chapterName: String,
-        chapterNumber: Float,
+        chapterNumber: Double,
         chapterUrl: String?,
     ) {
         val plainTextMode = processed.isPlainText
@@ -2370,7 +2370,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    private fun appendHtmlContent(processed: ProcessedContent, chapterId: Long, chapterName: String, chapterNumber: Float, chapterUrl: String?) {
+    private fun appendHtmlContent(processed: ProcessedContent, chapterId: Long, chapterName: String, chapterNumber: Double, chapterUrl: String?) {
         val plainTextMode = processed.isPlainText
         val escapedContent = quoteForJson(processed.text)
 
@@ -3752,7 +3752,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         processed,
                         chapterId,
                         chapter.chapter.name,
-                        chapter.chapter.chapter_number,
+                        chapter.chapter.chapterNumber,
                         chapter.chapter.url,
                     )
                 }
@@ -4901,7 +4901,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
      */
     override fun getCurrentChapterName(): String? {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return null
-        return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapter_number.toDouble())
+        return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapterNumber)
     }
 
     override fun quoteSelectionText(): String? = pendingSelectedText ?: getSelectedText()

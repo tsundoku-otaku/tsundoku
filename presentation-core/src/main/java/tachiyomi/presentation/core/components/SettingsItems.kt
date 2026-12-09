@@ -640,7 +640,6 @@ fun SelectItem(
 ) {
     var expanded by remember { mutableStateOf(false) }
     if (options.isEmpty()) return
-    val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
 
     ExposedDropdownMenuBox(
         expanded = expanded,
@@ -655,7 +654,7 @@ fun SelectItem(
                     vertical = SettingsItemsPaddings.Vertical,
                 ),
             label = { Text(text = label) },
-            value = options[safeIndex].toString(),
+            value = options.getOrNull(selectedIndex)?.toString().orEmpty(),
             onValueChange = {},
             readOnly = true,
             singleLine = true,

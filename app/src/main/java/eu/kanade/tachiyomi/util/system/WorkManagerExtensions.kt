@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import kotlin.time.Duration.Companion.seconds
@@ -12,12 +13,10 @@ import kotlin.time.Duration.Companion.seconds
 val Context.workManager: WorkManager
     get() = WorkManager.getInstance(this)
 
-// includeEnqueued defaults to false so existing callers keep their original RUNNING-only
-// semantics. MigrationJob/QuickMigrateJob pass true: a job restored after process death sits
-// ENQUEUED for a moment before WorkManager transitions it back to RUNNING, and those two
-// callers reattach during that window and need to see it as active rather than idle.
-fun WorkManager.isRunning(tag: String, includeEnqueued: Boolean = false): Boolean {
-    val list = this.getWorkInfosByTag(tag).get()
+// MigrationJob/QuickMigrateJob pass includeEnqueued: a job restored after process death sits ENQUEUED
+// for a moment before WorkManager moves it back to RUNNING
+suspend fun WorkManager.isRunning(tag: String, includeEnqueued: Boolean = false): Boolean {
+    val list = getWorkInfosByTagFlow(tag).first()
     return list.any {
         it.state == WorkInfo.State.RUNNING || (includeEnqueued && it.state == WorkInfo.State.ENQUEUED)
     }

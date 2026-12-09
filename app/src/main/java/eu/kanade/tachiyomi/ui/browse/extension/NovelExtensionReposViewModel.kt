@@ -12,6 +12,7 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.model.JsPluginRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,12 +20,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import mihon.domain.extension.interactor.AddExtensionStore
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.interactor.RemoveExtensionStore
 import mihon.domain.extension.interactor.UpdateExtensionStores
 import mihon.domain.extension.model.ExtensionStore
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.i18n.MR
 
 @Inject
@@ -47,7 +48,7 @@ class NovelExtensionReposViewModel(
     val events = _events.receiveAsFlow()
 
     init {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             combine(
                 jsPluginManager.repositories,
                 getExtensionStores.subscribe(isNovel = true),
@@ -70,7 +71,7 @@ class NovelExtensionReposViewModel(
      * Create a JS plugin repository
      */
     fun createJsRepo(name: String, url: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             jsPluginManager.addRepository(name, url)
             dismissDialog()
         }
@@ -80,7 +81,7 @@ class NovelExtensionReposViewModel(
      * Add a Kotlin extension store (mihon extension index).
      */
     fun createKotlinRepo(indexUrl: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             addExtensionStore(indexUrl, isNovel = true).fold(
                 onSuccess = {
                     extensionManager.findAvailableExtensions()
@@ -92,14 +93,14 @@ class NovelExtensionReposViewModel(
     }
 
     fun deleteJsRepo(url: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             jsPluginManager.removeRepository(url)
             dismissDialog()
         }
     }
 
     fun deleteKotlinRepo(indexUrl: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             removeExtensionStore(indexUrl)
             sourcePreferences.disabledExtensionRepos.set(
                 sourcePreferences.disabledExtensionRepos.get() - indexUrl,
@@ -111,7 +112,7 @@ class NovelExtensionReposViewModel(
 
     fun setJsRepoEnabled(url: String, enabled: Boolean) {
         jsPluginManager.setRepositoryEnabled(url, enabled)
-        viewModelScope.launchIO { jsPluginManager.refreshAvailablePlugins() }
+        viewModelScope.launch(Dispatchers.IO) { jsPluginManager.refreshAvailablePlugins() }
     }
 
     fun setKotlinRepoEnabled(indexUrl: String, enabled: Boolean) {
@@ -120,11 +121,11 @@ class NovelExtensionReposViewModel(
                 if (enabled) disabledRepos - indexUrl else disabledRepos + indexUrl
             },
         )
-        viewModelScope.launchIO { extensionManager.findAvailableExtensions() }
+        viewModelScope.launch(Dispatchers.IO) { extensionManager.findAvailableExtensions() }
     }
 
     fun refreshRepos() {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             jsPluginManager.refreshAvailablePlugins(forceRefresh = true)
             updateExtensionStores()
         }

@@ -12,6 +12,7 @@ import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.model.MangaSelectionMetric
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
+import kotlin.time.Instant
 
 data class FavoriteMetadataMatches(
     val author: Set<Long> = emptySet(),
@@ -52,7 +53,7 @@ interface MangaRepository {
 
     suspend fun clearDescriptionsAndGenresForMangaIds(ids: List<Long>)
 
-    suspend fun clearCoversForMangaIds(ids: List<Long>, coverLastModified: Long)
+    suspend fun clearCoversForMangaIds(ids: List<Long>, coverLastModified: Instant)
 
     suspend fun getMangaByUrlAndSourceId(url: String, sourceId: Long): Manga?
 

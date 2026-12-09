@@ -535,7 +535,7 @@ class QuickMigrateJob(private val context: Context, workerParams: WorkerParamete
             clearActiveSourceId(context)
         }
 
-        fun isRunning(context: Context): Boolean {
+        suspend fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG, includeEnqueued = true)
         }
 
@@ -544,7 +544,7 @@ class QuickMigrateJob(private val context: Context, workerParams: WorkerParamete
         // source's batch or an unrelated one left over from a different source screen - otherwise
         // it would show a bogus progress dialog and later report an unrelated job's result on the
         // wrong screen.
-        fun isRunningFor(context: Context, sourceId: Long): Boolean {
+        suspend fun isRunningFor(context: Context, sourceId: Long): Boolean {
             if (!isRunning(context)) return false
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             if (!prefs.contains(KEY_ACTIVE_SOURCE_ID)) return false

@@ -3,11 +3,12 @@ package mihon.core.migration.migrations
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoSet
 import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import mihon.core.migration.Migration
 import mihon.core.migration.MigrationContext
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
-import tachiyomi.core.common.util.lang.withIOContext
 
 /**
  * Re-keys [eu.kanade.tachiyomi.data.track.TrackerManager] tracker ids so they line up with
@@ -29,7 +30,7 @@ class TrackerIdRekeyMigration(
 ) : Migration {
     override val version: Float = 23f
 
-    override suspend fun invoke(migrationContext: MigrationContext): Boolean = withIOContext {
+    override suspend fun invoke(migrationContext: MigrationContext): Boolean = withContext(Dispatchers.IO) {
         val idRemaps = listOf(
             10L to 100L, // NovelUpdates
             11L to 101L, // NovelList
@@ -54,7 +55,7 @@ class TrackerIdRekeyMigration(
             )
         }
 
-        return@withIOContext true
+        return@withContext true
     }
 
     private fun moveStringPreference(preferenceStore: PreferenceStore, oldKey: String, newKey: String) {

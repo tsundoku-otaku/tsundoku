@@ -35,6 +35,8 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.util.removeCovers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,9 +55,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import logcat.logcat
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.category.model.Category
@@ -84,6 +86,7 @@ import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
 class BrowseSourceViewModel(
     @Assisted private val sourceId: Long,
     @Assisted listingQuery: String?,
+    @AppCoroutineScope private val appScope: CoroutineScope,
     private val sourceManager: SourceManager,
     private val sourcePreferences: SourcePreferences,
     private val libraryPreferences: LibraryPreferences,
@@ -193,7 +196,7 @@ class BrowseSourceViewModel(
             }
         }
 
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             val source = sourceManager.getOrStub(sourceId)
 
             // Get initial filters from source
@@ -502,7 +505,7 @@ class BrowseSourceViewModel(
      * @param manga the manga to update.
      */
     fun changeMangaFavorite(manga: Manga) {
-        viewModelScope.launch {
+        appScope.launch {
             val update = if (manga.favorite) {
                 val coverLastModified = manga.removeCovers(coverCache).coverLastModified
                 MangaUpdate(manga.id) {
@@ -512,7 +515,7 @@ class BrowseSourceViewModel(
             } else {
                 setMangaDefaultChapterFlags.await(manga)
                 addTracks.bindEnhancedTrackers(manga, sourceManager.getOrStub(manga.source))
-                MangaUpdate(manga.id) { favoriteAt = Clock.System.now().toEpochMilliseconds() }
+                MangaUpdate(manga.id) { favoriteAt = Clock.System.now() }
             }
 
             updateManga.await(update)
@@ -610,7 +613,7 @@ class BrowseSourceViewModel(
     }
 
     fun moveMangaToCategories(manga: Manga, categoryIds: List<Long>) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             setMangaCategories.await(
                 mangaId = manga.id,
                 categoryIds = categoryIds.toList(),
@@ -786,7 +789,7 @@ class BrowseSourceViewModel(
      */
     private fun translateCurrentTitles() {
         translationJob?.cancel()
-        translationJob = viewModelScope.launchIO {
+        translationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val engine = translationEngineManager.getSelectedEngine()
                 val targetLang = translationPreferences.targetLanguage().get()
@@ -805,7 +808,7 @@ class BrowseSourceViewModel(
     private val translationChannel = Channel<Manga>(Channel.UNLIMITED)
 
     init {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
                 val batch = mutableListOf<Manga>()
                 try {
@@ -941,7 +944,7 @@ class BrowseSourceViewModel(
     }
 
     fun showBulkAddLocalNovelsDialog() {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             val cats = getCategories.await().filter {
                 it.contentType == Category.CONTENT_TYPE_ALL || it.contentType == Category.CONTENT_TYPE_NOVEL
             }
@@ -973,7 +976,7 @@ class BrowseSourceViewModel(
         onComplete: (deleted: Int, failed: Int) -> Unit = { _, _ -> },
     ) {
         val localSource = source as? LocalNovelSource ?: return
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = deleteLocalNovelEntries(
                 items = targets,
                 delete = { target -> target.entry?.let(localSource::deleteNovelEntry) == true },
@@ -999,7 +1002,7 @@ class BrowseSourceViewModel(
 
     fun refreshLocalNovelCovers(mangas: Set<Manga>, onComplete: (Int) -> Unit) {
         val localSource = source as? LocalNovelSource ?: return
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             var refreshed = 0
             mangas.forEach { manga ->
                 val coverUri = localSource.refreshCover(manga.toSManga())
@@ -1007,7 +1010,7 @@ class BrowseSourceViewModel(
                     updateManga.await(
                         MangaUpdate(manga.id) {
                             thumbnailUrl = coverUri
-                            coverLastModified = java.time.Instant.now().toEpochMilli()
+                            coverLastModified = Clock.System.now()
                         },
                     )
                     refreshed++
@@ -1024,12 +1027,12 @@ class BrowseSourceViewModel(
     }
 
     fun massImportToCategory(categoryId: Long?) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             val selection = state.value.selection
             selection.forEach { manga ->
                 // Add to favorites
                 updateManga.await(
-                    MangaUpdate(manga.id) { favoriteAt = Clock.System.now().toEpochMilliseconds() },
+                    MangaUpdate(manga.id) { favoriteAt = Clock.System.now() },
                 )
                 setMangaDefaultChapterFlags.await(manga)
                 source?.let { addTracks.bindEnhancedTrackers(manga, it) }

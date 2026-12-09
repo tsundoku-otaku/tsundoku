@@ -41,8 +41,8 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.Label
 import mihon.icons.materialsymbols.rounded.Delete
 import mihon.icons.materialsymbols.rounded.FilterList
-import mihon.icons.materialsymbols.rounded.PushPin
-import mihon.icons.materialsymbols.roundedfilled.PushPin
+import mihon.icons.materialsymbols.rounded.Keep
+import mihon.icons.materialsymbols.roundedfilled.Keep
 import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Source
 import tachiyomi.i18n.MR
@@ -196,8 +196,8 @@ private fun SourcePinButton(
 
     val icon = when {
         showGroupIcon -> MaterialSymbols.AutoMirroredRounded.Label
-        isPinned -> MaterialSymbols.RoundedFilled.PushPin
-        else -> MaterialSymbols.Rounded.PushPin
+        isPinned -> MaterialSymbols.RoundedFilled.Keep
+        else -> MaterialSymbols.Rounded.Keep
     }
     val tint = when {
         showGroupIcon -> MaterialTheme.colorScheme.secondary
@@ -367,9 +367,9 @@ fun SourcePinGroupsDialog(
                 ) {
                     Icon(
                         imageVector = if (pinned) {
-                            MaterialSymbols.RoundedFilled.PushPin
+                            MaterialSymbols.RoundedFilled.Keep
                         } else {
-                            MaterialSymbols.Rounded.PushPin
+                            MaterialSymbols.Rounded.Keep
                         },
                         contentDescription = null,
                         tint = if (pinned) {

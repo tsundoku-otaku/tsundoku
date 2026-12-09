@@ -39,7 +39,7 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.Label
 import mihon.icons.materialsymbols.rounded.DoneAll
 import mihon.icons.materialsymbols.rounded.FilterList
-import mihon.icons.materialsymbols.rounded.PushPin
+import mihon.icons.materialsymbols.rounded.Keep
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -103,7 +103,7 @@ fun GlobalSearchToolbar(
                 }
                 val pinnedIcon = when (sourceFilter) {
                     is SourceFilter.Group -> MaterialSymbols.AutoMirroredRounded.Label
-                    else -> MaterialSymbols.Rounded.PushPin
+                    else -> MaterialSymbols.Rounded.Keep
                 }
 
                 FilterChip(

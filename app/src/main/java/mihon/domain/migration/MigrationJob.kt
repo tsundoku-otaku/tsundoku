@@ -253,7 +253,7 @@ class MigrationJob(private val context: Context, workerParams: WorkerParameters)
             clearActiveIds(context)
         }
 
-        fun isRunning(context: Context): Boolean {
+        suspend fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG, includeEnqueued = true)
         }
 
@@ -261,7 +261,7 @@ class MigrationJob(private val context: Context, workerParams: WorkerParameters)
         // screen reattaching in init() still needs to know whether that running job is *its*
         // batch or an unrelated one left over from a different manga selection - otherwise it
         // would skip its own search phase and report false success once the unrelated job ends.
-        fun isRunningFor(context: Context, mangaIds: Collection<Long>): Boolean {
+        suspend fun isRunningFor(context: Context, mangaIds: Collection<Long>): Boolean {
             if (!isRunning(context)) return false
             val active = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getStringSet(KEY_ACTIVE_CURRENT_IDS, null)

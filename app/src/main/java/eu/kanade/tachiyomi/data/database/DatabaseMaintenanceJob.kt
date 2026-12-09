@@ -16,10 +16,11 @@ import eu.kanade.tachiyomi.util.system.notify
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.DatabaseMaintenance
 import tachiyomi.i18n.novel.TDMR
@@ -32,7 +33,7 @@ class DatabaseMaintenanceJob(private val context: Context, workerParams: WorkerP
     override suspend fun doWork(): Result {
         setForegroundSafely()
 
-        return withIOContext {
+        return withContext(Dispatchers.IO) {
             try {
                 val statsBefore = maintenance.getDatabaseStats()
                 val sizeBefore = statsBefore["total_size_bytes"] ?: 0L
@@ -131,7 +132,7 @@ class DatabaseMaintenanceJob(private val context: Context, workerParams: WorkerP
             )
         }
 
-        fun isRunning(context: Context): Boolean {
+        suspend fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG)
         }
     }

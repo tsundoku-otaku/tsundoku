@@ -79,19 +79,20 @@ import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.util.source.resolveRelativeUrl
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.FilterList
-import mihon.icons.materialsymbols.rounded.NewReleases
+import mihon.icons.materialsymbols.rounded.Verified
 import mihon.icons.materialsymbols.roundedfilled.Favorite
 import mihon.presentation.core.util.collectAsLazyPagingItems
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
@@ -219,7 +220,7 @@ data class BrowseSourceScreen(
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 runCatching { context.startActivity(intent) }.onFailure {
-                    scope.launchIO {
+                    scope.launch(Dispatchers.IO) {
                         snackbarHostState.showSnackbar(
                             context.stringResource(TDMR.strings.local_novel_source_open_folder_error),
                         )
@@ -355,7 +356,7 @@ data class BrowseSourceScreen(
                         BrowseSourceToolbar(
                             searchQuery = state.toolbarQuery,
                             onSearchQueryChange = viewModel::setToolbarQuery,
-                            source = viewModel.source,
+                            source = source,
                             displayMode = viewModel.displayMode,
                             onDisplayModeChange = { viewModel.displayMode = it },
                             navigateUp = navigateUp,
@@ -364,7 +365,7 @@ data class BrowseSourceScreen(
                             currentPage = currentPage,
                             onPageJump = { targetPage ->
                                 viewModel.jumpToPage(targetPage)
-                                scope.launchIO {
+                                scope.launch(Dispatchers.IO) {
                                     snackbarHostState.showSnackbar(
                                         message = "Jumping to page $targetPage...",
                                         duration = SnackbarDuration.Short,
@@ -373,7 +374,7 @@ data class BrowseSourceScreen(
                             },
                             onPageRangeLoad = { startPage, endPage ->
                                 viewModel.loadPageRange(startPage, endPage)
-                                scope.launchIO {
+                                scope.launch(Dispatchers.IO) {
                                     snackbarHostState.showSnackbar(
                                         message = "Loading pages $startPage to $endPage...",
                                         duration = SnackbarDuration.Short,
@@ -420,7 +421,7 @@ data class BrowseSourceScreen(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = MaterialSymbols.Rounded.NewReleases,
+                                        imageVector = MaterialSymbols.Rounded.Verified,
                                         contentDescription = null,
                                         modifier = Modifier
                                             .size(FilterChipDefaults.IconSize),
@@ -508,7 +509,7 @@ data class BrowseSourceScreen(
                     if (state.selectionMode) {
                         viewModel.toggleSelection(manga)
                     } else {
-                        scope.launchIO {
+                        scope.launch(Dispatchers.IO) {
                             val duplicates = viewModel.getDuplicateLibraryManga(manga)
                             when {
                                 manga.favorite -> viewModel.setDialog(
@@ -603,7 +604,7 @@ data class BrowseSourceScreen(
                             onClick = {
                                 viewModel.deleteLocalNovels(dialog.targets) { _, failed ->
                                     if (failed > 0) {
-                                        scope.launchIO {
+                                        scope.launch(Dispatchers.IO) {
                                             snackbarHostState.showSnackbar(
                                                 context.stringResource(
                                                     TDMR.strings.local_novel_source_delete_failed,

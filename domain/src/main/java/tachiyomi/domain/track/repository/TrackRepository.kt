@@ -9,7 +9,7 @@ interface TrackRepository {
 
     suspend fun getTracksByMangaId(mangaId: Long): List<Track>
 
-    suspend fun getAllTracks(): List<Track>
+    suspend fun getTracks(): List<Track>
 
     fun getTracksAsFlow(): Flow<List<Track>>
 

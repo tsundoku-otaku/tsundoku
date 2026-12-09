@@ -3,15 +3,16 @@ package tachiyomi.domain.manga.model
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import kotlinx.serialization.json.JsonObject
 import mihon.domain.common.PartialUpdate
+import kotlin.time.Instant
 
 class MangaUpdate(val id: Long, block: MangaUpdate.() -> Unit) : PartialUpdate() {
-    var favoriteAt: Long? by field(null)
-    var lastUpdate: Long? by field(null)
-    var nextUpdate: Long? by field(null)
+    var favoriteAt: Instant? by field(null)
+    var lastUpdate: Instant? by field(null)
+    var nextUpdate: Instant? by field(null)
     var fetchInterval: Int? by field(null)
     var viewerFlags: Long? by field(null)
     var chapterFlags: Long? by field(null)
-    var coverLastModified: Long? by field(null)
+    var coverLastModified: Instant? by field(null)
     var notes: String? by field(null)
 
     // Fork: details the user can edit, and fields set by imports and source changes

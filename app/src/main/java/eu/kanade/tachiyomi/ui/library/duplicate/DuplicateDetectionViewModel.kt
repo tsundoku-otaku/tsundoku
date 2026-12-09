@@ -268,7 +268,7 @@ class DuplicateDetectionViewModel(
                 SortMode.LATEST_ADDED ->
                     libraryFiltered.entries
                         .sortedByDescending { (_, novels) ->
-                            novels.maxOfOrNull { it.manga.favoriteAt ?: 0L } ?: 0L
+                            novels.mapNotNull { it.manga.favoriteAt }.maxOrNull()
                         }
                         .associate { it.key to it.value }
                 SortMode.CHAPTER_COUNT_DESC ->

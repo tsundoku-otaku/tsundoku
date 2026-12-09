@@ -64,6 +64,7 @@ import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.anilist.AnilistApi
 import eu.kanade.tachiyomi.data.track.bangumi.BangumiApi
+import eu.kanade.tachiyomi.data.track.comick.ComickApi
 import eu.kanade.tachiyomi.data.track.hikka.HikkaApi
 import eu.kanade.tachiyomi.data.track.mangabaka.MangaBakaApi
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeListApi
@@ -71,14 +72,15 @@ import eu.kanade.tachiyomi.data.track.shikimori.ShikimoriApi
 import eu.kanade.tachiyomi.ui.webview.TrackerWebViewLoginActivity
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.Help
 import mihon.icons.materialsymbols.rounded.Close
-import mihon.icons.materialsymbols.rounded.Visibility
-import mihon.icons.materialsymbols.rounded.VisibilityOff
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.withUIContext
+import mihon.icons.materialsymbols.roundedfilled.Visibility
+import mihon.icons.materialsymbols.roundedfilled.VisibilityOff
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -229,6 +231,11 @@ object SettingsTrackingScreen : SearchableSettings {
                         tracker = trackerManager.hikka,
                         login = { context.openInBrowser(HikkaApi.authUrl(), forceDefaultBrowser = true) },
                         logout = { dialog = LogoutDialog(trackerManager.hikka) },
+                    ),
+                    Preference.PreferenceItem.TrackerPreference(
+                        tracker = trackerManager.comick,
+                        login = { context.openInBrowser(ComickApi.authUrl(), forceDefaultBrowser = true) },
+                        logout = { dialog = LogoutDialog(trackerManager.comick) },
                     ),
                     Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.tracking_info)),
                 ),
@@ -406,9 +413,9 @@ object SettingsTrackingScreen : SearchableSettings {
                             IconButton(onClick = { hidePassword = !hidePassword }) {
                                 Icon(
                                     imageVector = if (hidePassword) {
-                                        MaterialSymbols.Rounded.Visibility
+                                        MaterialSymbols.RoundedFilled.Visibility
                                     } else {
-                                        MaterialSymbols.Rounded.VisibilityOff
+                                        MaterialSymbols.RoundedFilled.VisibilityOff
                                     },
                                     contentDescription = null,
                                 )
@@ -432,7 +439,7 @@ object SettingsTrackingScreen : SearchableSettings {
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !processing && username.text.isNotBlank() && password.text.isNotBlank(),
                     onClick = {
-                        scope.launchIO {
+                        scope.launch(Dispatchers.IO) {
                             processing = true
                             val result = checkLogin(
                                 context = context,
@@ -461,11 +468,11 @@ object SettingsTrackingScreen : SearchableSettings {
     ): Boolean {
         return try {
             tracker.login(username, password)
-            withUIContext { context.toast(MR.strings.login_success) }
+            withContext(Dispatchers.Main) { context.toast(MR.strings.login_success) }
             true
         } catch (e: Throwable) {
             tracker.logout()
-            withUIContext { context.toast(e.message.toString()) }
+            withContext(Dispatchers.Main) { context.toast(e.message.toString()) }
             false
         }
     }
@@ -609,7 +616,7 @@ object SettingsTrackingScreen : SearchableSettings {
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !processing && token.text.isNotBlank(),
                     onClick = {
-                        scope.launchIO {
+                        scope.launch(Dispatchers.IO) {
                             processing = true
                             val result = runCatching {
                                 tracker.login("", token.text.trim())
@@ -617,12 +624,12 @@ object SettingsTrackingScreen : SearchableSettings {
                             inputError = result.isFailure
                             processing = false
                             if (result.isSuccess) {
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     onDismissRequest()
                                     context.toast(MR.strings.login_success)
                                 }
                             } else {
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(result.exceptionOrNull()?.message ?: "Login failed")
                                 }
                             }
@@ -716,7 +723,7 @@ object SettingsTrackingScreen : SearchableSettings {
                         )
                         OutlinedButton(
                             onClick = {
-                                scope.launchIO {
+                                scope.launch(Dispatchers.IO) {
                                     isLoading = true
                                     val lists = trackerManager.novelUpdates.getAvailableReadingLists()
                                     if (lists.isNotEmpty()) {
@@ -728,7 +735,7 @@ object SettingsTrackingScreen : SearchableSettings {
                                         trackPreferences.novelUpdatesLastListRefresh
                                             .set(System.currentTimeMillis())
                                     }
-                                    withUIContext {
+                                    withContext(Dispatchers.Main) {
                                         isLoading = false
                                         if (lists.isEmpty()) context.toast("Failed to fetch lists")
                                     }

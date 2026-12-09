@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
 import android.content.Context
+import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -8,12 +9,14 @@ import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mihon.core.archive.archiveReader
 import mihon.core.archive.epubReader
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.model.StubSource
@@ -31,6 +34,8 @@ class ChapterLoader(
     private val downloadManager: DownloadManager,
     private val downloadProvider: DownloadProvider,
     private val chapterCache: ChapterCache,
+    private val appScope: CoroutineScope,
+    private val canLoadAhead: () -> Boolean,
     private val manga: Manga,
     private val source: Source,
     private val jsPluginManager: JsPluginManager,
@@ -47,7 +52,7 @@ class ChapterLoader(
         }
 
         chapter.state = ReaderChapter.State.Loading
-        withIOContext {
+        withContext(Dispatchers.IO) {
             logcat { "Loading pages for ${chapter.chapter.name}${if (forceFromSource) " (from source)" else ""}" }
             try {
                 val loader = getPageLoader(chapter, forceFromSource)
@@ -63,7 +68,7 @@ class ChapterLoader(
                 // If the chapter is partially read, set the starting page to the last the user read
                 // otherwise use the requested page.
                 if (!chapter.chapter.read) {
-                    chapter.requestedPage = chapter.chapter.last_page_read
+                    chapter.requestedPage = chapter.chapter.lastPageRead
                 }
 
                 chapter.state = ReaderChapter.State.Loaded(pages)
@@ -101,7 +106,7 @@ class ChapterLoader(
                 downloadManager,
                 downloadProvider,
             )
-            source is LocalSource -> source.getFormat(chapter.chapter).let { format ->
+            source is LocalSource -> source.getFormat(chapter.chapter.toSChapter()).let { format ->
                 when (format) {
                     is Format.Directory -> DirectoryPageLoader(format.file)
                     is Format.Archive -> ArchivePageLoader(format.file.archiveReader(context))
@@ -114,7 +119,7 @@ class ChapterLoader(
             source is LocalNovelSource -> LocalNovelPageLoader(chapter, source)
             // HttpSource novels (extensions + CustomNovelSource) return a no-fetch page list whose
             // URL their own fetchPageText consumes, so HttpPageLoader loads them (manga too).
-            source is HttpSource -> HttpPageLoader(chapter, source, chapterCache)
+            source is HttpSource -> HttpPageLoader(chapter, source, chapterCache, appScope, canLoadAhead)
             // Non-HttpSource novels (JS plugins, etc.). Exclude StubSource: a stub carries the
             // persisted isNovelSource flag but no fetchPageText impl, so it must fall through to
             // the resolution branch below (e.g. after process death before the sources were loaded).
@@ -125,7 +130,13 @@ class ChapterLoader(
                 if (resolvedSource != null && resolvedSource !is StubSource) {
                     logcat { "ChapterLoader: StubSource ${source.id} resolved → ${resolvedSource.name}" }
                     return when {
-                        resolvedSource is HttpSource -> HttpPageLoader(chapter, resolvedSource, chapterCache)
+                        resolvedSource is HttpSource -> HttpPageLoader(
+                            chapter,
+                            resolvedSource,
+                            chapterCache,
+                            appScope,
+                            canLoadAhead,
+                        )
                         resolvedSource.isNovelSource -> LocalNovelPageLoader(chapter, resolvedSource)
                         else -> error(context.stringResource(MR.strings.loader_not_implemented_error))
                     }
@@ -146,7 +157,7 @@ class ChapterLoader(
                     LocalNovelPageLoader(chapter, jsSource)
                 } else if (jsSource is HttpSource) {
                     logcat { "ChapterLoader: StubSource ${source.id} resolved via JsPluginManager → ${jsSource.name}" }
-                    HttpPageLoader(chapter, jsSource, chapterCache)
+                    HttpPageLoader(chapter, jsSource, chapterCache, appScope, canLoadAhead)
                 } else {
                     error(context.stringResource(MR.strings.source_not_installed, source.toString()))
                 }

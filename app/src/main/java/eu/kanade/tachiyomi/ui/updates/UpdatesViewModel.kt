@@ -21,10 +21,12 @@ import eu.kanade.presentation.updates.UpdatesUiModel
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
-import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
+import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.util.lang.toLocalDate
 import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,9 +47,8 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
 import logcat.LogPriority
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.preference.TriState
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -64,8 +65,10 @@ import tachiyomi.domain.updates.interactor.GetUpdates
 import tachiyomi.domain.updates.model.UpdatesWithRelations
 import tachiyomi.domain.updates.service.UpdatesPreferences
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
-private const val UPDATE_BATCH_GAP_MS = 5_000L
+private val UPDATE_BATCH_GAP = 5.seconds
 
 enum class UpdatesFilter {
     ALL,
@@ -83,7 +86,7 @@ data class UpdatesNovelGroup(
     val mangaTitle: String,
     val coverUrl: String?,
     val sourceId: Long,
-    val latestChapterDate: Long,
+    val latestChapterDate: Instant,
     val chapters: List<UpdatesItem>,
     val isNovel: Boolean = false,
 ) {
@@ -93,7 +96,7 @@ data class UpdatesNovelGroup(
         val byFetch = chapters.sortedByDescending { it.update.dateFetch }
         var batchSize = byFetch.size
         for (i in 1 until byFetch.size) {
-            if (byFetch[i - 1].update.dateFetch - byFetch[i].update.dateFetch > UPDATE_BATCH_GAP_MS) {
+            if (byFetch[i - 1].update.dateFetch - byFetch[i].update.dateFetch > UPDATE_BATCH_GAP) {
                 batchSize = i
                 break
             }
@@ -108,6 +111,7 @@ data class UpdatesNovelGroup(
 @ViewModelKey
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class UpdatesViewModel(
+    @AppCoroutineScope private val appScope: CoroutineScope,
     private val context: Context,
     private val sourceManager: SourceManager,
     private val downloadManager: DownloadManager,
@@ -151,7 +155,7 @@ class UpdatesViewModel(
     private val currentLimit = MutableStateFlow(GetUpdates.PAGE_SIZE)
 
     init {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             // Set date limit for recent chapters
             val dateThreshold = Clock.System.now().minus(3, DateTimeUnit.MONTH, TimeZone.currentSystemDefault())
 
@@ -182,7 +186,7 @@ class UpdatesViewModel(
                 },
             ) { updates, _, _, clearedAt, itemPreferences ->
                 val filteredUpdates = if (clearedAt > 0L) {
-                    updates.filter { it.dateFetch > clearedAt }
+                    updates.filter { it.dateFetch.toEpochMilliseconds() > clearedAt }
                 } else {
                     updates
                 }
@@ -222,7 +226,7 @@ class UpdatesViewModel(
                 }
         }
 
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             merge(downloadManager.statusFlow(), downloadManager.progressFlow())
                 .catch { logcat(LogPriority.ERROR, it) }
                 .collect(this@UpdatesViewModel::updateDownloadState)
@@ -310,11 +314,9 @@ class UpdatesViewModel(
             }
     }
 
-    fun updateLibrary(): Boolean {
-        val started = LibraryUpdateJob.startNow(context.workManager)
-        viewModelScope.launch {
-            _events.send(Event.LibraryUpdateTriggered(started))
-        }
+    suspend fun updateLibrary(): Boolean {
+        val started = LibraryUpdateWorker.startNow(context.workManager)
+        _events.send(Event.LibraryUpdateTriggered(started))
         return started
     }
 
@@ -362,11 +364,11 @@ class UpdatesViewModel(
         }
     }
 
-    private fun startDownloadingNow(chapterId: Long) {
+    private suspend fun startDownloadingNow(chapterId: Long) {
         downloadManager.startDownloadNow(chapterId)
     }
 
-    private fun cancelDownload(chapterId: Long) {
+    private suspend fun cancelDownload(chapterId: Long) {
         val activeDownload = downloadManager.getQueuedDownloadOrNull(chapterId) ?: return
         downloadManager.cancelQueuedDownloads(listOf(activeDownload))
         updateDownloadState(activeDownload.apply { status = Download.State.NOT_DOWNLOADED })
@@ -378,7 +380,7 @@ class UpdatesViewModel(
      * @param read whether to mark chapters as read or unread.
      */
     fun markUpdatesRead(updates: List<UpdatesItem>, read: Boolean) {
-        viewModelScope.launchIO {
+        appScope.launch(Dispatchers.IO) {
             val chapterIds = updates.map { it.update.chapterId }
             val chapters = getChapter.awaitAll(chapterIds)
             setReadStatus.await(
@@ -408,7 +410,7 @@ class UpdatesViewModel(
      * @param updates the list of chapters to bookmark.
      */
     fun bookmarkUpdates(updates: List<UpdatesItem>, bookmark: Boolean) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             updates
                 .filterNot { it.update.bookmark == bookmark }
                 .map { ChapterUpdate(it.update.chapterId) { this.bookmark = bookmark } }
@@ -422,7 +424,7 @@ class UpdatesViewModel(
      * @param updatesItem the list of chapters to download.
      */
     private fun downloadChapters(updatesItem: List<UpdatesItem>) {
-        viewModelScope.launchNonCancellable {
+        appScope.launch {
             val groupedUpdates = updatesItem.groupBy { it.update.mangaId }.values
             for (updates in groupedUpdates) {
                 val mangaId = updates.first().update.mangaId
@@ -442,7 +444,7 @@ class UpdatesViewModel(
      * @param updatesItem list of chapters
      */
     fun deleteChapters(updatesItem: List<UpdatesItem>) {
-        viewModelScope.launchNonCancellable {
+        appScope.launch {
             updatesItem
                 .groupBy { it.update.mangaId }
                 .entries
@@ -564,7 +566,7 @@ class UpdatesViewModel(
     }
 
     fun clearUpdatesCacheAll() {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             clearUpdatesCache.clearAll()
             snackbarHostState.showSnackbar("Updates cache cleared")
         }
