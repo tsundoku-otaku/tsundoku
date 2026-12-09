@@ -1,20 +1,18 @@
 package eu.kanade.tachiyomi.data.backup
 
-import android.content.Context
 import android.net.Uri
 import dev.zacsweers.metro.Inject
-import eu.kanade.tachiyomi.data.backup.models.BackupManga
-import eu.kanade.tachiyomi.data.backup.models.BackupSource
+import eu.kanade.tachiyomi.data.backup.models.BackupTracking
 import eu.kanade.tachiyomi.data.track.TrackerManager
-import kotlinx.serialization.protobuf.ProtoBuf
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.protobuf.ProtoNumber
 import tachiyomi.domain.source.service.SourceManager
 
 @Inject
 class BackupFileValidator(
-    private val context: Context,
     private val sourceManager: SourceManager,
     private val trackerManager: TrackerManager,
-    private val parser: ProtoBuf,
+    private val backupDecoder: BackupDecoder,
 ) {
 
     /**
@@ -23,28 +21,16 @@ class BackupFileValidator(
      * @return List of missing sources or missing trackers.
      */
     suspend fun validate(uri: Uri): Results {
-        val backupSources = mutableListOf<BackupSource>()
-        val trackerIds = mutableSetOf<Long>()
-        val reader = BackupProtoReader(context)
-        try {
-            reader.read(uri) { fieldNumber, data ->
-                when (fieldNumber) {
-                    1 -> {
-                        val migrated = BackupProtoMigration.migrateManga(data)
-                        val manga = parser.decodeFromByteArray(BackupManga.serializer(), migrated)
-                        manga.tracking.forEach { trackerIds.add(it.syncId.toLong()) }
-                    }
-                    101 -> {
-                        val source = parser.decodeFromByteArray(BackupSource.serializer(), data)
-                        backupSources.add(source)
-                    }
-                }
-            }
+        val trackerIds = mutableSetOf<Int>()
+        val backup = try {
+            backupDecoder.decodeMetadata(uri, TrackedManga.serializer()) { manga ->
+                manga.tracking.mapTo(trackerIds) { it.syncId }
+            }.backup
         } catch (e: Exception) {
             throw IllegalStateException(e)
         }
 
-        val sources = backupSources.associate { it.sourceId to it.name }
+        val sources = backup.backupSources.associate { it.sourceId to it.name }
         val missingSources = sources
             .filterKeys { sourceManager.get(it) == null }
             .map { (id, name) ->
@@ -59,7 +45,7 @@ class BackupFileValidator(
             .sorted()
 
         val missingTrackers = trackerIds
-            .mapNotNull { trackerManager.get(it) }
+            .mapNotNull { trackerManager.get(it.toLong()) }
             .filter { !it.isLoggedIn }
             .map { it.name }
             .sorted()
@@ -70,5 +56,11 @@ class BackupFileValidator(
     data class Results(
         val missingSources: List<String>,
         val missingTrackers: List<String>,
+    )
+
+    // Only the field validation reads, so decoding skips the rest of each entry
+    @Serializable
+    private class TrackedManga(
+        @ProtoNumber(18) val tracking: List<BackupTracking> = emptyList(),
     )
 }

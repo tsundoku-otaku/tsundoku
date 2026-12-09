@@ -248,7 +248,8 @@ class DownloadCache(
     fun getTotalDownloadCount(): Int {
         renewCache()
 
-        return rootDownloadsDir.sourceDirs.values.sumOf { sourceDir ->
+        // The disk index stores a folder shared by several ids once per id
+        return rootDownloadsDir.sourceDirs.values.distinctBy { it.dir?.uri }.sumOf { sourceDir ->
             sourceDir.mangaDirs.values.sumOf { mangaDir ->
                 mangaDir.chapterDirs.size
             }
@@ -498,14 +499,15 @@ class DownloadCache(
 
             val sources = withTimeoutOrNull(30.seconds) { getSources() } ?: currentSources()
 
-            val sourceMap = sources.associate { provider.getSourceDirName(it).lowercase() to it.id }
+            // A stored stub can share its name with an installed source, so a folder can belong to several ids
+            val sourceIdsByDirName = sources.groupBy({ provider.getSourceDirName(it).lowercase() }, { it.id })
 
             rootDownloadsDirMutex.withLock {
                 val updatedRootDir = RootDirectory(storageManager.getDownloadsDirectory(), scanComplete = true)
 
-                updatedRootDir.sourceDirs = findSourceDirs(updatedRootDir.dir, sourceMap)
+                updatedRootDir.sourceDirs = findSourceDirs(updatedRootDir.dir, sourceIdsByDirName)
 
-                updatedRootDir.sourceDirs.values
+                updatedRootDir.sourceDirs.values.distinct()
                     .map { sourceDir -> async { scanSourceDir(sourceDir) } }
                     .awaitAll()
 
@@ -574,6 +576,7 @@ class DownloadCache(
         }
         var removalsAtStart = emptyMap<Long, Int?>()
         var additionsAtStart = emptyMap<Long, Int?>()
+        var sharedDirs = emptySet<SourceDirectory>()
         val (root, newSources, newSourceDirs) = rootDownloadsDirMutex.withLock {
             val root = rootDownloadsDir
             // An entry from addChapter alone is not a scan
@@ -583,19 +586,24 @@ class DownloadCache(
             if (newSources.isEmpty()) return false
             removalsAtStart = newSources.associate { it.id to removalCounts[it.id] }
             additionsAtStart = newSources.associate { it.id to additionCounts[it.id] }
-            val sourceMap = newSources.associate { dirKey(it) to it.id }
+            val sourceIdsByDirName = newSources.groupBy({ dirKey(it) }, { it.id })
+            val newIds = newSources.mapTo(HashSet()) { it.id }
 
-            val otherSourceUris = root.sourceDirs.filterKeys { it !in sourceMap.values }
-                .values.mapNotNullTo(HashSet()) { it.dir?.uri }
+            // A folder another source already indexed is shared with it rather than scanned again
+            val indexedByUri = root.sourceDirs.filterKeys { it !in newIds }.values.associateBy { it.dir?.uri }
+            sharedDirs = indexedByUri.values.toSet()
             Triple(
                 root,
                 newSources,
-                findSourceDirs(root.dir, sourceMap).filterValues { it.dir?.uri !in otherSourceUris },
+                findSourceDirs(root.dir, sourceIdsByDirName).mapValues { (_, dir) ->
+                    indexedByUri[dir.dir?.uri] ?: dir
+                },
             )
         }
 
         coroutineScope {
-            newSourceDirs.values
+            newSourceDirs.values.distinct()
+                .filter { it !in sharedDirs }
                 .map { sourceDir -> async { scanSourceDir(sourceDir) } }
                 .awaitAll()
         }
@@ -627,13 +635,13 @@ class DownloadCache(
 
     private fun findSourceDirs(
         rootDir: UniFile?,
-        sourceMap: Map<String, Long>,
+        sourceIdsByDirName: Map<String, List<Long>>,
     ): Map<Long, SourceDirectory> {
         return rootDir?.listFiles().orEmpty()
             .filter { it.isDirectory && !it.name.isNullOrBlank() }
-            .mapNotNull { dir ->
-                val sourceId = sourceMap[dir.name!!.lowercase()]
-                sourceId?.let { it to SourceDirectory(dir) }
+            .flatMap { dir ->
+                val sourceDir = SourceDirectory(dir)
+                sourceIdsByDirName[dir.name!!.lowercase()].orEmpty().map { it to sourceDir }
             }
             .toMap()
     }

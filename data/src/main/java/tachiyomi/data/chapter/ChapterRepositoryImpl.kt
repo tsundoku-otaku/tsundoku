@@ -128,6 +128,13 @@ class ChapterRepositoryImpl(
             .awaitAsList()
     }
 
+    override suspend fun getChaptersByMangaIds(mangaIds: List<Long>): Map<Long, List<Chapter>> {
+        return database.chapterQueries
+            .getChaptersByMangaIds(mangaIds, ::mapChapter)
+            .awaitAsList()
+            .groupBy { it.mangaId }
+    }
+
     override suspend fun getChapterSummaryByMangaId(mangaId: Long): ChapterSummary {
         return database.chapterQueries
             .getChapterSummaryByMangaId(mangaId) { total, latestChapterNumber ->
@@ -185,42 +192,6 @@ class ChapterRepositoryImpl(
 
     override suspend fun findMangaIdsWithChapterNameMatching(query: String): List<Long> {
         return database.chapterQueries.findMangaIdsWithChapterNameMatching(query).awaitAsList()
-    }
-
-    override suspend fun <T : Any> getChaptersForBackup(
-        mangaId: Long,
-        mapper: (chapter: Chapter, memo: ByteArray) -> T,
-    ): List<T> {
-        return database.chapterQueries.getChaptersByMangaIdForBackup(mangaId) {
-                url,
-                name,
-                scanlator,
-                read,
-                bookmark,
-                lastPageRead,
-                chapterNumber,
-                sourceOrder,
-                dateFetch,
-                dateUpload,
-                memo,
-            ->
-            val chapter = mapChapter(
-                id = -1,
-                mangaId = mangaId,
-                remoteUrl = url,
-                remoteName = name,
-                remoteScanlator = scanlator,
-                userRead = read,
-                userBookmark = bookmark,
-                userLastPageRead = lastPageRead,
-                remoteChapterNumber = chapterNumber,
-                remoteOrder = sourceOrder,
-                stateDateFetch = dateFetch,
-                remoteDateUpload = dateUpload,
-                remoteMemo = JsonObject.EMPTY,
-            )
-            mapper(chapter, memo ?: JsonObjectEmptyBytes)
-        }.awaitAsList()
     }
 
     private fun mapChapter(
