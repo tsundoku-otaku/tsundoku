@@ -21,6 +21,7 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
+import kotlin.time.Instant
 
 class UpdateMangaFromRemoteTest {
 
@@ -63,7 +64,7 @@ class UpdateMangaFromRemoteTest {
 
     @Test
     fun `manual refresh delegates metadata merge to the shared CustomMangaInfo-aware UpdateManga`() = runBlocking {
-        val localManga = Manga.create().copy(id = 1L, favoriteAt = 1L)
+        val localManga = Manga.create().copy(id = 1L, favoriteAt = Instant.fromEpochMilliseconds(1))
         val remoteManga = SManga.create().apply {
             title = "Remote title"
             author = "Remote author"
@@ -85,7 +86,7 @@ class UpdateMangaFromRemoteTest {
 
     @Test
     fun `metadata merge is skipped entirely when details were not requested`() = runBlocking {
-        val localManga = Manga.create().copy(id = 1L, favoriteAt = 1L)
+        val localManga = Manga.create().copy(id = 1L, favoriteAt = Instant.fromEpochMilliseconds(1))
         val remoteManga = SManga.create().apply { title = "Remote title" }
         val updateManga = mockk<UpdateManga>(relaxed = true)
 

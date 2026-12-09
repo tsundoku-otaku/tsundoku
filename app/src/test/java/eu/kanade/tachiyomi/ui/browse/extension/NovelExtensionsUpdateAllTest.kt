@@ -47,7 +47,6 @@ class NovelExtensionsUpdateAllTest {
         isNovel = true,
         pkgFactory = null,
         sources = emptyList(),
-        icon = null,
         hasUpdate = hasUpdate,
         isObsolete = false,
         isShared = true,

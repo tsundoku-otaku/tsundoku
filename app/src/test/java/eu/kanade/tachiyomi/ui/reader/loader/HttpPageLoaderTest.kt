@@ -8,6 +8,8 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelPageLoader
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
@@ -27,7 +29,7 @@ class HttpPageLoaderTest {
             every { isNovelSource } returns true
             coEvery { fetchPageText(any()) } coAnswers { awaitCancellation() }
         }
-        val loader = HttpPageLoader(chapter, source, mockk(relaxed = true))
+        val loader = HttpPageLoader(chapter, source, mockk(relaxed = true), CoroutineScope(SupervisorJob()), { false })
         val page = ReaderPage(0, "/c").also { it.chapter = chapter }
 
         val result = async { NovelPageLoader.awaitPageText("test", page, loader, 30_000, this@runBlocking) }
