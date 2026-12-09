@@ -11,13 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Autorenew
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenu
@@ -60,6 +56,7 @@ import eu.kanade.presentation.browse.components.BrowseSourceToolbar
 import eu.kanade.presentation.browse.components.RemoveMangaDialog
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.category.visualName
+import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.library.components.MassImportDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.util.AssistContentScreen
@@ -252,6 +249,74 @@ data class BrowseSourceScreen(
             assistUrl = (source as? HttpSource)?.getHomeUrl()
         }
 
+        val overflowActions = buildList {
+            add(
+                AppBar.OverflowAction(
+                    title = stringResource(TDMR.strings.action_translate),
+                    onClick = viewModel::toggleTranslateTitles,
+                    isChecked = state.translateTitles,
+                ),
+            )
+            add(
+                AppBar.OverflowAction(
+                    title = stringResource(TDMR.strings.action_select),
+                    onClick = viewModel::toggleSelectionMode,
+                    isChecked = state.selectionMode,
+                ),
+            )
+            if (state.selectionMode) {
+                add(
+                    AppBar.OverflowAction(
+                        title = stringResource(MR.strings.action_select_all),
+                        onClick = {
+                            viewModel.selectAll(mangaList.itemSnapshotList.items.mapNotNull { it.value })
+                        },
+                    ),
+                )
+            }
+            if (state.selectionMode && state.selection.isNotEmpty()) {
+                if (source is LocalNovelSource) {
+                    add(
+                        AppBar.OverflowAction(
+                            title = stringResource(TDMR.strings.local_novel_source_add_to_library),
+                            onClick = viewModel::showBulkAddLocalNovelsDialog,
+                        ),
+                    )
+                    add(
+                        AppBar.OverflowAction(
+                            title = stringResource(TDMR.strings.local_novel_source_refresh_covers),
+                            onClick = {
+                                viewModel.refreshLocalNovelCovers(state.selection) { count ->
+                                    scope.launch(Dispatchers.IO) {
+                                        snackbarHostState.showSnackbar(
+                                            context.stringResource(
+                                                TDMR.strings.local_novel_source_covers_refreshed,
+                                                count,
+                                            ),
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                    }
+                                }
+                            },
+                        ),
+                    )
+                    add(
+                        AppBar.OverflowAction(
+                            title = stringResource(MR.strings.action_delete),
+                            onClick = viewModel::showDeleteLocalNovelsDialog,
+                        ),
+                    )
+                } else {
+                    add(
+                        AppBar.OverflowAction(
+                            title = stringResource(MR.strings.add_to_library),
+                            onClick = { showMassImportDialog = true },
+                        ),
+                    )
+                }
+            }
+        }
+
         Scaffold(
             topBar = {
                 Column(
@@ -290,6 +355,7 @@ data class BrowseSourceScreen(
                         onHelpClick = onHelpClick,
                         onSettingsClick = { navigator.push(SourcePreferencesScreen(sourceId)) },
                         onSearch = viewModel::search,
+                        overflowActions = overflowActions,
                     )
 
                     Row(
@@ -353,128 +419,22 @@ data class BrowseSourceScreen(
                                 },
                             )
                         }
-                        // Translation chip
-                        FilterChip(
-                            selected = state.translateTitles,
-                            onClick = viewModel::toggleTranslateTitles,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Translate,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(FilterChipDefaults.IconSize),
-                                )
-                            },
-                            label = {
-                                Text(text = stringResource(TDMR.strings.action_translate))
-                            },
-                        )
-                        // Multi-select chip for mass import
-                        FilterChip(
-                            selected = state.selectionMode,
-                            onClick = viewModel::toggleSelectionMode,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Checklist,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(FilterChipDefaults.IconSize),
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = if (state.selectionMode && state.selection.isNotEmpty()) {
-                                        "${state.selection.size} selected"
-                                    } else {
-                                        "Select"
-                                    },
-                                )
-                            },
-                        )
-                        // Select All chip (only visible in selection mode)
                         if (state.selectionMode) {
                             FilterChip(
-                                selected = false,
-                                onClick = {
-                                    viewModel.selectAll(mangaList.itemSnapshotList.items.mapNotNull { it.value })
+                                selected = true,
+                                onClick = viewModel::toggleSelectionMode,
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(MR.strings.action_cancel),
+                                        modifier = Modifier
+                                            .size(FilterChipDefaults.IconSize),
+                                    )
                                 },
                                 label = {
-                                    Text(text = stringResource(MR.strings.action_select_all))
+                                    Text(text = stringResource(MR.strings.duplicate_n_selected, state.selection.size))
                                 },
                             )
-                        }
-                        if (state.selectionMode && state.selection.isNotEmpty()) {
-                            if (source is LocalNovelSource) {
-                                FilterChip(
-                                    selected = true,
-                                    onClick = { viewModel.showBulkAddLocalNovelsDialog() },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Favorite,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                        )
-                                    },
-                                    label = {
-                                        Text(text = stringResource(TDMR.strings.local_novel_source_add_to_library))
-                                    },
-                                )
-                                FilterChip(
-                                    selected = true,
-                                    onClick = {
-                                        viewModel.refreshLocalNovelCovers(state.selection) { count ->
-                                            scope.launch(Dispatchers.IO) {
-                                                snackbarHostState.showSnackbar(
-                                                    context.stringResource(
-                                                        TDMR.strings.local_novel_source_covers_refreshed,
-                                                        count,
-                                                    ),
-                                                    duration = SnackbarDuration.Short,
-                                                )
-                                            }
-                                        }
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Autorenew,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                        )
-                                    },
-                                    label = {
-                                        Text(text = stringResource(TDMR.strings.local_novel_source_refresh_covers))
-                                    },
-                                )
-                                FilterChip(
-                                    selected = true,
-                                    onClick = {
-                                        viewModel.setDialog(
-                                            BrowseSourceViewModel.Dialog.ConfirmDeleteLocalNovels(state.selection),
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Delete,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                        )
-                                    },
-                                    label = { Text(text = stringResource(MR.strings.action_delete)) },
-                                )
-                            } else {
-                                FilterChip(
-                                    selected = true,
-                                    onClick = { showMassImportDialog = true },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Favorite,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                        )
-                                    },
-                                    label = { Text(text = stringResource(MR.strings.add_to_library)) },
-                                )
-                            }
                         }
                     }
 
@@ -613,7 +573,7 @@ data class BrowseSourceScreen(
                     confirmButton = {
                         TextButton(
                             onClick = {
-                                viewModel.deleteLocalNovels(dialog.mangas) { _, failed ->
+                                viewModel.deleteLocalNovels(dialog.targets) { _, failed ->
                                     if (failed > 0) {
                                         scope.launch(Dispatchers.IO) {
                                             snackbarHostState.showSnackbar(

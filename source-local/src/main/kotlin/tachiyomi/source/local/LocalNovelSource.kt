@@ -54,11 +54,13 @@ import tachiyomi.source.local.io.LocalNovelSourceFileSystem
 import tachiyomi.source.local.metadata.fillMetadata
 import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayInputStream
+import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeoutException
 import kotlin.time.Duration.Companion.days
 import tachiyomi.domain.source.model.Source as DomainSource
@@ -106,10 +108,11 @@ class LocalNovelSource(
             0L
         }
 
-        var novelEntries = fileSystem.getFilesInBaseDirectory()
-            .filterNot { it.name.orEmpty().startsWith('.') }
-            .filter { it.isDirectory || isChapterSupported(it) }
-            .distinctBy { it.name.orEmpty() }
+        val browsableEntries = getBrowsableEntries()
+        // Before the search or "Latest" filter: a record must also learn of the entries this listing leaves out.
+        recordListing(browsableEntries)
+
+        var novelEntries = browsableEntries
             .filter {
                 val displayTitle = if (it.isDirectory) it.name.orEmpty() else it.nameWithoutExtension.orEmpty()
                 if (lastModifiedLimit == 0L && query.isBlank()) {
@@ -431,73 +434,165 @@ class LocalNovelSource(
     // Novel source - fetch page text
     override suspend fun fetchPageText(page: Page): String = withContext(Dispatchers.IO) {
         try {
-            // Check if URL contains a chapter fragment (for multi-chapter EPUBs)
-            // Format: novelDir/file.ext#chapterHref or file.ext#chapterHref
-            val urlParts = page.url.split("#", limit = 2)
-            val filePath = urlParts[0]
-            val chapterFragment = urlParts.getOrNull(1)
-
+            val (filePath, chapterFragment) = splitChapterUrl(page.url)
             val chapterFile = resolveChapterFile(filePath)
                 ?: throw Exception(context.stringResource(MR.strings.chapter_not_found))
-
-            when {
-                chapterFile.isDirectory -> {
-                    // Read all text/html files in the directory
-                    val textFiles = chapterFile.listFiles()
-                        ?.filter { isTextFile(it) }
-                        ?.sortedBy { it.name }
-                        ?: emptyList()
-
-                    if (textFiles.isEmpty()) {
-                        throw Exception("No text files found in chapter directory")
-                    }
-
-                    textFiles.joinToString("\n\n") { file ->
-                        val text = file.openInputStream().bufferedReader().readText()
-                        NovelAssetRewriter.rewrite(text, file.extension.orEmpty(), NovelAssetRewriter::relativeScheme)
-                    }
-                }
-                chapterFile.extension.equals("epub", true) -> {
-                    // Read epub content
-                    chapterFile.epubReader(context).use { epub ->
-                        if (chapterFragment != null) {
-                            // Multi-chapter EPUB: read specific chapter
-                            epub.getChapterContent(chapterFragment)
-                        } else {
-                            // Single chapter EPUB: read all content
-                            epub.getTextContent()
-                        }
-                    }
-                }
-                isArchiveSupported(chapterFile) -> {
-                    // Read text files from archive
-                    chapterFile.archiveReader(context).use { reader ->
-                        val textEntries = reader.useEntries { entries ->
-                            entries.filter { it.isFile && isTextFileName(it.name) }
-                                .sortedBy { it.name }
-                                .toList()
-                        }
-
-                        textEntries.joinToString("\n\n") { entry ->
-                            val text = reader.getInputStream(entry.name)?.bufferedReader()?.readText() ?: ""
-                            val baseDir = entry.name.substringBeforeLast('/', "")
-                            val ext = entry.name.substringAfterLast('.', "")
-                            NovelAssetRewriter.rewrite(text, ext) { NovelAssetRewriter.archiveScheme(baseDir, it) }
-                        }
-                    }
-                }
-                isTextFile(chapterFile) -> {
-                    // Direct text file
-                    val raw = chapterFile.openInputStream().bufferedReader().readText()
-                    NovelAssetRewriter.rewrite(raw, chapterFile.extension.orEmpty(), NovelAssetRewriter::relativeScheme)
-                }
-                else -> {
-                    throw Exception("Unsupported chapter format: ${chapterFile.extension}")
-                }
-            }
+            readChapterText(chapterFile, chapterFragment) { epubFile, block -> epubFile.epubReader(context).use(block) }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error fetching page text for ${page.url}" }
             throw e
+        }
+    }
+
+    /**
+     * Opens a reader that returns the same text as [fetchPageText] for many chapters, for whole-novel
+     * scans such as chapter search and word count. [fetchPageText] looks the chapter's file up and
+     * reopens its EPUB for every chapter; this reader lists each novel directory once and keeps each
+     * multi-chapter EPUB open, with its entries indexed, until it is closed.
+     *
+     * It can be shared between concurrent coroutines. Close it only after every read has returned.
+     */
+    fun openChapterTextReader(): ChapterTextReader = ChapterTextReader()
+
+    inner class ChapterTextReader internal constructor() : Closeable {
+        private val lock = Any()
+        private val novelDirFiles = HashMap<String, Map<String, UniFile>>()
+        private val chapterFiles = HashMap<String, UniFile?>()
+        private val epubs = HashMap<String, EpubReader>()
+        private var closed = false
+
+        /** The text of the chapter at [chapterUrl]; throws like [fetchPageText] when it cannot be read. */
+        suspend fun read(chapterUrl: String): String = withContext(Dispatchers.IO) {
+            try {
+                val (filePath, chapterFragment) = splitChapterUrl(chapterUrl)
+                val chapterFile = resolve(filePath)
+                    ?: throw Exception(context.stringResource(MR.strings.chapter_not_found))
+                readChapterText(chapterFile, chapterFragment) { epubFile, block ->
+                    // Only chapters of a multi-chapter EPUB share their file, so only those keep it open.
+                    if (chapterFragment != null) {
+                        block(epub(filePath, epubFile))
+                    } else {
+                        epubFile.epubReader(context).use(block)
+                    }
+                }
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Error fetching page text for $chapterUrl" }
+                throw e
+            }
+        }
+
+        private fun resolve(filePath: String): UniFile? = synchronized(lock) {
+            if (filePath in chapterFiles) return chapterFiles[filePath]
+            val file = if (filePath.contains('/')) {
+                val (novelDirName, chapterName) = filePath.split('/', limit = 2)
+                val files = novelDirFiles.getOrPut(novelDirName) {
+                    fileSystem.getBaseDirectory()?.findFile(novelDirName)
+                        ?.takeIf { it.isDirectory }
+                        ?.listFiles().orEmpty()
+                        .mapNotNull { file -> file.name?.let { name -> name to file } }
+                        .toMap()
+                }
+                // Anything the listing does not name exactly goes through the regular lookup.
+                files[chapterName] ?: resolveChapterFile(filePath)
+            } else {
+                resolveChapterFile(filePath)
+            }
+            chapterFiles[filePath] = file
+            file
+        }
+
+        private fun epub(filePath: String, file: UniFile): EpubReader = synchronized(lock) {
+            check(!closed) { "Chapter text reader is closed" }
+            epubs.getOrPut(filePath) {
+                // Index the archive once so each chapter opens directly instead of scanning the book.
+                val reader = file.archiveReader(context)
+                try {
+                    EpubReader(reader.apply { indexEntries() })
+                } catch (e: Throwable) {
+                    reader.close()
+                    throw e
+                }
+            }
+        }
+
+        override fun close() {
+            val open = synchronized(lock) {
+                closed = true
+                epubs.values.toList().also { epubs.clear() }
+            }
+            open.forEach { it.close() }
+        }
+    }
+
+    /** Splits a chapter URL into its file path and, for multi-chapter EPUBs, the chapter href. */
+    private fun splitChapterUrl(url: String): Pair<String, String?> {
+        // Check if URL contains a chapter fragment (for multi-chapter EPUBs)
+        // Format: novelDir/file.ext#chapterHref or file.ext#chapterHref
+        val urlParts = url.split("#", limit = 2)
+        return urlParts[0] to urlParts.getOrNull(1)
+    }
+
+    /**
+     * Reads the text of [chapterFile]. EPUBs are read through [withEpub], which runs the given block on
+     * an open reader, so callers decide whether the EPUB is opened per chapter or kept open.
+     */
+    private fun readChapterText(
+        chapterFile: UniFile,
+        chapterFragment: String?,
+        withEpub: (UniFile, (EpubReader) -> String) -> String,
+    ): String = when {
+        chapterFile.isDirectory -> {
+            // Read all text/html files in the directory
+            val textFiles = chapterFile.listFiles()
+                ?.filter { isTextFile(it) }
+                ?.sortedBy { it.name }
+                ?: emptyList()
+
+            if (textFiles.isEmpty()) {
+                throw Exception("No text files found in chapter directory")
+            }
+
+            textFiles.joinToString("\n\n") { file ->
+                val text = file.openInputStream().bufferedReader().readText()
+                NovelAssetRewriter.rewrite(text, file.extension.orEmpty(), NovelAssetRewriter::relativeScheme)
+            }
+        }
+        chapterFile.extension.equals("epub", true) -> {
+            // Read epub content
+            withEpub(chapterFile) { epub ->
+                if (chapterFragment != null) {
+                    // Multi-chapter EPUB: read specific chapter
+                    epub.getChapterContent(chapterFragment)
+                } else {
+                    // Single chapter EPUB: read all content
+                    epub.getTextContent()
+                }
+            }
+        }
+        isArchiveSupported(chapterFile) -> {
+            // Read text files from archive
+            chapterFile.archiveReader(context).use { reader ->
+                val textEntries = reader.useEntries { entries ->
+                    entries.filter { it.isFile && isTextFileName(it.name) }
+                        .sortedBy { it.name }
+                        .toList()
+                }
+
+                textEntries.joinToString("\n\n") { entry ->
+                    val text = reader.getInputStream(entry.name)?.bufferedReader()?.readText() ?: ""
+                    val baseDir = entry.name.substringBeforeLast('/', "")
+                    val ext = entry.name.substringAfterLast('.', "")
+                    NovelAssetRewriter.rewrite(text, ext) { NovelAssetRewriter.archiveScheme(baseDir, it) }
+                }
+            }
+        }
+        isTextFile(chapterFile) -> {
+            // Direct text file
+            val raw = chapterFile.openInputStream().bufferedReader().readText()
+            NovelAssetRewriter.rewrite(raw, chapterFile.extension.orEmpty(), NovelAssetRewriter::relativeScheme)
+        }
+        else -> {
+            throw Exception("Unsupported chapter format: ${chapterFile.extension}")
         }
     }
 
@@ -637,8 +732,17 @@ class LocalNovelSource(
 
     fun getLocalSourceDir(): android.net.Uri? = fileSystem.getBaseDirectory()?.uri
 
-    fun deleteNovelDirectory(mangaUrl: String): Boolean =
-        fileSystem.getNovelDirectory(mangaUrl)?.delete() == true
+    /**
+     * Deletes the folder or single file in the base folder whose name is exactly that of [entry] and whose kind
+     * is unchanged. Returns false if no such entry exists or it could not be deleted.
+     */
+    fun deleteNovelEntry(entry: LocalNovelEntryRef): Boolean =
+        findLocalNovelEntryToDelete(
+            target = entry,
+            entries = fileSystem.getFilesInBaseDirectory(),
+            nameOf = { it.name },
+            isDirectory = { it.isDirectory },
+        )?.delete() == true
 
     fun findCoverUri(mangaUrl: String): String? =
         coverManager.find(mangaUrl)?.uri?.toString()
@@ -649,6 +753,18 @@ class LocalNovelSource(
 
         private val LATEST_THRESHOLD = 7.days.inWholeMilliseconds
         private const val NARRATION_LOOKUP_TIMEOUT_MS = 30_000L
+
+        // Shared by every instance: the source manager creates a new one whenever the installed sources change.
+        private val listingRecords = CopyOnWriteArraySet<LocalNovelListingRecord>()
+
+        /** Adds every later listing to [record], until it is unregistered. */
+        fun registerListingRecord(record: LocalNovelListingRecord) {
+            listingRecords.add(record)
+        }
+
+        fun unregisterListingRecord(record: LocalNovelListingRecord) {
+            listingRecords.remove(record)
+        }
 
         private val SUPPORTED_EXTENSIONS = setOf(
             "txt", "text", // Plain text
@@ -670,12 +786,28 @@ class LocalNovelSource(
         )
     }
 
+    private fun getBrowsableEntries(): List<UniFile> =
+        browsableLocalNovelEntries(
+            entries = fileSystem.getFilesInBaseDirectory(),
+            nameOf = { it.name },
+            isDirectory = { it.isDirectory },
+            isSupportedFile = ::isChapterSupported,
+        )
+
+    private fun recordListing(entries: List<UniFile>) {
+        if (listingRecords.isEmpty()) return
+
+        val listed = entries.map { LocalNovelEntryRef(it.name.orEmpty(), it.isDirectory) }
+        listingRecords.forEach { it.add(listed) }
+    }
+
     private fun resolveNovelEntry(url: String): UniFile? {
-        val base = fileSystem.getBaseDirectory() ?: return null
-        return base.findFile(url)
-            ?: base.listFiles().orEmpty().firstOrNull {
-                !it.isDirectory && it.nameWithoutExtension.orEmpty().equals(url, ignoreCase = true)
-            }
+        return resolveLocalNovelEntry(
+            url = url,
+            entries = fileSystem.getFilesInBaseDirectory(),
+            nameOf = { it.name },
+            isDirectory = { it.isDirectory },
+        )
     }
 
     private fun resolveChapterFile(filePath: String): UniFile? {

@@ -39,6 +39,7 @@ import mihon.icons.materialsymbols.roundedfilled.ViewModule
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.LocalSource
 
 @Composable
@@ -53,6 +54,7 @@ fun BrowseSourceToolbar(
     onHelpClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onSearch: (String) -> Unit,
+    overflowActions: List<AppBar.OverflowAction> = emptyList(),
     scrollBehavior: TopAppBarScrollBehavior? = null,
     showPageNumber: Boolean = false,
     currentPage: Int = 1,
@@ -61,7 +63,7 @@ fun BrowseSourceToolbar(
 ) {
     // Avoid capturing unstable source in actions lambda
     val title = source?.name
-    val isLocalSource = source is LocalSource
+    val isLocalSource = source is LocalSource || source is LocalNovelSource
     val isConfigurableSource = source is ConfigurableSource
     val canOpenPageDialog = onPageJump != null || onPageRangeLoad != null
 
@@ -103,6 +105,7 @@ fun BrowseSourceToolbar(
                             onClick = { selectingDisplayMode = true },
                         ),
                     )
+                    addAll(overflowActions)
                     if (isLocalSource) {
                         add(
                             AppBar.OverflowAction(

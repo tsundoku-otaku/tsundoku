@@ -41,6 +41,6 @@
         var shift = anchor.getBoundingClientRect().top - anchorTop;
         if (shift !== 0) window.scrollBy(0, shift);
         // Chapter tracking reads the boundaries, which moved with the dividers.
-        if (typeof window.updateChapterBoundaries === 'function') window.updateChapterBoundaries();
+        if (typeof window.__JS_UPDATE_CHAPTER_BOUNDARIES__ === 'function') window.__JS_UPDATE_CHAPTER_BOUNDARIES__();
     }
 })();

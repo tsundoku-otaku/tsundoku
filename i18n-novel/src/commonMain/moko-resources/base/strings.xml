@@ -62,7 +62,7 @@
     <string name="local_novel_source_open_folder">Open folder</string>
     <string name="local_novel_source_refresh_covers">Refresh covers</string>
     <string name="local_novel_source_delete_title">Delete novels?</string>
-    <string name="local_novel_source_delete_message">This will permanently delete the folder and all files for each selected novel, and remove them from the library. This cannot be undone.</string>
+    <string name="local_novel_source_delete_message">This will permanently delete the folder or file for each selected novel, and remove them from the library. This cannot be undone.</string>
     <string name="local_novel_source_add_to_library">Add to library</string>
     <string name="local_novel_source_covers_refreshed">Covers refreshed for %d novel(s)</string>
     <string name="local_novel_source_select_category">Select category</string>
@@ -202,6 +202,7 @@
     <string name="manga_no_unread_chapter">No unread chapter in the list</string>
     <string name="pref_manga_scroll_actions_in_overflow">Scroll actions in overflow menu</string>
     <string name="pref_manga_scroll_actions_in_overflow_summary">Show scroll to top, next unread and bottom in the overflow menu instead of the top bar</string>
+    <string name="action_select">Select</string>
     <string name="action_translate">Translate</string>
     <string name="action_translate_downloaded">Translate downloaded chapters</string>
     <string name="action_retranslate">Retranslate</string>

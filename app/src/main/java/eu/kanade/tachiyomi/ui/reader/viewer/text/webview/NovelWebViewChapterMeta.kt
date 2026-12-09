@@ -34,21 +34,21 @@ internal object NovelWebViewChapterMeta {
     const val TSUNDOKU_PAGING_ENABLED_KEY = "pagingEnabled"
 
     // Event names dispatched on `window` so plugins/snippets can subscribe with addEventListener.
-    const val EVENT_MENU_VISIBILITY = "tsundoku:menuvisibilitychange"
-    const val EVENT_CHAPTER_NAVIGATE = "tsundoku:chapternavigate"
-    const val EVENT_CHAPTER_LOADING = "tsundoku:chapterloading"
-    const val EVENT_TTS_STATE = "tsundoku:ttsstatechange"
-    const val EVENT_NARRATION = "tsundoku:narrationchange"
+    const val EVENT_MENU_VISIBILITY = "td:menuvisibilitychange"
+    const val EVENT_CHAPTER_NAVIGATE = "td:chapternavigate"
+    const val EVENT_CHAPTER_LOADING = "td:chapterloading"
+    const val EVENT_TTS_STATE = "td:ttsstatechange"
+    const val EVENT_NARRATION = "td:narrationchange"
 
     // Fired page-side (paged-reader.js) whenever the current page or page count changes: a page
     // turn, a repagination after reflow/rotation/append, or an explicit goToPage.
-    const val EVENT_PAGE_CHANGE = "tsundoku:pagechange"
+    const val EVENT_PAGE_CHANGE = "td:pagechange"
 
     // Fired page-side (scroll-tracking.js, or paged-reader.js when paged mode is active) as reading
     // progress advances, throttled with the slider bridge. Dispatched from JS, not Kotlin, so there
     // is no per-frame bridge hop. Same detail shape `{progress, chapterProgress, chapterId, isLast}`
     // in both modes - a snippet can bind one listener regardless of which mode is active.
-    const val EVENT_PROGRESS = "tsundoku:progresschange"
+    const val EVENT_PROGRESS = "td:progresschange"
 
     // Safe-area CSS custom properties: the reader menu bar heights the page must clear (0 while the
     // menu is hidden). Single source of truth for both the injector and the CSS that reads them.
@@ -114,6 +114,7 @@ internal object NovelWebViewChapterMeta {
     const val JS_PAGED_GO_TO_ELEMENT = "__tdPagedGoToElement"
     const val JS_PAGED_RESTORE_RATIO = "__tdPagedRestoreRatio"
     const val JS_FRAGMENT_LINKS_INSTALLED = "__tdFragmentLinksInstalled"
+    const val JS_UPDATE_CHAPTER_BOUNDARIES = "__tdUpdateChapterBoundaries"
     const val JS_AUTO_SCROLL = "__tdAutoScroll"
     const val JS_FIND = "__tdFind"
     const val JS_FIND_STATE = "__tdFindState"
@@ -145,6 +146,7 @@ internal object NovelWebViewChapterMeta {
         "JS_PAGED_GO_TO_ELEMENT" to JS_PAGED_GO_TO_ELEMENT,
         "JS_PAGED_RESTORE_RATIO" to JS_PAGED_RESTORE_RATIO,
         "JS_FRAGMENT_LINKS_INSTALLED" to JS_FRAGMENT_LINKS_INSTALLED,
+        "JS_UPDATE_CHAPTER_BOUNDARIES" to JS_UPDATE_CHAPTER_BOUNDARIES,
     )
 
     fun String.jsEscape(): String =
