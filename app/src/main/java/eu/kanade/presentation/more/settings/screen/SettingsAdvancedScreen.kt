@@ -788,7 +788,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                                             setMangaCategories.add(allMatchedIds.toList(), listOf(selectedCategoryId!!))
                                             removedCount = allMatchedIds.size
                                         } else {
-                                            val updates = allMatchedIds.map { MangaUpdate(id = it, favorite = false) }
+                                            val updates = allMatchedIds.map { MangaUpdate(it) { favoriteAt = null } }
                                             mangaRepo.updateAll(updates)
                                             removedCount = allMatchedIds.size
                                         }

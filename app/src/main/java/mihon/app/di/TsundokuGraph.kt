@@ -46,7 +46,6 @@ import mihon.domain.extension.repository.ExtensionStoreRepository
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.domain.source.interactor.UpdateMangaFromRemote
 import tachiyomi.core.common.preference.PreferenceStore
-import tachiyomi.data.Database
 import tachiyomi.data.DatabaseMaintenance
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
 import tachiyomi.domain.category.interactor.DeleteCategory
@@ -109,7 +108,6 @@ interface TsundokuGraph {
     val clearUpdatesCache: ClearUpdatesCache
     val createCategoryWithName: CreateCategoryWithName
     val customSourceManager: CustomSourceManager
-    val database: Database
     val databaseMaintenance: DatabaseMaintenance
     val deleteCategory: DeleteCategory
     val deleteSourcePinGroup: DeleteSourcePinGroup

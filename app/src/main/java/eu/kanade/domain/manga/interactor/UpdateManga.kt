@@ -19,13 +19,12 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.CustomMangaInfo
 import tachiyomi.domain.manga.model.CustomMangaInfo.Companion.writeSourceInto
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.isLocal
-import java.time.Instant
-import java.time.ZonedDateTime
 import kotlin.time.Clock
 
 @Inject
@@ -58,10 +57,10 @@ class UpdateManga(
 
     suspend fun awaitAll(mangaUpdates: List<MangaUpdate>): Boolean {
         val result = mangaRepository.updateAll(mangaUpdates)
-        if (result && mangaUpdates.any { it.favorite != null }) {
-            val favoriteChanges = mangaUpdates.filter { it.favorite != null }
-            val toAdd = favoriteChanges.filter { it.favorite == true }.map { it.id }
-            val toRemove = favoriteChanges.filter { it.favorite == false }.map { it.id }
+        if (result && mangaUpdates.any { it.isSet(it::favoriteAt) }) {
+            val favoriteChanges = mangaUpdates.filter { it.isSet(it::favoriteAt) }
+            val toAdd = favoriteChanges.filter { it.favoriteAt != null }.map { it.id }
+            val toRemove = favoriteChanges.filter { it.favoriteAt == null }.map { it.id }
             if (toAdd.isNotEmpty()) {
                 getLibraryManga.addToLibraryBulk(toAdd)
             }
@@ -102,14 +101,14 @@ class UpdateManga(
                 // Never refresh covers if the url is empty to avoid "losing" existing covers
                 remoteManga.thumbnail_url.isNullOrEmpty() -> null
                 !manualFetch && localManga.thumbnailUrl == remoteManga.thumbnail_url -> null
-                localManga.isLocal() -> Instant.now().toEpochMilli()
+                localManga.isLocal() -> Clock.System.now().toEpochMilliseconds()
                 localManga.hasCustomCover(coverCache) -> {
                     coverCache.deleteFromCache(localManga, false)
                     null
                 }
                 else -> {
                     coverCache.deleteFromCache(localManga, false)
-                    Instant.now().toEpochMilli()
+                    Clock.System.now().toEpochMilliseconds()
                 }
             }
 
@@ -161,8 +160,8 @@ class UpdateManga(
             null
         }
 
-        val success = mangaRepository.update(
-            MangaUpdate(
+        val success = mangaRepository.updateRemote(
+            MangaRemoteUpdate(
                 id = localManga.id,
                 title = title,
                 coverLastModified = coverLastModified,
@@ -211,31 +210,28 @@ class UpdateManga(
         window: Pair<Long, Long> = fetchInterval.getWindow(dateTime.date, timeZone),
     ): Boolean {
         return mangaRepository.update(
-            fetchInterval.toMangaUpdate(manga, dateTime, timeZone, window),
+            fetchInterval.withFetchInterval(manga, dateTime, timeZone, window),
         )
     }
 
     suspend fun awaitUpdateLastUpdate(mangaId: Long): Boolean {
-        return mangaRepository.update(MangaUpdate(id = mangaId, lastUpdate = Clock.System.now().toEpochMilliseconds()))
+        return mangaRepository.update(MangaUpdate(mangaId) { lastUpdate = Clock.System.now().toEpochMilliseconds() })
     }
 
     suspend fun awaitUpdateCoverLastModified(mangaId: Long): Boolean {
         return mangaRepository.update(
-            MangaUpdate(
-                id = mangaId,
-                coverLastModified = Clock.System.now().toEpochMilliseconds(),
-            ),
+            MangaUpdate(mangaId) {
+                coverLastModified = Clock.System.now().toEpochMilliseconds()
+            },
         )
     }
 
     suspend fun awaitUpdateFavorite(mangaId: Long, favorite: Boolean): Boolean {
-        val dateAdded = when (favorite) {
-            true -> Clock.System.now().toEpochMilliseconds()
-            false -> 0
+        val update = when (favorite) {
+            true -> MangaUpdate(mangaId) { favoriteAt = Clock.System.now().toEpochMilliseconds() }
+            false -> MangaUpdate(mangaId) { favoriteAt = null }
         }
-        val result = mangaRepository.update(
-            MangaUpdate(id = mangaId, favorite = favorite, dateAdded = dateAdded),
-        )
+        val result = mangaRepository.update(update)
         if (result) {
             if (favorite) {
                 getLibraryManga.addToLibrary(mangaId)
@@ -249,25 +245,25 @@ class UpdateManga(
 
     suspend fun awaitUpdateAlternativeTitles(mangaId: Long, alternativeTitles: List<String>): Boolean {
         return mangaRepository.update(
-            MangaUpdate(id = mangaId, alternativeTitles = alternativeTitles),
+            MangaUpdate(mangaId) { this.alternativeTitles = alternativeTitles },
         )
     }
 
     suspend fun awaitUpdateNotes(mangaId: Long, notes: String): Boolean {
         return mangaRepository.update(
-            MangaUpdate(id = mangaId, notes = notes),
+            MangaUpdate(mangaId) { this.notes = notes },
         )
     }
 
     suspend fun awaitUpdateGenre(mangaId: Long, genre: List<String>): Boolean {
         return mangaRepository.update(
-            MangaUpdate(id = mangaId, genre = genre),
+            MangaUpdate(mangaId) { this.genre = genre },
         )
     }
 
     suspend fun awaitUpdateTitle(mangaId: Long, title: String): Boolean {
         val result = mangaRepository.update(
-            MangaUpdate(id = mangaId, title = title),
+            MangaUpdate(mangaId) { this.title = title },
         )
         if (result) {
             getLibraryManga.applyMangaDetailUpdate(mangaId) { it.copy(title = title) }
@@ -277,31 +273,31 @@ class UpdateManga(
 
     suspend fun awaitUpdateAuthor(mangaId: Long, author: String): Boolean {
         return mangaRepository.update(
-            MangaUpdate(id = mangaId, author = author),
+            MangaUpdate(mangaId) { this.author = author },
         )
     }
 
     suspend fun awaitUpdateArtist(mangaId: Long, artist: String): Boolean {
         return mangaRepository.update(
-            MangaUpdate(id = mangaId, artist = artist),
+            MangaUpdate(mangaId) { this.artist = artist },
         )
     }
 
     suspend fun awaitUpdateStatus(mangaId: Long, status: Long): Boolean {
         return mangaRepository.update(
-            MangaUpdate(id = mangaId, status = status),
+            MangaUpdate(mangaId) { this.status = status },
         )
     }
 
     suspend fun awaitUpdateDescription(mangaId: Long, description: String): Boolean {
         return mangaRepository.update(
-            MangaUpdate(id = mangaId, description = description),
+            MangaUpdate(mangaId) { this.description = description },
         )
     }
 
     suspend fun awaitUpdateUrl(mangaId: Long, url: String): Boolean {
         return mangaRepository.update(
-            MangaUpdate(id = mangaId, url = url),
+            MangaUpdate(mangaId) { this.url = url },
         )
     }
 
@@ -407,12 +403,11 @@ class UpdateManga(
         }
 
         return mangaRepository.update(
-            MangaUpdate(
-                id = manga.id,
-                title = updatedTitle,
-                alternativeTitles = updatedAlternativeTitles,
-                genre = updatedGenre,
-            ),
+            MangaUpdate(manga.id) {
+                title = updatedTitle
+                alternativeTitles = updatedAlternativeTitles
+                genre = updatedGenre
+            },
         )
     }
 }

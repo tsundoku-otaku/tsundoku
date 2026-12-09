@@ -66,7 +66,6 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
-import tachiyomi.domain.manga.model.toMangaUpdate
 import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationResult
@@ -476,27 +475,24 @@ class BrowseSourceViewModel(
      */
     fun changeMangaFavorite(manga: Manga) {
         viewModelScope.launch {
-            var new = manga.copy(
-                favorite = !manga.favorite,
-                dateAdded = when (manga.favorite) {
-                    true -> 0
-                    false -> Clock.System.now().toEpochMilliseconds()
-                },
-            )
-
-            if (!new.favorite) {
-                new = new.removeCovers(coverCache)
+            val update = if (manga.favorite) {
+                val coverLastModified = manga.removeCovers(coverCache).coverLastModified
+                MangaUpdate(manga.id) {
+                    favoriteAt = null
+                    if (coverLastModified != manga.coverLastModified) this.coverLastModified = coverLastModified
+                }
             } else {
                 setMangaDefaultChapterFlags.await(manga)
                 addTracks.bindEnhancedTrackers(manga, sourceManager.getOrStub(manga.source))
+                MangaUpdate(manga.id) { favoriteAt = Clock.System.now().toEpochMilliseconds() }
             }
 
-            updateManga.await(new.toMangaUpdate())
+            updateManga.await(update)
 
-            if (new.favorite) {
-                getLibraryManga.addToLibrary(new.id)
+            if (manga.favorite) {
+                getLibraryManga.removeFromLibrary(manga.id)
             } else {
-                getLibraryManga.removeFromLibrary(new.id)
+                getLibraryManga.addToLibrary(manga.id)
             }
         }
     }
@@ -924,7 +920,7 @@ class BrowseSourceViewModel(
             mangas.forEach { manga ->
                 try {
                     localSource.deleteNovelDirectory(manga.url)
-                    updateManga.await(MangaUpdate(id = manga.id, favorite = false))
+                    updateManga.await(MangaUpdate(manga.id) { favoriteAt = null })
                     manga.removeCovers(coverCache)
                     deleted++
                 } catch (_: Exception) {
@@ -946,11 +942,10 @@ class BrowseSourceViewModel(
                 val coverUri = localSource.refreshCover(manga.toSManga())
                 if (coverUri != null) {
                     updateManga.await(
-                        MangaUpdate(
-                            id = manga.id,
-                            thumbnailUrl = coverUri,
-                            coverLastModified = java.time.Instant.now().toEpochMilli(),
-                        ),
+                        MangaUpdate(manga.id) {
+                            thumbnailUrl = coverUri
+                            coverLastModified = java.time.Instant.now().toEpochMilli()
+                        },
                     )
                     refreshed++
                 }
@@ -970,11 +965,9 @@ class BrowseSourceViewModel(
             val selection = state.value.selection
             selection.forEach { manga ->
                 // Add to favorites
-                val newManga = manga.copy(
-                    favorite = true,
-                    dateAdded = java.time.Instant.now().toEpochMilli(),
+                updateManga.await(
+                    MangaUpdate(manga.id) { favoriteAt = Clock.System.now().toEpochMilliseconds() },
                 )
-                updateManga.await(newManga.toMangaUpdate())
                 setMangaDefaultChapterFlags.await(manga)
                 source?.let { addTracks.bindEnhancedTrackers(manga, it) }
 

@@ -10,11 +10,13 @@ import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
+import mihon.core.common.extensions.EMPTY
+import mihon.core.common.extensions.JsonObjectEmptyBytes
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.Database
-import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.subscribeToList
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterRemoteUpdate
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 
@@ -25,34 +27,6 @@ class ChapterRepositoryImpl(
     private val database: Database,
 ) : ChapterRepository {
 
-    override suspend fun addAll(chapters: List<Chapter>): List<Chapter> {
-        return try {
-            database.transactionWithResult {
-                chapters.map { chapter ->
-                    val lastInsertId = database.chaptersQueries.insertReturningId(
-                        chapter.mangaId,
-                        chapter.url,
-                        chapter.name,
-                        chapter.scanlator,
-                        chapter.read,
-                        chapter.bookmark,
-                        chapter.lastPageRead,
-                        chapter.chapterNumber,
-                        chapter.sourceOrder,
-                        chapter.dateFetch,
-                        chapter.dateUpload,
-                        chapter.version,
-                        chapter.memo,
-                    ).awaitAsOne()
-                    chapter.copy(id = lastInsertId)
-                }
-            }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e)
-            emptyList()
-        }
-    }
-
     override suspend fun update(chapterUpdate: ChapterUpdate) {
         partialUpdate(chapterUpdate)
     }
@@ -61,39 +35,68 @@ class ChapterRepositoryImpl(
         partialUpdate(*chapterUpdates.toTypedArray())
     }
 
+    override suspend fun updateFromRemote(
+        removedIds: List<Long>,
+        added: List<Chapter>,
+        updated: List<ChapterRemoteUpdate>,
+    ): List<Chapter> {
+        return database.transactionWithResult {
+            removedIds.chunked(SQLITE_VARIABLE_LIMIT).forEach { chunk ->
+                database.chaptersQueries.removeChaptersWithIds(chunk)
+            }
+            val existing = added.map { it.mangaId }
+                .distinct()
+                .flatMap { mangaId ->
+                    database.chaptersQueries
+                        .getChapterUrlsByMangaId(mangaId)
+                        .awaitAsList()
+                        .map { mangaId to it }
+                }
+                .toMutableSet()
+            val stored = added.filter { existing.add(it.mangaId to it.url) }.map { chapter ->
+                val chapterId = database.chaptersQueries.insertReturningId(
+                    chapter.mangaId,
+                    chapter.url,
+                    chapter.name,
+                    chapter.scanlator,
+                    chapter.read,
+                    chapter.bookmark,
+                    chapter.lastPageRead,
+                    chapter.chapterNumber,
+                    chapter.sourceOrder,
+                    chapter.dateFetch,
+                    chapter.dateUpload,
+                    chapter.memo,
+                )
+                    .awaitAsOne()
+                chapter.copy(id = chapterId)
+            }
+            updated.forEach { chapterUpdate ->
+                database.chaptersQueries.updateRemote(
+                    name = chapterUpdate.name,
+                    scanlator = chapterUpdate.scanlator,
+                    chapterNumber = chapterUpdate.chapterNumber,
+                    sourceOrder = chapterUpdate.sourceOrder,
+                    dateUpload = chapterUpdate.dateUpload,
+                    chapterId = chapterUpdate.id,
+                    memo = chapterUpdate.memo,
+                )
+            }
+            stored
+        }
+    }
+
     private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
         database.transaction {
             chapterUpdates.forEach { chapterUpdate ->
                 database.chaptersQueries.update(
-                    mangaId = chapterUpdate.mangaId,
-                    url = chapterUpdate.url,
-                    name = chapterUpdate.name,
-                    scanlator = chapterUpdate.scanlator,
                     read = chapterUpdate.read,
                     bookmark = chapterUpdate.bookmark,
                     lastPageRead = chapterUpdate.lastPageRead,
-                    chapterNumber = chapterUpdate.chapterNumber,
-                    sourceOrder = chapterUpdate.sourceOrder,
                     dateFetch = chapterUpdate.dateFetch,
-                    dateUpload = chapterUpdate.dateUpload,
                     chapterId = chapterUpdate.id,
-                    version = chapterUpdate.version,
-                    isSyncing = 0,
-                    memo = chapterUpdate.memo?.let(MemoColumnAdapter::encode),
                 )
             }
-        }
-    }
-
-    override suspend fun removeChaptersWithIds(chapterIds: List<Long>) {
-        try {
-            database.transaction {
-                chapterIds.chunked(SQLITE_VARIABLE_LIMIT).forEach { chunk ->
-                    database.chaptersQueries.removeChaptersWithIds(chunk)
-                }
-            }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e)
         }
     }
 
@@ -101,10 +104,10 @@ class ChapterRepositoryImpl(
         try {
             database.transaction {
                 mangaIds.chunked(SQLITE_VARIABLE_LIMIT).forEach { chunk ->
-                    database.mangasQueries.setIsSyncingForIds(1, chunk)
+                    database.tsundoku_libraryQueries.suspendAggregates(chunk)
                     database.chaptersQueries.removeChaptersByMangaIds(chunk)
                     database.mangasQueries.resetChapterAggregatesForIds(chunk)
-                    database.mangasQueries.setIsSyncingForIds(0, chunk)
+                    database.tsundoku_libraryQueries.resumeAggregates(chunk)
                 }
             }
         } catch (e: Exception) {
@@ -164,6 +167,42 @@ class ChapterRepositoryImpl(
         return database.chaptersQueries.findMangaIdsWithChapterNameMatching(query).awaitAsList()
     }
 
+    override suspend fun <T : Any> getChaptersForBackup(
+        mangaId: Long,
+        mapper: (chapter: Chapter, memo: ByteArray) -> T,
+    ): List<T> {
+        return database.chaptersQueries.getChaptersByMangaIdForBackup(mangaId) {
+                url,
+                name,
+                scanlator,
+                read,
+                bookmark,
+                lastPageRead,
+                chapterNumber,
+                sourceOrder,
+                dateFetch,
+                dateUpload,
+                memo,
+            ->
+            val chapter = mapChapter(
+                id = -1,
+                mangaId = mangaId,
+                url = url,
+                name = name,
+                scanlator = scanlator,
+                read = read,
+                bookmark = bookmark,
+                lastPageRead = lastPageRead,
+                chapterNumber = chapterNumber,
+                sourceOrder = sourceOrder,
+                dateFetch = dateFetch,
+                dateUpload = dateUpload,
+                memo = JsonObject.EMPTY,
+            )
+            mapper(chapter, memo ?: JsonObjectEmptyBytes)
+        }.awaitAsList()
+    }
+
     private fun mapChapter(
         id: Long,
         mangaId: Long,
@@ -177,10 +216,6 @@ class ChapterRepositoryImpl(
         sourceOrder: Long,
         dateFetch: Long,
         dateUpload: Long,
-        lastModifiedAt: Long,
-        version: Long,
-        @Suppress("UNUSED_PARAMETER")
-        isSyncing: Long,
         memo: JsonObject,
     ): Chapter = Chapter(
         id = id,
@@ -195,8 +230,6 @@ class ChapterRepositoryImpl(
         dateUpload = dateUpload,
         chapterNumber = chapterNumber,
         scanlator = scanlator,
-        lastModifiedAt = lastModifiedAt,
-        version = version,
         memo = memo,
     )
 

@@ -234,12 +234,10 @@ class ImportEpub(
                 }
 
                 mangaRepository.update(
-                    MangaUpdate(
-                        id = manga.id,
-                        favorite = true,
-                        dateAdded = System.currentTimeMillis(),
-                        isNovel = true,
-                    ),
+                    MangaUpdate(manga.id) {
+                        favoriteAt = System.currentTimeMillis()
+                        isNovel = true
+                    },
                 )
 
                 val update = source.getMangaUpdate(

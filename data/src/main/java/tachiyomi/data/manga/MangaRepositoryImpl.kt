@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
@@ -29,12 +30,11 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import mihon.core.common.extensions.EMPTY
+import tachiyomi.core.common.util.lang.toLong
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.AlternativeTitlesColumnAdapter
 import tachiyomi.data.Database
-import tachiyomi.data.MemoColumnAdapter
 import tachiyomi.data.StringListColumnAdapter
-import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.data.subscribeToList
 import tachiyomi.data.subscribeToOne
 import tachiyomi.data.subscribeToOneOrNull
@@ -45,6 +45,7 @@ import tachiyomi.domain.library.model.LibraryPageCursor
 import tachiyomi.domain.library.model.LibraryPageSpec
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.model.MangaSelectionMetric
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
@@ -66,46 +67,7 @@ class MangaRepositoryImpl(
 ) : MangaRepository {
 
     override suspend fun getMangaById(id: Long): Manga {
-        return database.mangasQueries.getMangaById(id) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsOne()
+        return database.mangasQueries.getMangaById(id, MangaMapper::mapMangaFull).awaitAsOne()
     }
 
     override suspend fun getMangaByIdOrNull(id: Long): Manga? = getMangasByIds(listOf(id)).firstOrNull()
@@ -113,46 +75,7 @@ class MangaRepositoryImpl(
     override suspend fun getMangasByIds(ids: List<Long>): List<Manga> {
         if (ids.isEmpty()) return emptyList()
         return ids.chunked(SQLITE_VARIABLE_LIMIT).flatMap { chunk ->
-            database.mangasQueries.getMangasByIds(chunk) {
-                    id,
-                    source,
-                    url,
-                    artist,
-                    author,
-                    description,
-                    genre,
-                    title,
-                    alternative_titles,
-                    status,
-                    thumbnail_url,
-                    favorite,
-                    last_update,
-                    next_update,
-                    initialized,
-                    viewer,
-                    chapter_flags,
-                    cover_last_modified,
-                    date_added,
-                    update_strategy,
-                    calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
-                    notes,
-                    is_novel,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    memo,
-                ->
-                MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                    memo = memo,
-                )
-            }.awaitAsList()
+            database.mangasQueries.getMangasByIds(chunk, MangaMapper::mapMangaFull).awaitAsList()
         }
     }
 
@@ -184,46 +107,7 @@ class MangaRepositoryImpl(
     }
 
     override fun getMangaByIdAsFlow(id: Long): Flow<Manga> {
-        return database.mangasQueries.getMangaById(id) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.subscribeToOne()
+        return database.mangasQueries.getMangaById(id, MangaMapper::mapMangaFull).subscribeToOne()
     }
 
     override suspend fun getMemo(mangaId: Long): JsonObject {
@@ -234,46 +118,8 @@ class MangaRepositoryImpl(
         return database.mangasQueries.getMangaByUrlAndSource(
             url,
             sourceId,
-        ) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsOneOrNull()
+            MangaMapper::mapMangaFull,
+        ).awaitAsOneOrNull()
     }
 
     override suspend fun getLiteMangaByUrlAndSourceId(url: String, sourceId: Long): Manga? {
@@ -289,18 +135,13 @@ class MangaRepositoryImpl(
                 _,
                 status,
                 thumbnailUrl,
-                favorite,
+                favoriteAt,
                 last_update,
                 next_update,
                 _,
                 _,
                 _,
                 cover_last_modified,
-                date_added,
-                _,
-                _,
-                _,
-                _,
                 _,
                 _,
                 notes,
@@ -318,20 +159,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = null,
                 status = status,
                 thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = last_update ?: 0,
                 nextUpdate = next_update ?: 0,
                 initialized = false,
                 viewerFlags = 0,
                 chapterFlags = 0,
                 coverLastModified = cover_last_modified,
-                dateAdded = date_added,
                 updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                 calculateInterval = 0,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
                 notes = notes,
                 isNovel = false,
             )
@@ -342,132 +178,16 @@ class MangaRepositoryImpl(
         return database.mangasQueries.getMangaByUrlAndSource(
             url,
             sourceId,
-        ) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.subscribeToOneOrNull()
+            MangaMapper::mapMangaFull,
+        ).subscribeToOneOrNull()
     }
 
     override suspend fun getFavorites(): List<Manga> {
-        return database.mangasQueries.getFavorites {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsList()
+        return database.mangasQueries.getFavorites(MangaMapper::mapMangaFull).awaitAsList()
     }
 
     override suspend fun getFavoritesPaged(limit: Long, offset: Long): List<Manga> {
-        return database.mangasQueries.getFavoritesPaged(limit, offset) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsList()
+        return database.mangasQueries.getFavoritesPaged(limit, offset, MangaMapper::mapMangaFull).awaitAsList()
     }
 
     override suspend fun getFavoritesCount(): Long {
@@ -484,7 +204,7 @@ class MangaRepositoryImpl(
                 author,
                 thumbnail_url,
                 cover_last_modified,
-                favorite,
+                favoriteAt,
                 is_novel,
             ->
             MangaMapper.mapManga(
@@ -499,20 +219,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = null,
                 status = 0,
                 thumbnailUrl = thumbnail_url,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = 0,
                 nextUpdate = 0,
                 initialized = false,
                 viewerFlags = 0,
                 chapterFlags = 0,
                 coverLastModified = cover_last_modified,
-                dateAdded = 0,
                 updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                 calculateInterval = 0,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
                 notes = "",
                 isNovel = is_novel,
             )
@@ -529,7 +244,7 @@ class MangaRepositoryImpl(
                 author,
                 thumbnail_url,
                 cover_last_modified,
-                favorite,
+                favoriteAt,
                 is_novel,
             ->
             MangaMapper.mapManga(
@@ -544,20 +259,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = null,
                 status = 0,
                 thumbnailUrl = thumbnail_url,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = 0,
                 nextUpdate = 0,
                 initialized = false,
                 viewerFlags = 0,
                 chapterFlags = 0,
                 coverLastModified = cover_last_modified,
-                dateAdded = 0,
                 updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                 calculateInterval = 0,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
                 notes = "",
                 isNovel = is_novel,
             )
@@ -574,7 +284,7 @@ class MangaRepositoryImpl(
                 author,
                 thumbnail_url,
                 cover_last_modified,
-                favorite,
+                favoriteAt,
                 is_novel,
             ->
             MangaMapper.mapManga(
@@ -589,20 +299,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = null,
                 status = 0,
                 thumbnailUrl = thumbnail_url,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = 0,
                 nextUpdate = 0,
                 initialized = false,
                 viewerFlags = 0,
                 chapterFlags = 0,
                 coverLastModified = cover_last_modified,
-                dateAdded = 0,
                 updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                 calculateInterval = 0,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
                 notes = "",
                 isNovel = is_novel,
             )
@@ -640,46 +345,7 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun getReadMangaNotInLibrary(): List<Manga> {
-        return database.mangasQueries.getReadMangaNotInLibrary {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.awaitAsList()
+        return database.mangasQueries.getReadMangaNotInLibrary(MangaMapper::mapMangaFull).awaitAsList()
     }
 
     @Volatile
@@ -738,20 +404,15 @@ class MangaRepositoryImpl(
                 _,
                 status,
                 thumbnailUrl,
-                favorite,
+                favoriteAt,
                 lastUpdate,
                 nextUpdate,
                 _,
                 _,
                 _,
                 coverLastModified,
-                dateAdded,
                 _,
                 calculateInterval,
-                _,
-                _,
-                _,
-                _,
                 notes,
                 isNovel,
                 totalCount,
@@ -774,20 +435,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = null,
                 status = status,
                 thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = lastUpdate,
                 nextUpdate = nextUpdate,
                 initialized = false,
                 viewerFlags = 0,
                 chapterFlags = 0,
                 coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
                 updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                 calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
                 notes = notes,
                 isNovel = isNovel,
                 totalCount = totalCount,
@@ -944,7 +600,7 @@ class MangaRepositoryImpl(
         val placeholders = LibraryPageSql.placeholders(sourceIds.size)
         val changed = driver.execute(
             null,
-            "UPDATE mangas SET is_novel = 1 WHERE favorite = 1 AND is_novel = 0 AND source IN ($placeholders)",
+            "UPDATE mangas SET is_novel = 1 WHERE favorite_at IS NOT NULL AND is_novel = 0 AND source IN ($placeholders)",
             sourceIds.size,
         ) {
             sourceIds.forEachIndexed { index, id -> bindLong(index, id) }
@@ -965,29 +621,24 @@ class MangaRepositoryImpl(
         alternativeTitles = null,
         status = cursor.getLong(5)!!,
         thumbnailUrl = cursor.getString(6),
-        favorite = cursor.getLong(7)!! != 0L,
+        favoriteAt = cursor.getLong(7),
         lastUpdate = cursor.getLong(8),
         nextUpdate = cursor.getLong(9),
         initialized = false,
         viewerFlags = 0,
         chapterFlags = 0,
         coverLastModified = cursor.getLong(10)!!,
-        dateAdded = cursor.getLong(11)!!,
         updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
-        calculateInterval = cursor.getLong(12)!!,
-        lastModifiedAt = 0,
-        favoriteModifiedAt = null,
-        version = 0,
-        isSyncing = 0,
+        calculateInterval = cursor.getLong(11)!!,
         notes = "",
-        isNovel = cursor.getLong(13)!! != 0L,
-        totalCount = cursor.getLong(14)!!,
-        readCount = cursor.getLong(15)!!.toDouble(),
-        latestUpload = cursor.getLong(16)!!,
-        chapterFetchedAt = cursor.getLong(17)!!,
-        lastRead = cursor.getLong(18)!!,
-        bookmarkCount = cursor.getLong(19)!!.toDouble(),
-        categories = cursor.getString(20)!!,
+        isNovel = cursor.getLong(12)!! != 0L,
+        totalCount = cursor.getLong(13)!!,
+        readCount = cursor.getLong(14)!!.toDouble(),
+        latestUpload = cursor.getLong(15)!!,
+        chapterFetchedAt = cursor.getLong(16)!!,
+        lastRead = cursor.getLong(17)!!,
+        bookmarkCount = cursor.getLong(18)!!.toDouble(),
+        categories = cursor.getString(19)!!,
     )
 
     private class RawQuery<T : Any>(
@@ -1021,20 +672,15 @@ class MangaRepositoryImpl(
                 _,
                 status,
                 thumbnailUrl,
-                favorite,
+                favoriteAt,
                 lastUpdate,
                 nextUpdate,
                 _,
                 _,
                 _,
                 coverLastModified,
-                dateAdded,
                 _,
                 calculateInterval,
-                _,
-                _,
-                _,
-                _,
                 notes,
                 isNovel,
                 totalCount,
@@ -1057,20 +703,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = null,
                 status = status,
                 thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = lastUpdate,
                 nextUpdate = nextUpdate,
                 initialized = false,
                 viewerFlags = 0,
                 chapterFlags = 0,
                 coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
                 updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                 calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
                 notes = notes,
                 isNovel = isNovel,
                 totalCount = totalCount,
@@ -1098,20 +739,15 @@ class MangaRepositoryImpl(
                 _,
                 status,
                 thumbnailUrl,
-                favorite,
+                favoriteAt,
                 lastUpdate,
                 nextUpdate,
                 _,
                 _,
                 _,
                 coverLastModified,
-                dateAdded,
                 _,
                 calculateInterval,
-                _,
-                _,
-                _,
-                _,
                 notes,
                 isNovel,
                 totalCount,
@@ -1134,20 +770,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = null,
                 status = status,
                 thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = lastUpdate,
                 nextUpdate = nextUpdate,
                 initialized = false,
                 viewerFlags = 0,
                 chapterFlags = 0,
                 coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
                 updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                 calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
                 notes = notes,
                 isNovel = isNovel,
                 totalCount = totalCount,
@@ -1170,7 +801,7 @@ class MangaRepositoryImpl(
                 url,
                 title,
                 status,
-                favorite,
+                favoriteAt,
                 lastUpdate,
                 nextUpdate,
                 updateStrategy,
@@ -1185,7 +816,7 @@ class MangaRepositoryImpl(
                 url = url,
                 title = title,
                 status = status,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = lastUpdate,
                 nextUpdate = nextUpdate,
                 updateStrategy = updateStrategy,
@@ -1217,20 +848,15 @@ class MangaRepositoryImpl(
                 _,
                 status,
                 thumbnailUrl,
-                favorite,
+                favoriteAt,
                 lastUpdate,
                 nextUpdate,
                 _,
                 _,
                 _,
                 coverLastModified,
-                dateAdded,
                 _,
                 calculateInterval,
-                _,
-                _,
-                _,
-                _,
                 notes,
                 isNovel,
                 totalCount,
@@ -1253,20 +879,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = null,
                 status = status,
                 thumbnailUrl = thumbnailUrl,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = lastUpdate,
                 nextUpdate = nextUpdate,
                 initialized = false,
                 viewerFlags = 0,
                 chapterFlags = 0,
                 coverLastModified = coverLastModified,
-                dateAdded = dateAdded,
                 updateStrategy = UpdateStrategy.ALWAYS_UPDATE,
                 calculateInterval = calculateInterval,
-                lastModifiedAt = 0,
-                favoriteModifiedAt = null,
-                version = 0,
-                isSyncing = 0,
                 notes = notes,
                 isNovel = isNovel,
                 totalCount = totalCount,
@@ -1293,46 +914,7 @@ class MangaRepositoryImpl(
     }
 
     override fun getFavoritesBySourceId(sourceId: Long): Flow<List<Manga>> {
-        return database.mangasQueries.getFavoriteBySourceId(sourceId) {
-                id,
-                source,
-                url,
-                artist,
-                author,
-                description,
-                genre,
-                title,
-                alternative_titles,
-                status,
-                thumbnail_url,
-                favorite,
-                last_update,
-                next_update,
-                initialized,
-                viewer,
-                chapter_flags,
-                cover_last_modified,
-                date_added,
-                update_strategy,
-                calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
-                notes,
-                is_novel,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                memo,
-            ->
-            MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                memo = memo,
-            )
-        }.subscribeToList()
+        return database.mangasQueries.getFavoriteBySourceId(sourceId, MangaMapper::mapMangaFull).subscribeToList()
     }
 
     override suspend fun getDuplicateLibraryManga(
@@ -1356,20 +938,15 @@ class MangaRepositoryImpl(
                 alternative_titles,
                 status,
                 thumbnail_url,
-                favorite,
+                favoriteAt,
                 last_update,
                 next_update,
                 initialized,
                 viewer,
                 chapter_flags,
                 cover_last_modified,
-                date_added,
                 update_strategy,
                 calculate_interval,
-                last_modified_at,
-                favorite_modified_at,
-                version,
-                is_syncing,
                 notes,
                 is_novel,
                 totalCount,
@@ -1387,20 +964,15 @@ class MangaRepositoryImpl(
                 alternativeTitles = alternative_titles,
                 status = status,
                 thumbnailUrl = thumbnail_url,
-                favorite = favorite,
+                favoriteAt = favoriteAt,
                 lastUpdate = last_update,
                 nextUpdate = next_update,
                 initialized = initialized,
                 viewerFlags = viewer,
                 chapterFlags = chapter_flags,
                 coverLastModified = cover_last_modified,
-                dateAdded = date_added,
                 updateStrategy = update_strategy,
                 calculateInterval = calculate_interval,
-                lastModifiedAt = last_modified_at,
-                favoriteModifiedAt = favorite_modified_at,
-                version = version,
-                isSyncing = is_syncing,
                 notes = notes,
                 isNovel = is_novel,
                 totalCount = totalCount,
@@ -1651,20 +1223,15 @@ class MangaRepositoryImpl(
                     alternative_titles,
                     status,
                     thumbnail_url,
-                    favorite,
+                    favoriteAt,
                     last_update,
                     next_update,
                     initialized,
                     viewer,
                     chapter_flags,
                     cover_last_modified,
-                    date_added,
                     update_strategy,
                     calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
                     notes,
                     is_novel,
                     totalCount,
@@ -1682,20 +1249,15 @@ class MangaRepositoryImpl(
                     alternativeTitles = alternative_titles,
                     status = status,
                     thumbnailUrl = thumbnail_url,
-                    favorite = favorite,
+                    favoriteAt = favoriteAt,
                     lastUpdate = last_update,
                     nextUpdate = next_update,
                     initialized = initialized,
                     viewerFlags = viewer,
                     chapterFlags = chapter_flags,
                     coverLastModified = cover_last_modified,
-                    dateAdded = date_added,
                     updateStrategy = update_strategy,
                     calculateInterval = calculate_interval,
-                    lastModifiedAt = last_modified_at,
-                    favoriteModifiedAt = favorite_modified_at,
-                    version = version,
-                    isSyncing = is_syncing,
                     notes = notes,
                     isNovel = is_novel,
                     totalCount = totalCount,
@@ -1720,20 +1282,15 @@ class MangaRepositoryImpl(
                     alternative_titles,
                     status,
                     thumbnail_url,
-                    favorite,
+                    favoriteAt,
                     last_update,
                     next_update,
                     initialized,
                     viewer,
                     chapter_flags,
                     cover_last_modified,
-                    date_added,
                     update_strategy,
                     calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
                     notes,
                     is_novel,
                     totalCount,
@@ -1751,20 +1308,15 @@ class MangaRepositoryImpl(
                     alternativeTitles = alternative_titles,
                     status = status,
                     thumbnailUrl = thumbnail_url,
-                    favorite = favorite,
+                    favoriteAt = favoriteAt,
                     lastUpdate = last_update,
                     nextUpdate = next_update,
                     initialized = initialized,
                     viewerFlags = viewer,
                     chapterFlags = chapter_flags,
                     coverLastModified = cover_last_modified,
-                    dateAdded = date_added,
                     updateStrategy = update_strategy,
                     calculateInterval = calculate_interval,
-                    lastModifiedAt = last_modified_at,
-                    favoriteModifiedAt = favorite_modified_at,
-                    version = version,
-                    isSyncing = is_syncing,
                     notes = notes,
                     isNovel = is_novel,
                     totalCount = totalCount,
@@ -1789,20 +1341,15 @@ class MangaRepositoryImpl(
                     alternative_titles,
                     status,
                     thumbnail_url,
-                    favorite,
+                    favoriteAt,
                     last_update,
                     next_update,
                     initialized,
                     viewer,
                     chapter_flags,
                     cover_last_modified,
-                    date_added,
                     update_strategy,
                     calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
                     notes,
                     is_novel,
                     totalCount,
@@ -1820,20 +1367,15 @@ class MangaRepositoryImpl(
                     alternativeTitles = alternative_titles,
                     status = status,
                     thumbnailUrl = thumbnail_url,
-                    favorite = favorite,
+                    favoriteAt = favoriteAt,
                     lastUpdate = last_update,
                     nextUpdate = next_update,
                     initialized = initialized,
                     viewerFlags = viewer,
                     chapterFlags = chapter_flags,
                     coverLastModified = cover_last_modified,
-                    dateAdded = date_added,
                     updateStrategy = update_strategy,
                     calculateInterval = calculate_interval,
-                    lastModifiedAt = last_modified_at,
-                    favoriteModifiedAt = favorite_modified_at,
-                    version = version,
-                    isSyncing = is_syncing,
                     notes = notes,
                     isNovel = is_novel,
                     totalCount = totalCount,
@@ -1870,46 +1412,8 @@ class MangaRepositoryImpl(
                 includedCategories = includedCategories,
                 excludedEmpty = excludedCategories.isEmpty(),
                 excludedCategories = excludedCategories,
-            ) {
-                    id,
-                    source,
-                    url,
-                    artist,
-                    author,
-                    description,
-                    genre,
-                    title,
-                    alternative_titles,
-                    status,
-                    thumbnail_url,
-                    favorite,
-                    last_update,
-                    next_update,
-                    initialized,
-                    viewer,
-                    chapter_flags,
-                    cover_last_modified,
-                    date_added,
-                    update_strategy,
-                    calculate_interval,
-                    last_modified_at,
-                    favorite_modified_at,
-                    version,
-                    is_syncing,
-                    notes,
-                    is_novel,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    memo,
-                ->
-                MangaMapper.mapManga(id, source, url, artist, author, description, genre, title, alternative_titles, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, favorite_modified_at, version, is_syncing, notes, is_novel).copy(
-                    memo = memo,
-                )
-            }
+                MangaMapper::mapMangaFull,
+            )
             .subscribeToList()
     }
 
@@ -1921,6 +1425,10 @@ class MangaRepositoryImpl(
             logcat(LogPriority.ERROR, e)
             false
         }
+    }
+
+    override suspend fun deleteNonLibraryManga(sourceIds: List<Long>, keepReadManga: Boolean) {
+        database.mangasQueries.deleteNonLibraryManga(sourceIds, keepReadManga.toLong())
     }
 
     override suspend fun setMangaCategories(mangaId: Long, categoryIds: List<Long>) {
@@ -1987,6 +1495,33 @@ class MangaRepositoryImpl(
         invalidateLibraryCacheInternal()
     }
 
+    override suspend fun getExcludedScanlators(mangaId: Long): Set<String> {
+        return database.excluded_scanlatorsQueries
+            .getExcludedScanlatorsByMangaId(mangaId)
+            .awaitAsList()
+            .toSet()
+    }
+
+    override fun getExcludedScanlatorsAsFlow(mangaId: Long): Flow<Set<String>> {
+        return database.excluded_scanlatorsQueries
+            .getExcludedScanlatorsByMangaId(mangaId)
+            .subscribeToList()
+            .map { it.toSet() }
+    }
+
+    override suspend fun setExcludedScanlators(mangaId: Long, excludedScanlators: Set<String>) {
+        database.transaction {
+            val current = database.excluded_scanlatorsQueries
+                .getExcludedScanlatorsByMangaId(mangaId)
+                .awaitAsList()
+                .toSet()
+            excludedScanlators.minus(current).forEach { scanlator ->
+                database.excluded_scanlatorsQueries.insert(mangaId, scanlator)
+            }
+            database.excluded_scanlatorsQueries.remove(mangaId, current.minus(excludedScanlators))
+        }
+    }
+
     override suspend fun update(update: MangaUpdate): Boolean {
         return try {
             partialUpdate(update)
@@ -2022,7 +1557,7 @@ class MangaRepositoryImpl(
                     alternativeTitles = it.alternativeTitles,
                     status = it.status,
                     thumbnailUrl = it.thumbnailUrl,
-                    favorite = it.favorite,
+                    favoriteAt = it.favoriteAt,
                     lastUpdate = it.lastUpdate,
                     nextUpdate = it.nextUpdate,
                     calculateInterval = it.fetchInterval.toLong(),
@@ -2030,9 +1565,7 @@ class MangaRepositoryImpl(
                     viewerFlags = it.viewerFlags,
                     chapterFlags = it.chapterFlags,
                     coverLastModified = it.coverLastModified,
-                    dateAdded = it.dateAdded,
                     updateStrategy = it.updateStrategy,
-                    version = it.version,
                     isNovel = it.isNovel,
                     memo = it.memo,
                     updateTitle = it.title.isNotBlank(),
@@ -2045,42 +1578,67 @@ class MangaRepositoryImpl(
         }
     }
 
+    override suspend fun updateRemote(update: MangaRemoteUpdate): Boolean {
+        return try {
+            database.mangasQueries.updateRemote(
+                artist = update.artist,
+                author = update.author,
+                description = update.description,
+                genre = if (normalizeTagsOnUpdate) update.genre?.let(::normalizeTagList) else update.genre,
+                title = update.title,
+                alternativeTitles = update.alternativeTitles,
+                status = update.status,
+                thumbnailUrl = update.thumbnailUrl,
+                initialized = update.initialized,
+                coverLastModified = update.coverLastModified,
+                updateStrategy = update.updateStrategy,
+                memo = update.memo,
+                mangaId = update.id,
+            )
+            invalidateLibraryCacheInternal()
+            true
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e)
+            false
+        }
+    }
+
     private suspend fun partialUpdate(vararg mangaUpdates: MangaUpdate) {
         // Read the pref once per batch, not per row.
         val normalizeTags = normalizeTagsOnUpdate
         database.transaction {
             mangaUpdates.forEach { value ->
-                val genre = if (normalizeTags) value.genre?.let { normalizeTagList(it) } else value.genre
-                database.mangasQueries.update(
-                    source = value.source,
-                    url = value.url,
-                    artist = value.artist,
-                    author = value.author,
-                    description = value.description,
-                    genre = genre?.let(StringListColumnAdapter::encode),
-                    title = value.title,
-                    alternativeTitles = value.alternativeTitles?.let(AlternativeTitlesColumnAdapter::encode),
-                    status = value.status,
-                    thumbnailUrl = value.thumbnailUrl,
-                    favorite = value.favorite,
-                    lastUpdate = value.lastUpdate,
-                    nextUpdate = value.nextUpdate,
-                    calculateInterval = value.fetchInterval?.toLong(),
-                    initialized = value.initialized,
-                    viewer = value.viewerFlags,
-                    chapterFlags = value.chapterFlags,
-                    coverLastModified = value.coverLastModified,
-                    dateAdded = value.dateAdded,
-                    mangaId = value.id,
-                    updateStrategy = value.updateStrategy?.let(UpdateStrategyColumnAdapter::encode),
-                    version = value.version,
-                    isSyncing = 0,
-                    notes = value.notes,
-                    isNovel = value.isNovel,
-                    memo = value.memo?.let(MemoColumnAdapter::encode),
-                )
+                val newGenre = if (normalizeTags) value.genre?.let { normalizeTagList(it) } else value.genre
+                with(value) {
+                    database.mangasQueries.update(
+                        source = source,
+                        url = url,
+                        artist = artist,
+                        author = author,
+                        description = description,
+                        genre = newGenre,
+                        title = title,
+                        alternativeTitles = alternativeTitles,
+                        status = status,
+                        thumbnailUrl = thumbnailUrl,
+                        favoriteAtSet = isSet(::favoriteAt),
+                        favoriteAt = favoriteAt,
+                        lastUpdate = lastUpdate,
+                        nextUpdate = nextUpdate,
+                        calculateInterval = fetchInterval?.toLong(),
+                        initialized = initialized,
+                        viewer = viewerFlags,
+                        chapterFlags = chapterFlags,
+                        coverLastModified = coverLastModified,
+                        mangaId = id,
+                        updateStrategy = updateStrategy,
+                        notes = notes,
+                        isNovel = isNovel,
+                        memo = memo,
+                    )
+                }
             }
-            val favoriteChangedIds = mangaUpdates.filter { it.favorite != null }.map { it.id }
+            val favoriteChangedIds = mangaUpdates.filter { it.isSet(it::favoriteAt) }.map { it.id }
             if (favoriteChangedIds.isNotEmpty()) {
                 favoriteChangedIds.forEach { id ->
                     database.mangasQueries.recomputeAggregatesForManga(id)
@@ -2090,7 +1648,7 @@ class MangaRepositoryImpl(
         // Always invalidate library cache since libraryGrid reads title, genre, cover,
         // status, etc. directly from mangas table - any field change may affect library display
         invalidateLibraryCacheInternal()
-        if (mangaUpdates.any { it.favorite != null }) {
+        if (mangaUpdates.any { it.isSet(it::favoriteAt) }) {
             invalidateFavoriteUrlCache()
         }
     }
@@ -2226,34 +1784,7 @@ class MangaRepositoryImpl(
 
                         // Only update if there's a difference
                         if (normalized != genres) {
-                            database.mangasQueries.update(
-                                source = null,
-                                url = null,
-                                artist = null,
-                                author = null,
-                                description = null,
-                                genre = normalized.ifEmpty { null }?.let(StringListColumnAdapter::encode),
-                                title = null,
-                                alternativeTitles = null,
-                                status = null,
-                                thumbnailUrl = null,
-                                favorite = null,
-                                lastUpdate = null,
-                                nextUpdate = null,
-                                initialized = null,
-                                viewer = null,
-                                chapterFlags = null,
-                                coverLastModified = null,
-                                dateAdded = null,
-                                updateStrategy = null,
-                                calculateInterval = null,
-                                version = null,
-                                isSyncing = null,
-                                notes = null,
-                                isNovel = null,
-                                memo = null,
-                                mangaId = mangaId,
-                            )
+                            database.mangasQueries.updateGenre(normalized.ifEmpty { null }, mangaId)
                             count++
                         }
                     }
@@ -2280,4 +1811,4 @@ class MangaRepositoryImpl(
 }
 
 // Right after the columns mapLibraryPageRow reads.
-private const val KEY_COLUMN = 21
+private const val KEY_COLUMN = 20

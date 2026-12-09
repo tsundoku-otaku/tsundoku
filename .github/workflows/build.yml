@@ -22,7 +22,7 @@ concurrency:
 jobs:
   build:
     name: Build, Test & (on main) Sign APK
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout
@@ -61,6 +61,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Build release APK(s) (unsigned)
         run: ./gradlew assembleNightly -Penable-updater
