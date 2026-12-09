@@ -8,7 +8,6 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -17,30 +16,38 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.shareIn
+import mihon.core.metro.AppCoroutineScope
+import java.util.concurrent.ConcurrentHashMap
 
 @Inject
 @SingleIn(AppScope::class)
 class StorageManager(
+    @AppCoroutineScope private val scope: CoroutineScope,
     private val context: Context,
     storagePreferences: StoragePreferences,
 ) {
 
-    private val scope = CoroutineScope(Dispatchers.IO)
+    @Volatile
+    private var baseDirLazy: Lazy<UniFile?> = lazy { getBaseDir(storagePreferences.baseStorageDirectory.get()) }
+    private val baseDir: UniFile?
+        get() = baseDirLazy.value
 
-    private var baseDir: UniFile? = getBaseDir(storagePreferences.baseStorageDirectory.get())
+    // On SAF, createDirectory lists the whole base directory to find an existing child, so a resolved child
+    // is reused while it's under the current base directory and still exists; it can be deleted outside the app
+    private val childDirectories = ConcurrentHashMap<String, Pair<UniFile, UniFile>>()
 
     private val _changes: Channel<Unit> = Channel(Channel.UNLIMITED)
     val changes = _changes.receiveAsFlow()
         .shareIn(scope, SharingStarted.Lazily, 1)
 
-    private val directoryLocks = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Any>()
+    private val directoryLocks = ConcurrentHashMap<Pair<String, String>, Any>()
 
     init {
         storagePreferences.baseStorageDirectory.changes()
             .drop(1)
             .distinctUntilChanged()
             .onEach { uri ->
-                baseDir = getBaseDir(uri)
+                baseDirLazy = lazyOf(getBaseDir(uri))
                 baseDir?.let { parent ->
                     getOrCreateDirectory(parent, AUTOMATIC_BACKUPS_PATH)
                     getOrCreateDirectory(parent, LOCAL_SOURCE_PATH)
@@ -68,10 +75,13 @@ class StorageManager(
 
     private fun getOrCreateDirectory(parent: UniFile?, name: String): UniFile? {
         parent ?: return null
+        childDirectories[name]
+            ?.takeIf { (cachedParent, directory) -> cachedParent === parent && directory.exists() }
+            ?.let { (_, directory) -> return directory }
         val lock = directoryLocks.getOrPut(parent.uri.toString() to name) { Any() }
         synchronized(lock) {
-            parent.findFile(name)?.takeIf { it.isDirectory }?.let { return it }
-            return parent.createDirectory(name)
+            val directory = parent.findFile(name)?.takeIf { it.isDirectory } ?: parent.createDirectory(name)
+            return directory?.also { childDirectories[name] = parent to it }
         }
     }
 

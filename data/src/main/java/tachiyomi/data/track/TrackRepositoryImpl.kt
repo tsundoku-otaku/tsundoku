@@ -33,7 +33,7 @@ class TrackRepositoryImpl(
             .awaitAsList()
     }
 
-    override suspend fun getAllTracks(): List<Track> {
+    override suspend fun getTracks(): List<Track> {
         return database.manga_trackQueries
             .getTracks(TrackMapper::mapTrack)
             .awaitAsList()

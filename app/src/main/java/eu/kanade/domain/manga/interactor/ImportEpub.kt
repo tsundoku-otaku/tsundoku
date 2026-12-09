@@ -21,6 +21,7 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
 import java.util.UUID
+import kotlin.time.Clock
 
 @Inject
 class ImportEpub(
@@ -235,7 +236,7 @@ class ImportEpub(
 
                 mangaRepository.update(
                     MangaUpdate(manga.id) {
-                        favoriteAt = System.currentTimeMillis()
+                        favoriteAt = Clock.System.now()
                         isNovel = true
                     },
                 )

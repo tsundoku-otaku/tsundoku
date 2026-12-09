@@ -306,7 +306,7 @@ internal object NovelWebViewChapterMeta {
         val chapterModel = chapter?.chapter
         val chapterId = chapterModel?.id ?: -1L
         val chapterTitle = quoteForJson(chapterModel?.name.orEmpty())
-        val chapterNumber = chapterModel?.chapter_number ?: -1f
+        val chapterNumber = chapterModel?.chapterNumber ?: -1.0
         val chapterPath = quoteForJson(chapterModel?.url.orEmpty())
         val chapterUrl = quoteForJson(toAbsoluteChapterUrl(chapterModel?.url, novelUrl))
         return buildString {

@@ -2,7 +2,6 @@ package tachiyomi.domain.category.interactor
 
 import dev.zacsweers.metro.Inject
 import logcat.LogPriority
-import tachiyomi.core.common.util.lang.withNonCancellableContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.category.model.NewCategory
@@ -21,8 +20,8 @@ class CreateCategoryWithName(
             return sort.type.flag or sort.direction.flag
         }
 
-    suspend fun await(name: String, contentType: Int = Category.CONTENT_TYPE_ALL): Result = withNonCancellableContext {
-        try {
+    suspend fun await(name: String, contentType: Int = Category.CONTENT_TYPE_ALL): Result {
+        return try {
             categoryRepository.insert(NewCategory(name = name, flags = initialFlags, contentType = contentType))
             Result.Success
         } catch (e: Exception) {

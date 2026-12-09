@@ -1,10 +1,10 @@
-import java.util.Date;
+import kotlin.time.Instant;
 
 CREATE TABLE history(
     id INTEGER NOT NULL PRIMARY KEY,
     manga_id INTEGER NOT NULL,
     chapter_id INTEGER NOT NULL UNIQUE,
-    read_at INTEGER AS Date,
+    read_at INTEGER AS Instant,
     read_duration INTEGER NOT NULL,
     FOREIGN KEY(manga_id) REFERENCES manga (id)
     ON DELETE CASCADE,
@@ -36,7 +36,7 @@ JOIN chapter
 ON chapter.id = history.chapter_id
 JOIN manga
 ON manga.id = history.manga_id
-WHERE history.read_at > 0
+WHERE history.read_at IS NOT NULL
 AND lower(manga.remote_title) LIKE ('%' || :query || '%')
 ORDER BY history.read_at DESC
 LIMIT :limit;
@@ -63,7 +63,7 @@ JOIN chapter
 ON chapter.id = history.chapter_id
 JOIN manga
 ON manga.id = history.manga_id
-WHERE history.read_at > 0
+WHERE history.read_at IS NOT NULL
 AND lower(manga.remote_title) LIKE ('%' || :query || '%')
 GROUP BY manga.id
 ORDER BY readAt DESC
@@ -90,7 +90,7 @@ JOIN chapter
 ON chapter.id = history.chapter_id
 JOIN manga
 ON manga.id = history.manga_id
-WHERE history.read_at > 0
+WHERE history.read_at IS NOT NULL
 ORDER BY history.read_at DESC
 LIMIT 1;
 
@@ -101,12 +101,12 @@ WHERE manga_id = :mangaId;
 
 resetHistoryById:
 UPDATE history
-SET read_at = 0
+SET read_at = NULL
 WHERE id = :id;
 
 resetHistoryByMangaId:
 UPDATE history
-SET read_at = 0
+SET read_at = NULL
 WHERE manga_id = :mangaId;
 
 removeAllHistory:
@@ -114,7 +114,7 @@ DELETE FROM history;
 
 removeResettedHistory:
 DELETE FROM history
-WHERE read_at = 0;
+WHERE read_at IS NULL;
 
 upsert:
 INSERT INTO history(manga_id, chapter_id, read_at, read_duration)

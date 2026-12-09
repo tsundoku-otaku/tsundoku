@@ -337,7 +337,6 @@ object SettingsNovelReaderScreen : SearchableSettings {
     @Composable
     private fun getNavigationGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
         val volumeKeys = readerPreferences.novelVolumeKeysScroll.collectAsState().value
-        val volumeKeysAmount = readerPreferences.novelVolumeKeysScrollAmount.collectAsState().value
 
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_reader_navigation),
@@ -352,16 +351,15 @@ object SettingsNovelReaderScreen : SearchableSettings {
                 ),
                 if (volumeKeys) {
                     Preference.PreferenceItem.SliderPreference(
-                        value = volumeKeysAmount,
+                        preference = readerPreferences.novelVolumeKeysScrollAmount,
                         valueRange = VOLUME_KEYS_SCROLL_AMOUNT_RANGE,
                         title = stringResource(TDMR.strings.pref_novel_volume_keys_scroll_amount),
-                        valueString = if (volumeKeysAmount <= 0) {
-                            stringResource(MR.strings.label_default)
-                        } else {
-                            "${volumeKeysAmount * 10}%"
-                        },
-                        onValueChanged = {
-                            readerPreferences.novelVolumeKeysScrollAmount.set(it)
+                        valueText = {
+                            if (it <= 0) {
+                                stringResource(MR.strings.label_default)
+                            } else {
+                                "${it * 10}%"
+                            }
                         },
                     )
                 } else {
@@ -472,7 +470,7 @@ object SettingsNovelReaderScreen : SearchableSettings {
                         preference = readerPreferences.novelHideChapterSeparator,
                         title = stringResource(TDMR.strings.pref_novel_hide_chapter_separator),
                         subtitle = stringResource(TDMR.strings.pref_novel_hide_chapter_separator_summary),
-                        enabled = infiniteScrollEnabled,
+                        visible = infiniteScrollEnabled,
                     ),
                 )
                 add(

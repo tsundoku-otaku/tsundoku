@@ -19,8 +19,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
@@ -168,7 +168,7 @@ class SourceTrackerDispatcher(
     private suspend fun reportFailure(source: Source, e: Throwable) {
         logcat(LogPriority.ERROR, e) { "SourceTrackerDispatcher: callback failed for ${source::class.java.name}" }
         runCatching {
-            withUIContext {
+            withContext(Dispatchers.Main) {
                 val app = Injekt.get<Application>()
                 app.toast("${source.name} tracker failed: ${e.message ?: e::class.simpleName}")
             }

@@ -29,35 +29,40 @@ import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.DiskUtil.NOMEDIA_FILE
 import eu.kanade.tachiyomi.util.storage.saveTo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapMerge
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.archive.ZipWriter
+import mihon.core.metro.AppCoroutineScope
 import nl.adaptivity.xmlutil.serialization.XML
 import okhttp3.Response
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.comicinfo.COMIC_INFO_FILE
@@ -75,6 +80,7 @@ import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.MR
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 
@@ -86,6 +92,7 @@ import kotlin.time.Duration.Companion.seconds
 @Inject
 @SingleIn(AppScope::class)
 class Downloader(
+    @AppCoroutineScope private val scope: CoroutineScope,
     private val context: Context,
     private val provider: DownloadProvider,
     private val cache: DownloadCache,
@@ -117,13 +124,18 @@ class Downloader(
     private val _pausedNovelMangaIds = MutableStateFlow<Set<Long>>(emptySet())
     val pausedNovelMangaIds = _pausedNovelMangaIds.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Held by every start, stop and queue edit, which come from the main thread, the download worker and the
+    // deletion jobs, so a check of isRunning can't interleave with another caller's start or stop
+    private val lock = Mutex()
+
+    // Kept when canceled, so the next job can wait for it to finish
+    @Volatile
     private var downloaderJob: Job? = null
 
     // Used to avoid spamming warning notifications during bulk queueing.
     private val hasShownQueueSizeWarning = AtomicBoolean(false)
 
-    private val novelChapterTotals = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+    private val novelChapterTotals = ConcurrentHashMap<Long, Int>()
 
     /**
      * Whether the downloader is running.
@@ -138,11 +150,8 @@ class Downloader(
     var isPaused: Boolean = false
 
     init {
-        // restore() does blocking DB lookups per queued download; keep it off the main thread or a
-        // large restored queue stalls app startup (splash freeze / ANR).
-        scope.launch {
-            val chapters = async(Dispatchers.IO) { store.restore() }
-            addAllToQueue(chapters.await())
+        scope.launch(Dispatchers.Main, CoroutineStart.UNDISPATCHED) {
+            addAllToQueue(withContext(Dispatchers.IO) { store.restore() })
         }
     }
 
@@ -152,7 +161,56 @@ class Downloader(
      *
      * @return true if the downloader is started, false otherwise.
      */
-    fun start(): Boolean {
+    suspend fun start(): Boolean = lock.withLock { startLocked() }
+
+    /**
+     * Stops the downloader.
+     */
+    suspend fun stop(reason: String? = null) = lock.withLock { stopLocked(reason) }
+
+    // Download jobs check this under the lock: by the time they get it, chapters may have been queued or the
+    // downloader stopped and started again, and that newer run must not be stopped
+    private suspend fun stopIfFinished(owner: Job) = lock.withLock {
+        if (downloaderJob === owner && owner.isActive && areAllDownloadsFinished()) stopLocked()
+    }
+
+    /**
+     * Pauses and stops the downloader, keeping the queue for a later start
+     */
+    suspend fun pause() = lock.withLock {
+        pauseLocked()
+        stopLocked()
+    }
+
+    /**
+     * Removes everything from the queue.
+     */
+    suspend fun clearQueue() = lock.withLock {
+        cancelDownloaderJob()
+
+        internalClearQueue()
+        notifier.dismissProgress()
+    }
+
+    /**
+     * Pauses downloads for a single novel group without affecting the rest of the queue.
+     */
+    fun pauseNovelGroup(mangaId: Long) {
+        // The active set drops the group, which cancels its job, and the job puts its download back in the queue
+        _pausedNovelMangaIds.update { it + mangaId }
+    }
+
+    /**
+     * Resumes a previously paused novel group, starting the downloader if it isn't running.
+     */
+    fun resumeNovelGroup(mangaId: Long) {
+        _pausedNovelMangaIds.update { it - mangaId }
+        if (!isRunning && !isPaused) {
+            DownloadWorker.start(context)
+        }
+    }
+
+    private fun startLocked(): Boolean {
         if (isRunning || queueState.value.isEmpty()) {
             return false
         }
@@ -160,7 +218,6 @@ class Downloader(
         val pending = queueState.value.filter { it.status != Download.State.DOWNLOADED }
         pending.forEach {
             if (it.status != Download.State.QUEUE) it.status = Download.State.QUEUE
-            // Clear previous errors when retrying.
             it.clearError()
         }
 
@@ -171,10 +228,7 @@ class Downloader(
         return pending.isNotEmpty()
     }
 
-    /**
-     * Stops the downloader.
-     */
-    fun stop(reason: String? = null) {
+    private fun stopLocked(reason: String? = null) {
         cancelDownloaderJob()
         queueState.value
             .filter { it.status == Download.State.DOWNLOADING }
@@ -192,55 +246,30 @@ class Downloader(
         }
 
         isPaused = false
-
-        DownloadJob.stop(context)
     }
 
-    /**
-     * Pauses the downloader
-     */
-    fun pause() {
+    private fun pauseLocked() {
         cancelDownloaderJob()
         queueState.value
             .filter { it.status == Download.State.DOWNLOADING }
             .forEach { it.status = Download.State.QUEUE }
         isPaused = true
-
-        if (queueState.value.isNotEmpty()) {
-            notifier.onPaused()
-        }
-
-        DownloadJob.stop(context)
     }
 
     /**
-     * Removes everything from the queue.
+     * Manga chapters of a source download one after another, as do the chapters of a novel, while different
+     * sources and novels download alongside each other.
      */
-    fun clearQueue() {
-        cancelDownloaderJob()
+    private data class Lane(val sourceId: Long, val novelMangaId: Long?)
 
-        internalClearQueue()
-        notifier.dismissProgress()
-    }
+    private fun Download.lane() = Lane(source.id, mangaId.takeIf { source.isNovelSource() })
 
-    /**
-     * Pauses downloads for a single novel group without affecting the rest of the queue.
-     */
-    fun pauseNovelGroup(mangaId: Long) {
-        _pausedNovelMangaIds.update { it + mangaId }
-        // activeDownloadsFlow will re-evaluate and cancel the in-flight job; status reset
-        // happens in launchDownloadJob's CancellationException handler to avoid a race.
-    }
-
-    /**
-     * Resumes a previously paused novel group, starting the downloader if it isn't running.
-     */
-    fun resumeNovelGroup(mangaId: Long) {
-        _pausedNovelMangaIds.update { it - mangaId }
-        if (!isRunning && !isPaused) {
-            DownloadJob.start(context)
-        }
-    }
+    private data class ActiveSelection(
+        val queue: List<Download>,
+        val parallelCount: Int,
+        val parallelNovelCount: Int,
+        val pausedNovelMangaIds: Set<Long>,
+    )
 
     /**
      * Prepares the subscriptions to start downloading.
@@ -248,50 +277,27 @@ class Downloader(
     private fun launchDownloaderJob() {
         if (isRunning) return
 
+        val previousJob = downloaderJob
         downloaderJob = scope.launch {
+            // Page writes block, so a canceled job can still be writing the pages this one would start on. Not
+            // cancelable, so a job canceled while waiting still finishes after the one before it.
+            withContext(NonCancellable) { previousJob?.join() }
+            val owner = coroutineContext.job
+
             val activeDownloadsFlow = combine(
                 queueState,
                 downloadPreferences.parallelSourceLimit.changes(),
                 novelDownloadPreferences.parallelNovelDownloads().changes(),
-                // Re-evaluate the active set whenever a group is paused/resumed.
                 _pausedNovelMangaIds,
-            ) { queue, parallelCount, parallelNovelCount, _ ->
-                Triple(queue, parallelCount, parallelNovelCount)
-            }.transformLatest { (queue, parallelCount, parallelNovelCount) ->
+                ::ActiveSelection,
+            ).transformLatest { (queue, parallelCount, parallelNovelCount, pausedNovelMangaIds) ->
                 while (true) {
-                    val maxMangaActiveSources = parallelCount.coerceAtLeast(1)
-                    val maxNovelActiveManga = parallelNovelCount.coerceAtLeast(1)
-
-                    var mangaActiveCount = 0
-                    var novelActiveCount = 0
-                    val usedMangaSourceIds = HashSet<Long>(maxMangaActiveSources)
-                    val usedNovelMangaIds = HashSet<Long>(maxNovelActiveManga)
-
-                    val activeDownloads = buildList {
-                        for (download in queue) {
-                            // Ignore completed downloads, leave them in the queue
-                            if (download.status.value > Download.State.DOWNLOADING.value) continue
-
-                            if (download.source.isNovelSource()) {
-                                if (download.mangaId in _pausedNovelMangaIds.value) continue
-                                if (novelActiveCount >= maxNovelActiveManga) continue
-                                if (usedNovelMangaIds.add(download.mangaId)) {
-                                    add(download)
-                                    novelActiveCount++
-                                }
-                            } else {
-                                if (mangaActiveCount >= maxMangaActiveSources) continue
-                                if (usedMangaSourceIds.add(download.source.id)) {
-                                    add(download)
-                                    mangaActiveCount++
-                                }
-                            }
-
-                            if (mangaActiveCount >= maxMangaActiveSources && novelActiveCount >= maxNovelActiveManga) {
-                                break
-                            }
-                        }
-                    }
+                    val activeDownloads = selectActiveDownloads(
+                        queue,
+                        maxMangaSources = parallelCount.coerceAtLeast(1),
+                        maxNovels = parallelNovelCount.coerceAtLeast(1),
+                        pausedNovelMangaIds = pausedNovelMangaIds,
+                    )
                     emit(activeDownloads)
 
                     if (activeDownloads.isEmpty()) break
@@ -307,49 +313,137 @@ class Downloader(
 
             // Use supervisorScope to cancel child jobs when the downloader job is cancelled
             supervisorScope {
-                val downloadJobs = mutableMapOf<Download, Job>()
+                val laneJobs = mutableMapOf<Lane, Job>()
+                val downloadJobs = ConcurrentHashMap<Download, Job>()
+
+                // A lane runs several of its chapters at once, so a removed one is stopped by itself
+                launch {
+                    queueState.collect { queue ->
+                        downloadJobs.keys.filter { it !in queue }.forEach { downloadJobs.remove(it)?.cancel() }
+                    }
+                }
 
                 activeDownloadsFlow.collectLatest { activeDownloads ->
-                    val downloadJobsToStop = downloadJobs.filter { it.key !in activeDownloads }
-                    downloadJobsToStop.forEach { (download, job) ->
+                    val activeLanes = activeDownloads.map { it.lane() }
+                    val laneJobsToStop = laneJobs.filter { it.key !in activeLanes }
+                    laneJobsToStop.forEach { (lane, job) ->
                         job.cancel()
-                        downloadJobs.remove(download)
+                        laneJobs.remove(lane)
                     }
 
-                    val downloadsToStart = activeDownloads.filter { it !in downloadJobs }
-                    downloadsToStart.forEach { download ->
-                        downloadJobs[download] = launchDownloadJob(download)
+                    val lanesToStart = activeLanes.filter { it !in laneJobs }
+                    lanesToStart.forEach { lane ->
+                        laneJobs[lane] = launchLaneJob(lane, downloadJobs, owner)
                     }
                 }
             }
         }
     }
 
-    private fun CoroutineScope.launchDownloadJob(download: Download) = launchIO {
+    /**
+     * Picks the first pending download of each lane that may run: up to [maxMangaSources] manga sources and
+     * [maxNovels] novels that aren't paused.
+     */
+    private fun selectActiveDownloads(
+        queue: List<Download>,
+        maxMangaSources: Int,
+        maxNovels: Int,
+        pausedNovelMangaIds: Set<Long>,
+    ): List<Download> {
+        var mangaActiveCount = 0
+        var novelActiveCount = 0
+        val usedLanes = HashSet<Lane>()
+        return buildList {
+            for (download in queue) {
+                // Ignore completed downloads, leave them in the queue
+                if (download.status.value > Download.State.DOWNLOADING.value) continue
+
+                val lane = download.lane()
+                if (lane.novelMangaId != null) {
+                    if (lane.novelMangaId in pausedNovelMangaIds) continue
+                    if (novelActiveCount >= maxNovels) continue
+                    if (usedLanes.add(lane)) {
+                        add(download)
+                        novelActiveCount++
+                    }
+                } else {
+                    if (mangaActiveCount >= maxMangaSources) continue
+                    if (usedLanes.add(lane)) {
+                        add(download)
+                        mangaActiveCount++
+                    }
+                }
+
+                if (mangaActiveCount >= maxMangaSources && novelActiveCount >= maxNovels) break
+            }
+        }
+    }
+
+    /**
+     * Downloads the queued chapters of [lane] in queue order. They share the lane's page slots, and the next
+     * chapter starts once every page of the current one has a slot, so slots don't sit idle while a chapter's last
+     * pages finish and it's archived.
+     */
+    private fun CoroutineScope.launchLaneJob(
+        lane: Lane,
+        downloadJobs: MutableMap<Download, Job>,
+        owner: Job,
+    ) = launch(Dispatchers.IO) {
+        // Novel pages are fetched one at a time
+        val slots = Semaphore(if (lane.novelMangaId != null) 1 else downloadPreferences.parallelPageLimit.get())
+        while (true) {
+            // A canceled job can mark a chapter as downloading after it's been reset, so that counts as waiting too
+            val download = queueState
+                .map { queue ->
+                    queue.firstOrNull {
+                        it.lane() == lane &&
+                            (it.status == Download.State.QUEUE || it.status == Download.State.DOWNLOADING) &&
+                            it !in downloadJobs
+                    }
+                }
+                .filterNotNull()
+                .first()
+            val pagesStarted = CompletableDeferred<Unit>()
+            val job = launchDownloadJob(download, slots, pagesStarted, owner)
+            downloadJobs[download] = job
+            job.invokeOnCompletion {
+                downloadJobs.remove(download, job)
+                // A job canceled before it starts never reaches its finally block
+                pagesStarted.complete(Unit)
+            }
+            pagesStarted.await()
+        }
+    }
+
+    private fun CoroutineScope.launchDownloadJob(
+        download: Download,
+        slots: Semaphore,
+        pagesStarted: CompletableDeferred<Unit>,
+        owner: Job,
+    ) = launch(Dispatchers.IO) {
         try {
-            // Per-request pacing now happens in the shared OkHttp client
-            // (see PerHostDynamicRateLimitInterceptor), not here.
+            // Removed from the queue between being picked and starting
+            if (download !in queueState.value) return@launch
+
+            // Per-request pacing happens in the shared OkHttp client
             val host = download.source.rateLimitHost()
             if (download.bypassRateLimit) {
-                InteractiveRateLimitBypass.bypassing(host) { downloadChapter(download) }
+                InteractiveRateLimitBypass.bypassing(host) { downloadChapter(download, slots, pagesStarted) }
             } else {
                 // Marks this host as having active background work so an unrelated interactive
                 // bypass (e.g. the user browsing the same source) can't let this download's own
                 // requests skip pacing too.
-                BackgroundRateLimitGuard.active(host) { downloadChapter(download) }
+                BackgroundRateLimitGuard.active(host) { downloadChapter(download, slots, pagesStarted) }
             }
 
             // Remove successful download from queue
             if (download.status == Download.State.DOWNLOADED) {
                 removeFromQueue(download)
             }
-            if (areAllDownloadsFinished()) {
-                stop()
-            }
+            stopIfFinished(owner)
         } catch (e: Throwable) {
             if (e is CancellationException) {
-                // Job cancelled (e.g. novel group paused) — reset to QUEUE so it isn't stranded
-                // in DOWNLOADING with no active job. Done here to avoid racing with the coroutine.
+                // Canceled, e.g. its novel group was paused, so it waits in the queue instead of staying downloading
                 if (download.status == Download.State.DOWNLOADING) {
                     download.status = Download.State.QUEUE
                 }
@@ -357,18 +451,13 @@ class Downloader(
             }
             logcat(LogPriority.ERROR, e)
 
-            // Mark only this download as failed and continue the queue.
+            // Only this download fails, the rest of the queue goes on
             download.setError(e)
             download.status = Download.State.ERROR
-
-            // If nothing else is pending, stop so the queue doesn't sit "running" with only errors.
-            if (areAllDownloadsFinished()) {
-                stop()
-            }
+            stopIfFinished(owner)
         } finally {
-            // Clean up unconditionally (success, error, or early throw before any progress
-            // event) so a chapter that fails before novelChapterProgress ever runs doesn't
-            // leave a stale total behind for this manga.
+            // Also when the chapter fails before its pages, so the lane moves on to the next one
+            pagesStarted.complete(Unit)
             if (download.source.isNovelSource()) {
                 clearNovelChapterTotalIfDone(download.mangaId)
             }
@@ -380,7 +469,6 @@ class Downloader(
      */
     private fun cancelDownloaderJob() {
         downloaderJob?.cancel()
-        downloaderJob = null
     }
 
     /**
@@ -389,59 +477,38 @@ class Downloader(
      * @param manga the manga of the chapters to download.
      * @param chapters the list of chapters to download.
      * @param autoStart whether to start the downloader after enqueing the chapters.
+     * @param bypassRateLimitChapterIds chapters whose downloads skip rate limiting.
+     * @return true if the downloader should be started.
      */
     suspend fun queueChapters(
         manga: Manga,
         chapters: List<Chapter>,
         autoStart: Boolean,
         bypassRateLimitChapterIds: Set<Long> = emptySet(),
-    ) {
-        logcat { "queueChapters called: manga=${manga.title}, chapters=${chapters.size}, autoStart=$autoStart" }
-        if (chapters.isEmpty()) {
-            logcat { "queueChapters: No chapters to queue" }
-            return
-        }
+    ): Boolean {
+        if (chapters.isEmpty()) return false
 
-        val source = sourceManager.get(manga.source) as? CatalogueSource
-        if (source == null) {
-            logcat { "queueChapters: Source is null or not CatalogueSource. sourceId=${manga.source}" }
-            return
-        }
-        logcat { "queueChapters: Source is ${source.name}, isNovelSource=${source.isNovelSource()}" }
-
-        // Use a background thread for the heavy lifting of checking file existence
-        scope.launchIO {
-            val (_, downloadedDirs) = provider.findChapterDirs(chapters, manga, source)
-            val downloadedChapterIds = HashSet<Long>(downloadedDirs.size)
-            for (i in downloadedDirs.indices) {
-                if (downloadedDirs[i] != null) {
-                    downloadedChapterIds.add(chapters[i].id)
-                }
-            }
-
+        val source = sourceManager.get(manga.source) as? CatalogueSource ?: return false
+        val wasEmpty = queueState.value.isEmpty()
+        val chaptersToQueue = withContext(Dispatchers.IO) {
+            val downloadedChapterIds = provider.findDownloadedChapterIds(chapters, manga, source)
             val queuedChapterIds = HashSet<Long>(queueState.value.size)
             for (queued in queueState.value) {
                 queuedChapterIds.add(queued.chapterId)
-                // bypassRateLimit is set on new Download objects below, but a chapter already
-                // sitting in the queue never reaches that Download.from() call - set it here
-                // instead, or the common case (e.g. the reader re-requesting bypass for the same
-                // next chapter on every page turn, while it's still downloading from the
-                // previous request) silently never applies. Only ever sets it, never clears it:
-                // an unrelated queueChapters() call with no bypass intent of its own (the default
-                // empty bypassRateLimitChapterIds) must not wipe out a bypass a different caller
-                // is still relying on for this same chapter.
+                // A chapter already in the queue never gets a new Download, so its bypass is set here. Only ever
+                // set, never cleared: a caller without bypass intent must not revoke one another caller relies on.
                 if (queued.chapterId in bypassRateLimitChapterIds) {
                     queued.bypassRateLimit = true
                 }
             }
-
-            val chaptersToQueue = chapters.asSequence()
-                // Filter out those already downloaded (using batch result)
+            chapters
+                // Filter out those already downloaded.
                 .filter { it.id !in downloadedChapterIds }
+                .asSequence()
                 // Add chapters to queue from the start.
                 .sortedByDescending { it.sourceOrder }
                 // Filter out those already enqueued.
-                .filter { chapter -> chapter.id !in queuedChapterIds }
+                .filter { it.id !in queuedChapterIds }
                 // Create a download for each one.
                 .map { chapter ->
                     Download.from(
@@ -452,52 +519,45 @@ class Downloader(
                     )
                 }
                 .toList()
-
-            logcat { "queueChapters: ${chaptersToQueue.size} chapters to queue after filtering" }
-
-            if (chaptersToQueue.isNotEmpty()) {
-                val wasEmpty = queueState.value.isEmpty()
-                addAllToQueue(chaptersToQueue)
-
-                // Start downloader if needed
-                if (autoStart && wasEmpty) {
-                    val queuedDownloads = queueState.value.count { it.source !is UnmeteredSource }
-                    val maxDownloadsFromSource = queueState.value
-                        .filter { it.source !is UnmeteredSource }
-                        .groupBy { it.source.id }
-                        .maxOfOrNull { it.value.size }
-                        ?: 0
-                    if (
-                        queuedDownloads > DOWNLOADS_QUEUED_WARNING_THRESHOLD ||
-                        maxDownloadsFromSource > CHAPTERS_PER_SOURCE_QUEUE_WARNING_THRESHOLD
-                    ) {
-                        if (hasShownQueueSizeWarning.compareAndSet(false, true)) {
-                            notifier.onWarning(
-                                context.stringResource(
-                                    MR.strings.download_queue_size_warning,
-                                    context.stringResource(MR.strings.app_name),
-                                ),
-                                WARNING_NOTIF_TIMEOUT_MS,
-                                NotificationHandler.openUrl(context, LibraryUpdateNotifier.HELP_WARNING_URL),
-                            )
-                        }
-                    }
-                    DownloadJob.start(context)
-                } else if (!isRunning && novelDownloadPreferences.resumeQueueOnNewChapters().get()) {
-                    // Resume paused/stopped queue when new chapters are added, if preference enabled.
-                    logcat(LogPriority.INFO) { "Resuming download queue: new chapters added while not running" }
-                    DownloadJob.start(context)
-                }
-            }
         }
+
+        if (chaptersToQueue.isEmpty()) return false
+
+        addAllToQueue(chaptersToQueue)
+
+        // Start downloader if needed
+        if (autoStart && wasEmpty) {
+            val queuedDownloads = queueState.value.count { it.source !is UnmeteredSource }
+            val maxDownloadsFromSource = queueState.value
+                .filter { it.source !is UnmeteredSource }
+                .groupBy { it.source.id }
+                .maxOfOrNull { it.value.size }
+                ?: 0
+            val overThreshold = queuedDownloads > DOWNLOADS_QUEUED_WARNING_THRESHOLD ||
+                maxDownloadsFromSource > CHAPTERS_PER_SOURCE_QUEUE_WARNING_THRESHOLD
+            if (overThreshold && hasShownQueueSizeWarning.compareAndSet(false, true)) {
+                notifier.onWarning(
+                    context.stringResource(
+                        MR.strings.download_queue_size_warning,
+                        context.stringResource(MR.strings.app_name),
+                    ),
+                    WARNING_NOTIF_TIMEOUT_MS,
+                    NotificationHandler.openUrl(context, LibraryUpdateNotifier.HELP_WARNING_URL),
+                )
+            }
+            return true
+        }
+        return !isRunning && novelDownloadPreferences.resumeQueueOnNewChapters().get()
     }
 
     /**
      * Downloads a chapter.
      *
      * @param download the chapter to be downloaded.
+     * @param slots the page download slots of the chapter's lane.
+     * @param pagesStarted completed once every page has a slot.
      */
-    private suspend fun downloadChapter(download: Download) {
+    private suspend fun downloadChapter(download: Download, slots: Semaphore, pagesStarted: CompletableDeferred<Unit>) {
         val mangaDir = provider.getMangaDir(download.mangaTitle, download.source).getOrElse { e ->
             download.setError(e)
             download.status = Download.State.ERROR
@@ -528,6 +588,18 @@ class Downloader(
             download.chapterScanlator,
             download.chapterUrl,
         )
+        val isNovel = download.source.isNovelSource()
+
+        // Being stopped after the download is moved into place but before it's indexed leaves a finished download
+        // on disk that is still queued, and downloading it again would save a second copy next to it
+        val archiveName = "$chapterDirname.${if (isNovel) "zip" else "cbz"}"
+        if (mangaDir.findFile(archiveName) != null || mangaDir.findFile(chapterDirname) != null) {
+            mangaDir.findFile(chapterDirname + TMP_DIR_SUFFIX)?.delete()
+            cache.addChapter(chapterDirname, mangaDir, mangaForCache(download))
+            download.status = Download.State.DOWNLOADED
+            return
+        }
+
         val tmpDir = mangaDir.createDirectory(chapterDirname + TMP_DIR_SUFFIX)!!
 
         try {
@@ -555,37 +627,35 @@ class Downloader(
             download.status = Download.State.DOWNLOADING
 
             // Start downloading images/text, consider we can have downloaded images already
-            val isNovel = download.source.isNovelSource()
-            pageList.asFlow().flatMapMerge(
-                concurrency = if (isNovel) 1 else downloadPreferences.parallelPageLimit.get(),
-            ) { page ->
-                flow {
-                    // For novel sources, skip image URL fetching - we'll get text content instead
-                    if (!isNovel && page.imageUrl.isNullOrEmpty()) {
-                        page.status = Page.State.LoadPage
-                        try {
-                            val httpSource = download.source as? HttpSource
-                            if (httpSource != null && page.url.isNotBlank()) {
-                                page.imageUrl = httpSource.getImageUrl(page)
+            coroutineScope {
+                pageList.forEach { page ->
+                    slots.acquire()
+                    // Released on completion, since a page canceled before it starts never runs its body
+                    launch(Dispatchers.IO) {
+                        // Novel pages get their text instead of an image URL
+                        if (!isNovel && page.imageUrl.isNullOrEmpty()) {
+                            page.status = Page.State.LoadPage
+                            try {
+                                val httpSource = download.source as? HttpSource
+                                if (httpSource != null && page.url.isNotBlank()) {
+                                    page.imageUrl = httpSource.getImageUrl(page)
+                                }
+                            } catch (e: Throwable) {
+                                if (e is CancellationException) throw e
+                                page.status = Page.State.Error(e)
                             }
-                        } catch (e: Throwable) {
-                            page.status = Page.State.Error(e)
                         }
-                    }
 
-                    withIOContext { getOrDownloadImage(page, download, tmpDir) }
-                    emit(page)
+                        getOrDownloadImage(page, download, tmpDir)
+                        if (isNovel) {
+                            notifier.onProgressChange(download, novelChapterProgress(download))
+                        } else {
+                            notifier.onProgressChange(download)
+                        }
+                    }.invokeOnCompletion { slots.release() }
                 }
-                    .flowOn(Dispatchers.IO)
+                pagesStarted.complete(Unit)
             }
-                .collect {
-                    // Do when page is downloaded.
-                    if (isNovel) {
-                        notifier.onProgressChange(download, novelChapterProgress(download))
-                    } else {
-                        notifier.onProgressChange(download)
-                    }
-                }
 
             // Do after download completes
 
@@ -626,35 +696,29 @@ class Downloader(
 
             // Only rename the directory if it's downloaded
             if (downloadPreferences.saveChaptersAsCBZ.get()) {
-                archiveChapter(mangaDir, chapterDirname, tmpDir, isNovel = download.source.isNovelSource())
+                archiveChapter(mangaDir, chapterDirname, tmpDir, isNovel = isNovel)
             } else {
                 tmpDir.renameTo(chapterDirname)
             }
-
-            val mangaForCache = manga ?: Manga.create().copy(
-                id = download.mangaId,
-                source = download.source.id,
-                title = download.mangaTitle,
-            )
-            cache.addChapter(chapterDirname, mangaDir, mangaForCache)
+            cache.addChapter(chapterDirname, mangaDir, manga ?: mangaForCache(download))
 
             DiskUtil.createNoMediaFile(tmpDir, context)
 
             download.status = Download.State.DOWNLOADED
 
             // Queue for translation if enabled and is a novel source
-            if (download.source.isNovelSource() &&
+            if (isNovel &&
+                manga != null &&
+                chapter != null &&
                 translationPreferences.translationEnabled().get() &&
                 translationPreferences.autoTranslateDownloads().get()
             ) {
-                if (manga != null && chapter != null) {
-                    translationService.enqueue(
-                        manga = manga,
-                        chapter = chapter,
-                        priority = TranslationService.PRIORITY_LOW,
-                    )
-                    TranslationJob.start(context)
-                }
+                translationService.enqueue(
+                    manga = manga,
+                    chapter = chapter,
+                    priority = TranslationService.PRIORITY_LOW,
+                )
+                TranslationJob.start(context)
             }
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
@@ -669,6 +733,14 @@ class Downloader(
                 download.mangaId,
             )
         }
+    }
+
+    private suspend fun mangaForCache(download: Download): Manga {
+        return getManga.await(download.mangaId) ?: Manga.create().copy(
+            id = download.mangaId,
+            source = download.source.id,
+            title = download.mangaTitle,
+        )
     }
 
     /**
@@ -1035,12 +1107,15 @@ class Downloader(
     }
 
     private fun addAllToQueue(downloads: List<Download>) {
-        _queueState.update { current ->
-            val alreadyQueued = current.mapTo(HashSet(current.size)) { it.chapterId }
-            val toAdd = downloads.filter { it.chapterId !in alreadyQueued }
-            toAdd.forEach { download -> download.status = Download.State.QUEUE }
+        _queueState.update { queue ->
+            // Callers filter off the queue's thread, so a chapter may have been queued in the meantime
+            val queuedChapterIds = queue.mapTo(HashSet()) { it.chapterId }
+            val toAdd = downloads.filter { it.chapterId !in queuedChapterIds }
+            toAdd.forEach { download ->
+                download.status = Download.State.QUEUE
+            }
             store.addAll(toAdd)
-            current + toAdd
+            queue + toAdd
         }
     }
 
@@ -1067,16 +1142,16 @@ class Downloader(
         }
     }
 
-    fun removeFromQueue(chapters: List<Chapter>) {
-        val chapterIds = chapters.map { it.id }
+    private fun removeFromQueue(chapters: List<Chapter>) {
+        val chapterIds = chapters.mapTo(HashSet()) { it.id }
         removeFromQueueIf { it.chapterId in chapterIds }
     }
 
-    fun removeFromQueue(manga: Manga) {
+    suspend fun removeFromQueue(manga: Manga) = lock.withLock {
         removeFromQueueIf { it.mangaId == manga.id }
     }
 
-    fun removeMangasFromQueue(mangas: List<Manga>) {
+    suspend fun removeMangasFromQueue(mangas: List<Manga>) = lock.withLock {
         val mangaIds = mangas.mapTo(HashSet()) { it.id }
         removeFromQueueIf { it.mangaId in mangaIds }
     }
@@ -1095,21 +1170,44 @@ class Downloader(
         hasShownQueueSizeWarning.set(false)
     }
 
-    fun updateQueue(downloads: List<Download>) {
-        val wasRunning = isRunning
-
-        if (downloads.isEmpty()) {
-            clearQueue()
-            stop()
-            return
+    /**
+     * Replaces the queue with [transform] applied to the current queue. It runs under the lock, so downloads
+     * queued or removed meanwhile aren't lost to a stale copy of the queue.
+     */
+    suspend fun updateQueue(transform: (List<Download>) -> List<Download>) = editQueue {
+        // One update, since chapters are queued without the lock
+        _queueState.update { queue ->
+            val downloads = transform(queue).distinctBy { it.chapterId }
+            val kept = downloads.mapTo(HashSet()) { it.chapterId }
+            queue.forEach { download ->
+                if (download.chapterId !in kept &&
+                    (download.status == Download.State.DOWNLOADING || download.status == Download.State.QUEUE)
+                ) {
+                    download.status = Download.State.NOT_DOWNLOADED
+                }
+            }
+            downloads.forEach { it.status = Download.State.QUEUE }
+            store.clear()
+            store.addAll(downloads)
+            downloads
         }
+    }
 
-        pause()
-        internalClearQueue()
-        addAllToQueue(downloads)
+    /**
+     * Removes [chapters] from the queue, keeping the state of the downloads that stay.
+     */
+    suspend fun dequeue(chapters: List<Chapter>) = editQueue {
+        removeFromQueue(chapters)
+    }
+
+    private suspend inline fun editQueue(edit: () -> Unit) = lock.withLock {
+        val wasRunning = isRunning
+        if (wasRunning) pauseLocked()
+
+        edit()
 
         if (wasRunning) {
-            DownloadJob.start(context)
+            if (queueState.value.isEmpty()) stopLocked() else startLocked()
         }
     }
 

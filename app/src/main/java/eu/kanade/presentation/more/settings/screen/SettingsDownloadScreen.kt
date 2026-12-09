@@ -48,8 +48,6 @@ object SettingsDownloadScreen : SearchableSettings {
         val downloadPreferences = remember { context.appGraph.downloadPreferences }
         val basePreferences = remember { context.appGraph.basePreferences }
         val hideMangaUi by basePreferences.hideMangaUi.collectAsState()
-        val parallelSourceLimit by downloadPreferences.parallelSourceLimit.collectAsState()
-        val parallelPageLimit by downloadPreferences.parallelPageLimit.collectAsState()
         return listOf(
             Preference.PreferenceItem.SwitchPreference(
                 preference = downloadPreferences.downloadOnlyOverWifi,
@@ -66,17 +64,15 @@ object SettingsDownloadScreen : SearchableSettings {
                     subtitle = stringResource(MR.strings.split_tall_images_summary),
                 ).takeUnless { hideMangaUi },
                 Preference.PreferenceItem.SliderPreference(
-                    value = parallelSourceLimit,
+                    preference = downloadPreferences.parallelSourceLimit,
                     valueRange = 1..15,
                     title = stringResource(MR.strings.pref_download_concurrent_sources),
-                    onValueChanged = { downloadPreferences.parallelSourceLimit.set(it) },
                 ).takeUnless { hideMangaUi },
                 Preference.PreferenceItem.SliderPreference(
-                    value = parallelPageLimit,
+                    preference = downloadPreferences.parallelPageLimit,
                     valueRange = 1..15,
                     title = stringResource(MR.strings.pref_download_concurrent_pages),
                     subtitle = stringResource(MR.strings.pref_download_concurrent_pages_summary),
-                    onValueChanged = { downloadPreferences.parallelPageLimit.set(it) },
                 ).takeUnless { hideMangaUi },
             ).toTypedArray(),
             getDeleteChaptersGroup(
@@ -182,7 +178,7 @@ object SettingsDownloadScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = downloadNewUnreadChaptersOnlyPref,
                     title = stringResource(MR.strings.pref_download_new_unread_chapters_only),
-                    enabled = downloadNewChapters,
+                    visible = downloadNewChapters,
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.categories),
@@ -191,7 +187,7 @@ object SettingsDownloadScreen : SearchableSettings {
                         included = included,
                         excluded = excluded,
                     ),
-                    enabled = downloadNewChapters,
+                    visible = downloadNewChapters,
                     onClick = { showDialog = true },
                 ),
             ),

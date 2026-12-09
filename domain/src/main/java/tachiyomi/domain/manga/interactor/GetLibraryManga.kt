@@ -27,6 +27,7 @@ import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.model.LibraryMangaForUpdate
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.repository.MangaRepository
+import kotlin.time.Instant
 
 /**
  * Interactor for getting library manga.
@@ -227,7 +228,7 @@ class GetLibraryManga(
         totalChapters: Long? = null,
         readCount: Long? = null,
         bookmarkCount: Long? = null,
-        lastRead: Long? = null,
+        lastRead: Instant? = null,
     ) {
         val current = _libraryState.value
         // Entries not in the cached library (never favorited, or the cache isn't loaded) would copy

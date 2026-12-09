@@ -28,6 +28,7 @@ import logcat.LogPriority
 import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
 import kotlin.math.roundToInt
+import mihon.icons.materialsymbols.R as MaterialSymbolsR
 
 class TtsPlaybackService : Service() {
 
@@ -211,12 +212,16 @@ class TtsPlaybackService : Service() {
 
                 addAction(R.drawable.ic_skip_previous_24dp, "Previous", prevParagraphIntent)
                 addAction(
-                    if (isPaused) R.drawable.ic_play_arrow_24dp else R.drawable.ic_pause_24dp,
+                    if (isPaused) {
+                        MaterialSymbolsR.drawable.rounded_filled_play_arrow
+                    } else {
+                        MaterialSymbolsR.drawable.rounded_filled_pause
+                    },
                     if (isPaused) "Resume" else "Pause",
                     toggleIntent,
                 )
                 addAction(R.drawable.ic_skip_next_24dp, "Next", nextParagraphIntent)
-                addAction(R.drawable.ic_close_24dp, "Stop", stopIntent)
+                addAction(MaterialSymbolsR.drawable.rounded_close, "Stop", stopIntent)
             }.build()
         } else {
             var compactActionCount = 0
@@ -246,7 +251,11 @@ class TtsPlaybackService : Service() {
 
                 toggleIndex = compactActionCount++
                 addAction(
-                    if (isPaused) R.drawable.ic_play_arrow_24dp else R.drawable.ic_pause_24dp,
+                    if (isPaused) {
+                        MaterialSymbolsR.drawable.rounded_filled_play_arrow
+                    } else {
+                        MaterialSymbolsR.drawable.rounded_filled_pause
+                    },
                     if (isPaused) "Resume" else "Pause",
                     toggleIntent,
                 )
@@ -259,7 +268,7 @@ class TtsPlaybackService : Service() {
                 )
 
                 addAction(
-                    R.drawable.ic_close_24dp,
+                    MaterialSymbolsR.drawable.rounded_close,
                     "Stop",
                     stopIntent,
                 )

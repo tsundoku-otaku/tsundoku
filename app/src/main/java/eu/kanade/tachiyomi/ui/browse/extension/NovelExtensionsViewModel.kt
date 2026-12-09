@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,9 +35,9 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.domain.extension.model.ContentWarning
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import java.util.concurrent.ConcurrentHashMap
@@ -105,7 +106,7 @@ class NovelExtensionsViewModel(
             }
         }
 
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             combine(
                 state.map { it.searchQuery }.distinctUntilChanged().debounce(SEARCH_DEBOUNCE_MILLIS),
                 currentDownloads,
@@ -238,7 +239,7 @@ class NovelExtensionsViewModel(
                 }
         }
 
-        viewModelScope.launchIO { findAvailableExtensions() }
+        viewModelScope.launch(Dispatchers.IO) { findAvailableExtensions() }
 
         basePreferences.extensionInstaller.changes()
             .onEach { state.update { state -> state.copy(installer = it) } }
@@ -260,20 +261,20 @@ class NovelExtensionsViewModel(
         // JS plugin installs are not safe to run concurrently, so run them one at a time
         val jsPlugins = plan.jsPluginUpdates.filter { jsPluginInstallsInFlight.add(it.pkgName) }
         if (jsPlugins.isEmpty()) return
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             jsPlugins.forEach { installClaimedJsPlugin(it) }
         }
     }
 
     fun installExtension(extension: Extension.Available) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             extensionManager.installExtension(extension).collectToInstallUpdate(extension)
         }
     }
 
     fun installJsPlugin(extension: Extension.JsPlugin) {
         if (!jsPluginInstallsInFlight.add(extension.pkgName)) return
-        viewModelScope.launchIO { installClaimedJsPlugin(extension) }
+        viewModelScope.launch(Dispatchers.IO) { installClaimedJsPlugin(extension) }
     }
 
     private suspend fun installClaimedJsPlugin(extension: Extension.JsPlugin) {
@@ -300,7 +301,7 @@ class NovelExtensionsViewModel(
     }
 
     fun updateExtension(extension: Extension.Installed) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             extensionManager.updateExtension(extension).collectToInstallUpdate(extension)
         }
     }
@@ -313,7 +314,7 @@ class NovelExtensionsViewModel(
     fun uninstallExtension(extension: Extension) {
         when (extension) {
             is Extension.JsPlugin -> {
-                viewModelScope.launchIO {
+                viewModelScope.launch(Dispatchers.IO) {
                     // Extract the original plugin ID from pkgName (remove prefix)
                     val pluginId = extension.pkgName.removePrefix(JsPlugin.PKG_PREFIX)
                     jsPluginManager.uninstallPlugin(pluginId)
@@ -340,7 +341,7 @@ class NovelExtensionsViewModel(
             .collect()
 
     fun findAvailableExtensions() {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             state.update { it.copy(isRefreshing = true) }
 
             extensionManager.findAvailableExtensions()

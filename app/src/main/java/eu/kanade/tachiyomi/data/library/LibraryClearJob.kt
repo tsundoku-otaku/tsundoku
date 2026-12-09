@@ -18,15 +18,16 @@ import eu.kanade.tachiyomi.util.system.notify
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.RemoveChapters
 import tachiyomi.domain.manga.interactor.GetLibraryManga
@@ -35,6 +36,7 @@ import tachiyomi.i18n.novel.TDMR
 import tachiyomi.source.local.isLocal
 import java.io.File
 import java.util.UUID
+import kotlin.time.Clock
 
 class LibraryClearJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
@@ -63,7 +65,7 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
 
         setForegroundSafely()
 
-        return withIOContext {
+        return withContext(Dispatchers.IO) {
             try {
                 val combineDescTags = OP_CLEAR_DESCRIPTIONS in operations && OP_CLEAR_TAGS in operations
                 operations.forEach { operation ->
@@ -118,7 +120,7 @@ class LibraryClearJob(private val context: Context, workerParams: WorkerParamete
                     .map { manga -> async { coverCache.deleteFromCache(manga, true) } }
                     .awaitAll()
             }
-            mangaRepository.clearCoversForMangaIds(chunk, System.currentTimeMillis())
+            mangaRepository.clearCoversForMangaIds(chunk, Clock.System.now())
         }
     }
 

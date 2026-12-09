@@ -15,7 +15,7 @@ BEGIN
         state_total_count = state_total_count + 1,
         state_read_count = state_read_count + new.user_read,
         state_bookmark_count = state_bookmark_count + new.user_bookmark,
-        state_latest_upload = max(state_latest_upload, new.remote_date_upload),
+        state_latest_upload = max(state_latest_upload, coalesce(new.remote_date_upload, 0)),
         state_chapter_fetched_at = max(state_chapter_fetched_at, new.state_date_fetch)
     WHERE id = new.manga_id;
 END;

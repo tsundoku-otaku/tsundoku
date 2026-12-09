@@ -41,7 +41,7 @@ internal object NovelWebViewDocumentBuilder {
         val chapterModel = input.chapter?.chapter
         val chapterId = chapterModel?.id ?: -1L
         val chapterName = chapterModel?.name.orEmpty()
-        val chapterNumber = chapterModel?.chapter_number ?: -1f
+        val chapterNumber = chapterModel?.chapterNumber ?: -1.0
         val chapterPath = chapterModel?.url.orEmpty()
 
         val chapterDivider = buildChapterDivider(chapterId, chapterName, chapterNumber, chapterPath, input)
@@ -238,7 +238,7 @@ internal object NovelWebViewDocumentBuilder {
     private fun buildChapterDivider(
         chapterId: Long,
         chapterName: String,
-        chapterNumber: Float,
+        chapterNumber: Double,
         chapterPath: String,
         input: DocumentInput,
     ): String {
@@ -259,7 +259,7 @@ internal object NovelWebViewDocumentBuilder {
     private fun buildChapterWrapper(
         chapterId: Long,
         chapterName: String,
-        chapterNumber: Float,
+        chapterNumber: Double,
         chapterPath: String,
         input: DocumentInput,
     ): Pair<String, String> {

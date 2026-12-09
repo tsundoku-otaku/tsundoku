@@ -2,6 +2,8 @@
 
 package eu.kanade.presentation.more.settings.screen
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.collectAsState
@@ -10,10 +12,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.presentation.more.settings.widget.PrefsHorizontalPadding
+import eu.kanade.presentation.more.settings.widget.PrefsVerticalPadding
+import eu.kanade.presentation.more.settings.widget.TitleFontSize
 import eu.kanade.tachiyomi.data.translation.TranslationEngineManager
 import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
@@ -22,6 +28,7 @@ import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.domain.translation.service.TranslationPromptDefaults
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
+import tachiyomi.presentation.core.components.BaseSliderItem
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 
@@ -98,9 +105,7 @@ object SettingsTranslationScreen : SearchableSettings {
         val selectedEngineId by prefs.selectedEngineId().collectAsState()
         val sourceLanguage by prefs.sourceLanguage().collectAsState()
         val targetLanguage by prefs.targetLanguage().collectAsState()
-        val chunkSize by prefs.translationChunkSize().collectAsState()
         val anchoringEnabled by prefs.contextualAnchoringEnabled().collectAsState()
-        val anchoringParagraphs by prefs.contextualAnchoringParagraphs().collectAsState()
 
         val engines = engineManager.engines
         val engineEntries = engines.associate { it.id.toString() to it.name }.toMap()
@@ -129,7 +134,7 @@ object SettingsTranslationScreen : SearchableSettings {
                             ""
                         },
                     entries = engineEntries.mapKeys { it.key.toLong() }.toMap(),
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.BasicListPreference(
                     value = sourceLanguage,
@@ -140,7 +145,7 @@ object SettingsTranslationScreen : SearchableSettings {
                         prefs.sourceLanguage().set(newValue)
                         true
                     },
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.BasicListPreference(
                     value = targetLanguage,
@@ -151,66 +156,63 @@ object SettingsTranslationScreen : SearchableSettings {
                         prefs.targetLanguage().set(newValue)
                         true
                     },
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.autoDownloadBeforeTranslate(),
                     title = stringResource(TDMR.strings.pref_translation_auto_download),
                     subtitle = stringResource(TDMR.strings.pref_translation_auto_download_summary),
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.autoTranslateDownloads(),
                     title = stringResource(TDMR.strings.pref_translation_auto_translate),
                     subtitle = stringResource(TDMR.strings.pref_translation_auto_translate_summary),
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.replaceTitle(),
                     title = stringResource(MR.strings.pref_translation_replace_title),
                     subtitle = stringResource(MR.strings.pref_translation_replace_title_desc),
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.saveTranslatedTitleAsAlternative(),
                     title = stringResource(MR.strings.pref_translation_save_alt_titles),
                     subtitle = stringResource(MR.strings.pref_translation_save_alt_titles_desc),
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.translateTags(),
                     title = stringResource(MR.strings.pref_translation_translate_tags),
                     subtitle = stringResource(MR.strings.pref_translation_translate_tags_desc),
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.smartAutoTranslate(),
                     title = stringResource(MR.strings.pref_translation_smart_auto),
                     subtitle = stringResource(MR.strings.pref_translation_smart_auto_desc),
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = chunkSize,
+                    preference = prefs.translationChunkSize(),
                     valueRange = 1..500,
                     title = stringResource(MR.strings.pref_translation_chunk_size),
                     subtitle = stringResource(MR.strings.pref_translation_chunk_paragraphs_rec),
-                    valueString = "$chunkSize ${stringResource(MR.strings.pref_translation_chunk_paragraphs)}",
-                    onValueChanged = { prefs.translationChunkSize().set(it) },
+                    valueText = { "$it ${stringResource(MR.strings.pref_translation_chunk_paragraphs)}" },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.contextualAnchoringEnabled(),
                     title = stringResource(MR.strings.pref_translation_contextual_anchoring),
                     subtitle = stringResource(MR.strings.pref_translation_contextual_anchoring_desc),
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = anchoringParagraphs,
+                    preference = prefs.contextualAnchoringParagraphs(),
                     valueRange = 1..10,
                     title = stringResource(MR.strings.pref_translation_contextual_anchoring_paragraphs),
                     subtitle = stringResource(MR.strings.pref_translation_contextual_anchoring_paragraphs_desc),
-                    valueString = "$anchoringParagraphs",
-                    onValueChanged = { prefs.contextualAnchoringParagraphs().set(it) },
-                    enabled = anchoringEnabled && enabled,
+                    visible = anchoringEnabled && enabled,
                 ),
             ),
         )
@@ -220,36 +222,40 @@ object SettingsTranslationScreen : SearchableSettings {
     private fun getRateLimitGroup(
         prefs: TranslationPreferences,
     ): Preference.PreferenceGroup {
-        val rateLimitDelay by prefs.rateLimitDelayMs().collectAsState()
-        val maxParallel by prefs.maxParallelTranslations().collectAsState()
         val timeoutMs by prefs.translationTimeoutMs().collectAsState()
 
         return Preference.PreferenceGroup(
             title = stringResource(TDMR.strings.pref_translation_rate_limit),
             preferenceItems = listOf(
                 Preference.PreferenceItem.SliderPreference(
-                    value = rateLimitDelay,
+                    preference = prefs.rateLimitDelayMs(),
                     valueRange = 500..10000,
                     title = stringResource(TDMR.strings.pref_translation_rate_limit_delay),
                     subtitle = stringResource(TDMR.strings.pref_translation_rate_limit_delay_summary),
-                    valueString = "${rateLimitDelay}ms",
-                    onValueChanged = { prefs.rateLimitDelayMs().set(it) },
+                    valueText = { "${it}ms" },
                 ),
-                Preference.PreferenceItem.SliderPreference(
-                    value = (timeoutMs / 1000).toInt(),
-                    valueRange = 30..300,
+                Preference.PreferenceItem.CustomPreference(
                     title = stringResource(TDMR.strings.pref_translation_timeout),
-                    subtitle = stringResource(TDMR.strings.pref_translation_timeout_summary),
-                    valueString = "${timeoutMs / 1000}s",
-                    onValueChanged = { prefs.translationTimeoutMs().set(it.toLong() * 1000) },
-                ),
+                ) {
+                    BaseSliderItem(
+                        value = (timeoutMs / 1000).toInt(),
+                        valueRange = 30..300,
+                        title = stringResource(TDMR.strings.pref_translation_timeout),
+                        subtitle = stringResource(TDMR.strings.pref_translation_timeout_summary),
+                        valueString = "${timeoutMs / 1000}s",
+                        onChange = { prefs.translationTimeoutMs().set(it.toLong() * 1000) },
+                        titleStyle = MaterialTheme.typography.titleLarge.copy(fontSize = TitleFontSize),
+                        modifier = Modifier.padding(
+                            horizontal = PrefsHorizontalPadding,
+                            vertical = PrefsVerticalPadding,
+                        ),
+                    )
+                },
                 Preference.PreferenceItem.SliderPreference(
-                    value = maxParallel,
+                    preference = prefs.maxParallelTranslations(),
                     valueRange = 1..10,
                     title = stringResource(TDMR.strings.pref_translation_max_parallel),
                     subtitle = stringResource(TDMR.strings.pref_translation_max_parallel_summary),
-                    valueString = "$maxParallel",
-                    onValueChanged = { prefs.maxParallelTranslations().set(it) },
                 ),
             ),
         )
@@ -304,9 +310,8 @@ object SettingsTranslationScreen : SearchableSettings {
                     !engineConfigured -> "Not configured"
                     else -> testSendStr
                 },
-                enabled = testingEngineId == null && engineConfigured,
                 onClick = {
-                    if (engineConfigured) {
+                    if (testingEngineId == null && engineConfigured) {
                         testingEngineId = engineId
                         testResults.remove(engineId)
                         scope.launch {

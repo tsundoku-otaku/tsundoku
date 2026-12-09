@@ -70,6 +70,8 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.databinding.DownloadListBinding
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.Sort
@@ -80,7 +82,6 @@ import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.MoreVert
 import mihon.icons.materialsymbols.roundedfilled.Pause
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
-import tachiyomi.core.common.util.lang.launchUI
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -575,11 +576,11 @@ class DownloadQueueScreen(private val initialTab: Int = 0) : Screen() {
                                         true,
                                     )
 
-                                    scope.launchUI {
+                                    scope.launch(Dispatchers.Main) {
                                         viewModel.getDownloadStatusFlow()
                                             .collect(viewModel::onStatusChange)
                                     }
-                                    scope.launchUI {
+                                    scope.launch(Dispatchers.Main) {
                                         viewModel.getDownloadProgressFlow()
                                             .collect(viewModel::onUpdateDownloadedPages)
                                     }

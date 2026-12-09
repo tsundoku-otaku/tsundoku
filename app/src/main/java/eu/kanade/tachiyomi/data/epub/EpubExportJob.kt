@@ -35,6 +35,8 @@ import eu.kanade.tachiyomi.util.system.notify
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import mihon.core.archive.EpubWriter
@@ -43,7 +45,6 @@ import mihon.core.archive.narrationAudioFileExtension
 import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.nameWithoutExtension
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
@@ -119,7 +120,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             logcat(LogPriority.ERROR, e) { "Failed to set foreground service" }
         }
 
-        return withIOContext {
+        return withContext(Dispatchers.IO) {
             try {
                 performExport(
                     mangaIds = mangaIds,
@@ -1184,7 +1185,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         return filenameBuilder.toString()
     }
 
-    private fun readOriginalImages(
+    private suspend fun readOriginalImages(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,

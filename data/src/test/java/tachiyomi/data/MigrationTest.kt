@@ -70,6 +70,23 @@ class MigrationTest {
     }
 
     @Test
+    fun `unknown times become null but a favorite added at 0 stays in the library`() {
+        seed()
+        migrate()
+
+        db.rows(
+            "SELECT id, state_chapter_last_update, state_cover_last_modified FROM manga WHERE id IN (1, 2) ORDER BY id",
+        ) shouldContainExactly listOf("1|null|null", "2|null|null")
+        db.rows("SELECT id, remote_date_upload FROM chapter WHERE id IN (1, 3) ORDER BY id") shouldContainExactly
+            listOf("1|3000", "3|null")
+        db.rows("SELECT DISTINCT start_date, finish_date FROM manga_track") shouldContainExactly listOf("null|null")
+        db.rows("SELECT chapter_id, read_at FROM history ORDER BY chapter_id") shouldContainExactly
+            listOf("1|7777", "2|null", "5|null")
+        db.rows("SELECT id, lastRead FROM libraryView ORDER BY id") shouldContainExactly
+            listOf("1|7777", "2|null", "4|null", "5|null")
+    }
+
+    @Test
     fun `duplicate entries and chapters merge into the library copy`() {
         seed()
         manga(id = 20, url = "/dup", favorite = 0, added = 0, novel = 1, alt = "Other")
@@ -258,8 +275,8 @@ class MigrationTest {
     )
 
     private fun viewAggregates() = db.rows(
-        "SELECT id, totalCount, readCount, latestUpload, chapterFetchedAt, lastRead, bookmarkCount " +
-            "FROM libraryView ORDER BY id",
+        "SELECT id, totalCount, readCount, ifnull(latestUpload, 0), ifnull(chapterFetchedAt, 0), " +
+            "ifnull(lastRead, 0), bookmarkCount FROM libraryView ORDER BY id",
     )
 
     private fun resource(name: String) =

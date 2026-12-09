@@ -15,15 +15,16 @@ import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.custom.CustomNovelSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.nameWithTypeTag
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.preference.getAndSet
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.SetDisplayMode
 import tachiyomi.domain.category.interactor.SetSortModeForCategory
@@ -130,7 +131,7 @@ class LibrarySettingsViewModel(
     }
 
     fun setSort(category: Category?, mode: LibrarySort.Type, direction: LibrarySort.Direction) {
-        viewModelScope.launchIO {
+        viewModelScope.launch {
             setSortModeForCategory.await(category, mode, direction)
         }
     }
@@ -228,7 +229,7 @@ class LibrarySettingsViewModel(
      */
     fun refreshExtensions(forceRefresh: Boolean = false) {
         if (_extensionsLoading.value) return
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             _extensionsLoading.value = true
             try {
                 // Try loading from disk cache first if not forced and not loaded yet
@@ -238,7 +239,7 @@ class LibrarySettingsViewModel(
                         _extensionsFlow.value = cached
                         extensionsLoaded.set(true)
                         _extensionsLoading.value = false
-                        return@launchIO
+                        return@launch
                     }
                 }
 
@@ -282,7 +283,7 @@ class LibrarySettingsViewModel(
      */
     fun refreshTags(forceRefresh: Boolean = false) {
         if (_tagsLoading.value) return
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             _tagsLoading.value = true
             try {
                 logcat(LogPriority.INFO) {
@@ -301,7 +302,7 @@ class LibrarySettingsViewModel(
                         _noTagsCountFlow.value = cached.second
                         tagsLoaded.set(true)
                         _tagsLoading.value = false
-                        return@launchIO
+                        return@launch
                     }
                 }
 

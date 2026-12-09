@@ -11,7 +11,7 @@ class GetUpdates(
     private val repository: UpdatesRepository,
 ) {
 
-    suspend fun await(read: Boolean, after: Long, limit: Long = 500, offset: Long = 0): List<UpdatesWithRelations> {
+    suspend fun await(read: Boolean, after: Instant, limit: Long = 500, offset: Long = 0): List<UpdatesWithRelations> {
         return repository.awaitWithRead(read, after, limit = limit, offset = offset)
     }
 
@@ -26,7 +26,7 @@ class GetUpdates(
         excludedCategories: List<Long>,
     ): Flow<List<UpdatesWithRelations>> {
         return repository.subscribeAll(
-            instant.toEpochMilliseconds(),
+            instant,
             limit = limit,
             unread = unread,
             started = started,
@@ -37,7 +37,7 @@ class GetUpdates(
         )
     }
 
-    fun subscribe(read: Boolean, after: Long, limit: Long = PAGE_SIZE): Flow<List<UpdatesWithRelations>> {
+    fun subscribe(read: Boolean, after: Instant, limit: Long = PAGE_SIZE): Flow<List<UpdatesWithRelations>> {
         return repository.subscribeWithRead(read, after, limit = limit)
     }
 

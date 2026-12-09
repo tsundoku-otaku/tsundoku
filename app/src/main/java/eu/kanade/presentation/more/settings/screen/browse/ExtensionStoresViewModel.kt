@@ -25,7 +25,6 @@ import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.interactor.RemoveExtensionStore
 import mihon.domain.extension.interactor.UpdateExtensionStores
 import mihon.domain.extension.model.ExtensionStore
-import tachiyomi.core.common.util.lang.launchIO
 import kotlin.time.Duration.Companion.seconds
 
 @Inject
@@ -62,7 +61,7 @@ class ExtensionStoresViewModel(
                 if (enabled) disabled - indexUrl else disabled + indexUrl
             },
         )
-        viewModelScope.launchIO { extensionManager.findAvailableExtensions() }
+        viewModelScope.launch(Dispatchers.IO) { extensionManager.findAvailableExtensions() }
     }
 
     /**
@@ -106,7 +105,7 @@ class ExtensionStoresViewModel(
      * Refreshes information for each repository.
      */
     fun refreshRepos() {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             updateExtensionStores()
         }
     }
@@ -115,7 +114,7 @@ class ExtensionStoresViewModel(
      * Deletes the given repo from the database
      */
     fun deleteRepo(baseUrl: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             removeExtensionStore(baseUrl)
             // Drop the deleted store from the disabled set so re-adding it doesn't resurrect as disabled.
             sourcePreferences.disabledExtensionRepos.set(
@@ -126,7 +125,7 @@ class ExtensionStoresViewModel(
     }
 
     fun addFromDeeplink(storeIndexUrl: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             val alreadyExists = getExtensionStores.get().any { it.indexUrl == storeIndexUrl }
             dialog.update { ExtensionStoreDialog.Confirm(url = storeIndexUrl, alreadyExists = alreadyExists) }
         }
