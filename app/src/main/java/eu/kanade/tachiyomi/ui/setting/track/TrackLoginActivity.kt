@@ -28,7 +28,8 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
             .orEmpty()
 
         lifecycleScope.launch {
-            when (uri.host) {
+            // Comick redirects to app.tsundoku:/comick-auth, which carries its name in the path
+            when (uri.host ?: uri.path?.removePrefix("/")) {
                 "anilist-auth" -> handleAniList(data["access_token"])
                 "comick-auth" -> handleComick(data["code"], data["state"])
                 "bangumi-auth" -> handleBangumi(data["code"])

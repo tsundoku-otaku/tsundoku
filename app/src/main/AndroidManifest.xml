@@ -294,8 +294,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <!-- Comick requires native reverse-domain schemes  -->
-                <data android:scheme="app.mihon" />
-                <data android:host="comick-auth" />
+                <data android:scheme="app.tsundoku" />
             </intent-filter>
         </activity>
 
