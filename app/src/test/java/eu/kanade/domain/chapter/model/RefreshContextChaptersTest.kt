@@ -11,7 +11,7 @@ class RefreshContextChaptersTest {
         url: String,
         sourceOrder: Long,
         read: Boolean = false,
-        lastPageRead: Long = 0,
+        lastPageRead: Int = 0,
     ) = Chapter.create().copy(
         url = url,
         name = url.trimStart('/'),

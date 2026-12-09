@@ -27,9 +27,9 @@ class GetLibraryMangaPagedTest {
         totalChapters = 0,
         readCount = 0,
         bookmarkCount = 0,
-        latestUpload = 0,
-        chapterFetchedAt = 0,
-        lastRead = 0,
+        latestUpload = null,
+        chapterFetchedAt = null,
+        lastRead = null,
     )
 
     private fun repository(
