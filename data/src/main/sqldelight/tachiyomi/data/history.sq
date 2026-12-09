@@ -1,167 +1,141 @@
 import java.util.Date;
 
 CREATE TABLE history(
-    _id INTEGER NOT NULL PRIMARY KEY,
+    id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
     chapter_id INTEGER NOT NULL UNIQUE,
-    last_read INTEGER AS Date,
-    time_read INTEGER NOT NULL,
-    FOREIGN KEY(chapter_id) REFERENCES chapters (_id)
+    read_at INTEGER AS Date,
+    read_duration INTEGER NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(chapter_id) REFERENCES chapter (id)
     ON DELETE CASCADE
 );
 
-CREATE INDEX history_history_chapter_id_index ON history(chapter_id);
--- Performance index for libraryView
-CREATE INDEX history_chapter_last_read_index ON history(chapter_id, last_read);
-CREATE INDEX idx_history_last_read ON history(last_read);
+CREATE INDEX history_manga_id_index ON history(manga_id);
+CREATE INDEX history_read_at_index ON history(read_at);
 
 getHistoryWithRelations:
 SELECT
-    history._id AS id,
-    mangas._id AS mangaId,
-    chapters._id AS chapterId,
-    mangas.title,
-    mangas.thumbnail_url AS thumbnailUrl,
-    mangas.source,
-    mangas.favorite_at IS NOT NULL AS favorite,
-    mangas.cover_last_modified,
-    chapters.chapter_number AS chapterNumber,
-    ifnull(CAST(history.last_read AS INTEGER), 0) AS readAt,
-    history.time_read AS readDuration,
-    chapters.read AS chapterRead,
-    chapters.last_page_read AS lastPageRead,
-    mangas.is_novel AS isNovel
+    history.id AS id,
+    manga.id AS mangaId,
+    chapter.id AS chapterId,
+    manga.remote_title AS title,
+    manga.remote_cover AS thumbnailUrl,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_chapter_number AS chapterNumber,
+    ifnull(CAST(history.read_at AS INTEGER), 0) AS readAt,
+    history.read_duration AS readDuration,
+    chapter.user_read AS chapterRead,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.state_is_novel AS isNovel
 FROM history
-JOIN chapters ON chapters._id = history.chapter_id
-JOIN mangas ON mangas._id = chapters.manga_id
-WHERE history.last_read > 0
-AND lower(mangas.title) LIKE ('%' || :query || '%')
-ORDER BY history.last_read DESC
+JOIN chapter
+ON chapter.id = history.chapter_id
+JOIN manga
+ON manga.id = history.manga_id
+WHERE history.read_at > 0
+AND lower(manga.remote_title) LIKE ('%' || :query || '%')
+ORDER BY history.read_at DESC
 LIMIT :limit;
 
--- Grouped query: one row per manga, keeping the most recently read chapter
+-- One row per manga, keeping the most recently read chapter
 getHistoryWithRelationsGrouped:
 SELECT
-    history._id AS id,
-    mangas._id AS mangaId,
-    chapters._id AS chapterId,
-    mangas.title,
-    mangas.thumbnail_url AS thumbnailUrl,
-    mangas.source,
-    mangas.favorite_at IS NOT NULL AS favorite,
-    mangas.cover_last_modified,
-    chapters.chapter_number AS chapterNumber,
-    ifnull(MAX(ifnull(CAST(history.last_read AS INTEGER), 0)), 0) AS readAt,
-    history.time_read AS readDuration,
-    chapters.read AS chapterRead,
-    chapters.last_page_read AS lastPageRead,
-    mangas.is_novel AS isNovel
+    history.id AS id,
+    manga.id AS mangaId,
+    chapter.id AS chapterId,
+    manga.remote_title AS title,
+    manga.remote_cover AS thumbnailUrl,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_chapter_number AS chapterNumber,
+    ifnull(MAX(ifnull(CAST(history.read_at AS INTEGER), 0)), 0) AS readAt,
+    history.read_duration AS readDuration,
+    chapter.user_read AS chapterRead,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.state_is_novel AS isNovel
 FROM history
-JOIN chapters ON chapters._id = history.chapter_id
-JOIN mangas ON mangas._id = chapters.manga_id
-WHERE history.last_read > 0
-AND lower(mangas.title) LIKE ('%' || :query || '%')
-GROUP BY mangas._id
+JOIN chapter
+ON chapter.id = history.chapter_id
+JOIN manga
+ON manga.id = history.manga_id
+WHERE history.read_at > 0
+AND lower(manga.remote_title) LIKE ('%' || :query || '%')
+GROUP BY manga.id
 ORDER BY readAt DESC
 LIMIT :limit;
 
--- Direct JOIN query for latest history entry
 getLatestHistory:
 SELECT
-    history._id AS id,
-    mangas._id AS mangaId,
-    chapters._id AS chapterId,
-    mangas.title,
-    mangas.thumbnail_url AS thumbnailUrl,
-    mangas.source,
-    mangas.favorite_at IS NOT NULL AS favorite,
-    mangas.cover_last_modified,
-    chapters.chapter_number AS chapterNumber,
-    ifnull(CAST(history.last_read AS INTEGER), 0) AS readAt,
-    history.time_read AS readDuration,
-    chapters.read AS chapterRead,
-    chapters.last_page_read AS lastPageRead,
-    mangas.is_novel AS isNovel
+    history.id AS id,
+    manga.id AS mangaId,
+    chapter.id AS chapterId,
+    manga.remote_title AS title,
+    manga.remote_cover AS thumbnailUrl,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_chapter_number AS chapterNumber,
+    ifnull(CAST(history.read_at AS INTEGER), 0) AS readAt,
+    history.read_duration AS readDuration,
+    chapter.user_read AS chapterRead,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.state_is_novel AS isNovel
 FROM history
-JOIN chapters ON chapters._id = history.chapter_id
-JOIN mangas ON mangas._id = chapters.manga_id
-WHERE history.last_read > 0
-ORDER BY history.last_read DESC
+JOIN chapter
+ON chapter.id = history.chapter_id
+JOIN manga
+ON manga.id = history.manga_id
+WHERE history.read_at > 0
+ORDER BY history.read_at DESC
 LIMIT 1;
 
 getHistoryByMangaId:
-SELECT
-H._id,
-H.chapter_id,
-H.last_read,
-H.time_read
-FROM history H
-JOIN chapters C
-ON H.chapter_id = C._id
-WHERE C.manga_id = :mangaId AND C._id = H.chapter_id;
-
-getHistoryByChapterUrlAndMangaId:
-SELECT
-H._id,
-H.chapter_id,
-H.last_read,
-H.time_read
-FROM history H
-JOIN chapters C
-ON H.chapter_id = C._id
-WHERE C.url = :chapterUrl AND C.manga_id = :mangaId AND C._id = H.chapter_id
-LIMIT 1;
+SELECT id, chapter_id, read_at, read_duration
+FROM history
+WHERE manga_id = :mangaId;
 
 resetHistoryById:
 UPDATE history
-SET last_read = 0
-WHERE _id = :historyId;
+SET read_at = 0
+WHERE id = :id;
 
 resetHistoryByMangaId:
 UPDATE history
-SET last_read = 0
-WHERE _id IN (
-    SELECT H._id
-    FROM mangas M
-    INNER JOIN chapters C
-    ON M._id = C.manga_id
-    INNER JOIN history H
-    ON C._id = H.chapter_id
-    WHERE M._id = :mangaId
-);
+SET read_at = 0
+WHERE manga_id = :mangaId;
 
 removeAllHistory:
 DELETE FROM history;
 
 removeResettedHistory:
 DELETE FROM history
-WHERE last_read = 0;
+WHERE read_at = 0;
 
 upsert:
-INSERT INTO history(chapter_id, last_read, time_read)
-VALUES (:chapterId, :readAt, :time_read)
-ON CONFLICT(chapter_id)
-DO UPDATE
-SET
-    last_read = :readAt,
-    time_read = time_read + :time_read
-WHERE chapter_id = :chapterId;
+INSERT INTO history(manga_id, chapter_id, read_at, read_duration)
+SELECT manga_id, id, :readAt, :readDuration
+FROM chapter
+WHERE id = :chapterId
+ON CONFLICT(chapter_id) DO UPDATE SET
+    read_at = excluded.read_at,
+    read_duration = read_duration + excluded.read_duration;
 
--- Accumulate read duration without moving last_read on an existing row. Used by novel readers,
+-- Accumulate read duration without moving read_at on an existing row. Used by novel readers,
 -- where the visible-chapter entry stamp owns recency; a leaving/pause flush that re-stamped
--- last_read=now could outrank the chapter actually being read (e.g. after a hard kill).
+-- read_at=now could outrank the chapter actually being read (e.g. after a hard kill).
 upsertTimeRead:
-INSERT INTO history(chapter_id, last_read, time_read)
-VALUES (:chapterId, :readAt, :time_read)
-ON CONFLICT(chapter_id)
-DO UPDATE
-SET time_read = time_read + :time_read
-WHERE chapter_id = :chapterId;
+INSERT INTO history(manga_id, chapter_id, read_at, read_duration)
+SELECT manga_id, id, :readAt, :readDuration
+FROM chapter
+WHERE id = :chapterId
+ON CONFLICT(chapter_id) DO UPDATE SET
+    read_duration = read_duration + excluded.read_duration;
 
 getReadDuration:
-SELECT coalesce(sum(time_read), 0)
+SELECT coalesce(sum(read_duration), 0)
 FROM history;
-
-countDistinctManga:
-SELECT COUNT(DISTINCT C.manga_id)
-FROM history H
-JOIN chapters C ON H.chapter_id = C._id;

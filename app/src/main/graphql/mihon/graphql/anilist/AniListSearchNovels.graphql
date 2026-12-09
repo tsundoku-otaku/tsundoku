@@ -1,0 +1,13 @@
+query AniListSearchNovels(
+  $search: String!,
+) {
+  Page (perPage: 50) {
+    media(
+      search: $search,
+      type: MANGA,
+      format_in: [NOVEL],
+    ) {
+      ...MangaFragment
+    }
+  }
+}

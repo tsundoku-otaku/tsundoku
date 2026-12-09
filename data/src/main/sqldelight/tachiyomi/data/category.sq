@@ -1,0 +1,103 @@
+CREATE TABLE category(
+    id INTEGER NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    `order` INTEGER NOT NULL UNIQUE,
+    flags INTEGER NOT NULL,
+    content_type INTEGER NOT NULL DEFAULT 0
+);
+
+-- Insert system category
+INSERT OR IGNORE INTO category(id, name, `order`, flags) VALUES (0, "", -1, 0);
+-- Disallow deletion of default category
+CREATE TRIGGER IF NOT EXISTS system_category_delete_trigger BEFORE DELETE
+ON category
+BEGIN SELECT CASE
+    WHEN old.id <= 0 THEN
+        RAISE(ABORT, "System category can't be deleted")
+    END;
+END;
+
+getCategory:
+SELECT id, name, `order`, flags, content_type
+FROM category
+WHERE id = :id;
+
+getCategories:
+SELECT id, name, `order`, flags, content_type
+FROM category
+ORDER BY `order`;
+
+getCategoriesByMangaId:
+SELECT C.id, C.name, C.`order`, C.flags, C.content_type
+FROM category C
+JOIN manga_category MC
+ON C.id = MC.category_id
+WHERE MC.manga_id = :mangaId
+ORDER BY C.`order`;
+
+insert:
+-- The position is taken inside the insert, so two categories created at once cannot claim the same one
+INSERT INTO category(name, `order`, flags, content_type)
+SELECT :name, coalesce(max(`order`), -1) + 1, :flags, :contentType
+FROM category;
+
+delete:
+DELETE FROM category
+WHERE id = :id;
+
+updateName:
+UPDATE category
+SET name = :name
+WHERE id = :id;
+
+getUserCategoryIds:
+SELECT id
+FROM category
+WHERE id > 0
+ORDER BY `order`;
+
+updateOrder:
+UPDATE category
+SET `order` = :order
+WHERE id = :id;
+
+updateFlags:
+UPDATE category
+SET flags = :flags
+WHERE id = :id;
+
+updateAllFlags:
+UPDATE category
+SET flags = :flags;
+
+getCategoriesByMangaIds:
+SELECT MC.manga_id, C.id, C.name, C.`order`, C.flags, C.content_type
+FROM category C
+JOIN manga_category MC
+ON C.id = MC.category_id
+WHERE MC.manga_id IN :mangaIds
+ORDER BY MC.manga_id, C.`order`;
+
+getCategoriesByContentType:
+SELECT id, name, `order`, flags, content_type
+FROM category
+WHERE content_type = :contentType OR content_type = 0
+ORDER BY `order`;
+
+updateContentType:
+UPDATE category
+SET content_type = :contentType
+WHERE id = :id;
+
+getMangaIdsNotMatchingType:
+SELECT MC.manga_id
+FROM manga_category MC
+JOIN manga M
+ON M.id = MC.manga_id
+WHERE MC.category_id = :categoryId
+AND M.state_is_novel != :isNovel;
+
+deleteMangaNotMatchingType:
+DELETE FROM manga_category
+WHERE category_id = :categoryId
+AND manga_id IN (SELECT id FROM manga WHERE state_is_novel != :isNovel);

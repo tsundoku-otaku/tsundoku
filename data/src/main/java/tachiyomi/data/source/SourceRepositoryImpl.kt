@@ -53,7 +53,7 @@ class SourceRepositoryImpl(
         return combine(
             // Triggers cause multiple table writes per operation, so debounce
             // collapses them into a single query execution after the burst.
-            database.mangasQueries.getSourceIdWithFavoriteCount().subscribeToDebouncedList(2.seconds),
+            database.mangaQueries.getSourceIdWithFavoriteCount().subscribeToDebouncedList(2.seconds),
             sourceManager.sources,
         ) { sourceIdWithFavoriteCount, _ -> sourceIdWithFavoriteCount }
             .map {
@@ -78,7 +78,7 @@ class SourceRepositoryImpl(
 
     override fun getSourcesWithNonLibraryManga(): Flow<List<SourceWithCount>> {
         val sourceIdWithNonLibraryManga =
-            database.mangasQueries.getSourceIdsWithNonLibraryManga().subscribeToDebouncedList(2.seconds)
+            database.mangaQueries.getSourceIdsWithNonLibraryManga().subscribeToDebouncedList(2.seconds)
         return sourceIdWithNonLibraryManga.map { sourceId ->
             sourceId.map { (sourceId, count) ->
                 val source = sourceManager.getOrStub(sourceId)

@@ -1634,7 +1634,9 @@ class MangaViewModel(
      */
     fun updateUrl(url: String) {
         viewModelScope.launchIO {
-            updateManga.awaitUpdateUrl(mangaId, url)
+            if (!updateManga.awaitUpdateUrl(mangaId, url)) {
+                snackbarHostState.showSnackbar(context.stringResource(MR.strings.internal_error))
+            }
         }
     }
 

@@ -19,21 +19,25 @@ class StubSourceRepositoryImpl(
 ) : StubSourceRepository {
 
     override fun subscribeAll(): Flow<List<StubSource>> {
-        return database.sourcesQueries.findAll(::mapStubSource).subscribeToList()
+        return database.sourceQueries
+            .findAll(::mapStubSource)
+            .subscribeToList()
     }
 
     override suspend fun getStubSource(id: Long): StubSource? {
-        return database.sourcesQueries.findOne(id, ::mapStubSource).awaitAsOneOrNull()
+        return database.sourceQueries
+            .findOne(id, ::mapStubSource)
+            .awaitAsOneOrNull()
     }
 
     override suspend fun upsertStubSource(id: Long, lang: String, name: String, isNovel: Boolean, isJs: Boolean) {
-        database.sourcesQueries.upsert(id, lang, name, isNovel, isJs)
+        database.sourceQueries.upsert(id = id, name = name, language = lang, isNovel = isNovel, isJs = isJs)
     }
 
     private fun mapStubSource(
         id: Long,
-        lang: String,
         name: String,
+        lang: String,
         isNovel: Boolean,
         isJs: Boolean,
     ): StubSource = StubSource(

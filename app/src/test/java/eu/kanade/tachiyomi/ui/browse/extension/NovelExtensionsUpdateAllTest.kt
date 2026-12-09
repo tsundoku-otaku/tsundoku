@@ -84,7 +84,7 @@ class NovelExtensionsUpdateAllTest {
         ),
     )
 
-    private fun untrusted(): Extension.NotLoaded = Extension.NotLoaded(
+    private fun untrusted(hasUpdate: Boolean = false): Extension.NotLoaded = Extension.NotLoaded(
         name = "Untrusted Novel",
         pkgName = "eu.kanade.tachiyomi.extension.en.untrusted",
         versionName = "1.0.0",
@@ -94,6 +94,7 @@ class NovelExtensionsUpdateAllTest {
         signatures = emptyList(),
         contentWarning = ContentWarning.SAFE,
         isNovel = true,
+        hasUpdate = hasUpdate,
         reason = Extension.NotLoaded.Reason.Untrusted("abc"),
     )
 
@@ -121,6 +122,13 @@ class NovelExtensionsUpdateAllTest {
 
         assertEquals(2, plan.jsPluginUpdates.size)
         assertTrue(plan.apkUpdates.isEmpty())
+    }
+
+    @Test
+    fun `update all plan includes extensions that failed to load`() {
+        val plan = listOf(untrusted(hasUpdate = true)).toUpdateAllPlan()
+
+        assertEquals(listOf("Untrusted Novel"), plan.apkUpdates.map { it.name })
     }
 
     @Test

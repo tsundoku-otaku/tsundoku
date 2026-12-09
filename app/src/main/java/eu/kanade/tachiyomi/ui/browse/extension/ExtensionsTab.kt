@@ -91,7 +91,7 @@ fun extensionsTab(
                 onOpenExtension = { if (it is Extension.Loaded) navigator.push(ExtensionDetailsScreen(it.pkgName)) },
                 onTrustExtension = { extensionsViewModel.trustExtension(it) },
                 onUninstallExtension = { if (it is Extension.Installed) extensionsViewModel.uninstallExtension(it) },
-                onUpdateExtension = { if (it is Extension.Loaded) extensionsViewModel.updateExtension(it) },
+                onUpdateExtension = { if (it is Extension.Installed) extensionsViewModel.updateExtension(it) },
                 onRefresh = extensionsViewModel::findAvailableExtensions,
             )
 

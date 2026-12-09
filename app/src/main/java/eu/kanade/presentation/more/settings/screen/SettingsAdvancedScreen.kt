@@ -925,8 +925,8 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     appendLine("Avg manga description: %.1f bytes".format(avgDescBytes))
 
                                     // Size estimation breakdown
-                                    val chapterCount = tableCounts["chapters"] ?: 0L
-                                    val mangaCount = tableCounts["mangas"] ?: 0L
+                                    val chapterCount = tableCounts["chapter"] ?: 0L
+                                    val mangaCount = tableCounts["manga"] ?: 0L
                                     if (chapterCount > 0) {
                                         appendLine()
                                         appendLine("--- Estimated Breakdown ---")

@@ -108,7 +108,7 @@ fun novelExtensionsTab(
                 onUninstallExtension = { extensionsViewModel.uninstallExtension(it) },
                 onUpdateExtension = {
                     when (it) {
-                        is Extension.Loaded -> extensionsViewModel.updateExtension(it)
+                        is Extension.Installed -> extensionsViewModel.updateExtension(it)
                         is Extension.JsPlugin -> extensionsViewModel.installJsPlugin(it)
                         else -> {}
                     }
