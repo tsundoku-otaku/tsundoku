@@ -268,8 +268,8 @@ class ComickApi(
     fun verifyOAuthState(state: String): Boolean = state == oauthStateParam
 
     companion object {
-        private const val CLIENT_ID = "SGrUojDvbgqfhSCQbwfCjUPIccYMJdBH"
-        private const val REDIRECT_URI = "app.mihon://comick-auth"
+        private const val CLIENT_ID = "IEXmWwqSqHKDgRzAyfMPRcvEaNzqAFDV"
+        private const val REDIRECT_URI = "app.tsundoku:/comick-auth"
 
         private const val LIBRARY_WRITE_SCOPE = "library:write"
         private const val SCOPES = "library:read $LIBRARY_WRITE_SCOPE offline_access"
