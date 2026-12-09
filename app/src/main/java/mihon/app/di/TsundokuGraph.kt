@@ -42,7 +42,6 @@ import mihon.domain.extension.interactor.AddExtensionStore
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.interactor.RemoveExtensionStore
 import mihon.domain.extension.interactor.UpdateExtensionStores
-import mihon.domain.extension.repository.ExtensionStoreRepository
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.domain.source.interactor.UpdateMangaFromRemote
 import tachiyomi.core.common.preference.PreferenceStore
@@ -112,7 +111,6 @@ interface TsundokuGraph {
     val deleteCategory: DeleteCategory
     val deleteSourcePinGroup: DeleteSourcePinGroup
     val downloadProvider: DownloadProvider
-    val extensionStoreRepository: ExtensionStoreRepository
     val fetchInterval: FetchInterval
     val filterChaptersForDownload: FilterChaptersForDownload
     val findDuplicateNovels: FindDuplicateNovels

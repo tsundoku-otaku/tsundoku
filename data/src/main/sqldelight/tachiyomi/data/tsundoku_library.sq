@@ -4,96 +4,96 @@ CREATE TABLE tsundoku_aggregate_suspension(
 );
 
 CREATE TRIGGER manga_agg_chapter_insert
-AFTER INSERT ON chapters
-WHEN (SELECT favorite_at FROM mangas WHERE _id = new.manga_id) IS NOT NULL
+AFTER INSERT ON chapter
+WHEN (SELECT user_favorite_at FROM manga WHERE id = new.manga_id) IS NOT NULL
 AND NOT EXISTS (
-    SELECT 1 FROM excluded_scanlators
-    WHERE manga_id = new.manga_id AND scanlator = new.scanlator
+    SELECT 1 FROM excluded_scanlator
+    WHERE manga_id = new.manga_id AND scanlator = new.remote_scanlator
 )
 BEGIN
-    UPDATE mangas SET
-        total_count = total_count + 1,
-        read_count = read_count + new.read,
-        bookmark_count = bookmark_count + new.bookmark,
-        latest_upload = max(latest_upload, new.date_upload),
-        chapter_fetched_at = max(chapter_fetched_at, new.date_fetch)
-    WHERE _id = new.manga_id;
+    UPDATE manga SET
+        state_total_count = state_total_count + 1,
+        state_read_count = state_read_count + new.user_read,
+        state_bookmark_count = state_bookmark_count + new.user_bookmark,
+        state_latest_upload = max(state_latest_upload, new.remote_date_upload),
+        state_chapter_fetched_at = max(state_chapter_fetched_at, new.state_date_fetch)
+    WHERE id = new.manga_id;
 END;
 
 CREATE TRIGGER manga_agg_chapter_update
-AFTER UPDATE OF read, bookmark ON chapters
-WHEN (SELECT favorite_at FROM mangas WHERE _id = new.manga_id) IS NOT NULL
+AFTER UPDATE OF user_read, user_bookmark ON chapter
+WHEN (SELECT user_favorite_at FROM manga WHERE id = new.manga_id) IS NOT NULL
 AND NOT EXISTS (
-    SELECT 1 FROM excluded_scanlators
-    WHERE manga_id = new.manga_id AND scanlator = new.scanlator
+    SELECT 1 FROM excluded_scanlator
+    WHERE manga_id = new.manga_id AND scanlator = new.remote_scanlator
 )
 BEGIN
-    UPDATE mangas SET
-        read_count = read_count + (new.read - old.read),
-        bookmark_count = bookmark_count + (new.bookmark - old.bookmark)
-    WHERE _id = new.manga_id;
+    UPDATE manga SET
+        state_read_count = state_read_count + (new.user_read - old.user_read),
+        state_bookmark_count = state_bookmark_count + (new.user_bookmark - old.user_bookmark)
+    WHERE id = new.manga_id;
 END;
 
 CREATE TRIGGER manga_agg_chapter_delete
-AFTER DELETE ON chapters
-WHEN (SELECT favorite_at FROM mangas WHERE _id = old.manga_id) IS NOT NULL
+AFTER DELETE ON chapter
+WHEN (SELECT user_favorite_at FROM manga WHERE id = old.manga_id) IS NOT NULL
 AND NOT EXISTS (SELECT 1 FROM tsundoku_aggregate_suspension WHERE manga_id = old.manga_id)
 BEGIN
-    UPDATE mangas SET
-        total_count = coalesce((
-            SELECT count(*) FROM chapters
-            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
-                AND chapters.scanlator = excluded_scanlators.scanlator
-            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+    UPDATE manga SET
+        state_total_count = coalesce((
+            SELECT count(*) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
         ), 0),
-        read_count = coalesce((
-            SELECT sum(read) FROM chapters
-            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
-                AND chapters.scanlator = excluded_scanlators.scanlator
-            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        state_read_count = coalesce((
+            SELECT sum(user_read) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
         ), 0),
-        bookmark_count = coalesce((
-            SELECT sum(bookmark) FROM chapters
-            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
-                AND chapters.scanlator = excluded_scanlators.scanlator
-            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        state_bookmark_count = coalesce((
+            SELECT sum(user_bookmark) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
         ), 0),
-        latest_upload = coalesce((
-            SELECT max(date_upload) FROM chapters
-            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
-                AND chapters.scanlator = excluded_scanlators.scanlator
-            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        state_latest_upload = coalesce((
+            SELECT max(remote_date_upload) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
         ), 0),
-        chapter_fetched_at = coalesce((
-            SELECT max(date_fetch) FROM chapters
-            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
-                AND chapters.scanlator = excluded_scanlators.scanlator
-            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        state_chapter_fetched_at = coalesce((
+            SELECT max(state_date_fetch) FROM chapter
+            LEFT JOIN excluded_scanlator ON chapter.manga_id = excluded_scanlator.manga_id
+                AND chapter.remote_scanlator = excluded_scanlator.scanlator
+            WHERE chapter.manga_id = old.manga_id AND excluded_scanlator.scanlator IS NULL
         ), 0)
-    WHERE _id = old.manga_id;
+    WHERE id = old.manga_id;
 END;
 
 CREATE TRIGGER manga_agg_history_upsert
 AFTER INSERT ON history
 BEGIN
-    UPDATE mangas SET
-        last_read = max(last_read, ifnull(CAST(new.last_read AS INTEGER), 0))
-    WHERE _id = (SELECT manga_id FROM chapters WHERE _id = new.chapter_id)
-    AND favorite_at IS NOT NULL;
+    UPDATE manga SET
+        state_last_read = max(state_last_read, ifnull(CAST(new.read_at AS INTEGER), 0))
+    WHERE id = new.manga_id
+    AND user_favorite_at IS NOT NULL;
 END;
 
 CREATE TRIGGER manga_agg_history_update
-AFTER UPDATE OF last_read ON history
+AFTER UPDATE OF read_at ON history
 BEGIN
-    UPDATE mangas SET
-        last_read = max(last_read, ifnull(CAST(new.last_read AS INTEGER), 0))
-    WHERE _id = (SELECT manga_id FROM chapters WHERE _id = new.chapter_id)
-    AND favorite_at IS NOT NULL;
+    UPDATE manga SET
+        state_last_read = max(state_last_read, ifnull(CAST(new.read_at AS INTEGER), 0))
+    WHERE id = new.manga_id
+    AND user_favorite_at IS NOT NULL;
 END;
 
 suspendAggregates:
 INSERT OR IGNORE INTO tsundoku_aggregate_suspension(manga_id)
-SELECT _id FROM mangas WHERE _id IN :mangaIds;
+SELECT id FROM manga WHERE id IN :mangaIds;
 
 resumeAggregates:
 DELETE FROM tsundoku_aggregate_suspension WHERE manga_id IN :mangaIds;

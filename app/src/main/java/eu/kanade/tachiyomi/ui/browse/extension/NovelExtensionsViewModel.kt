@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import logcat.LogPriority
 import mihon.domain.extension.model.ContentWarning
@@ -298,7 +299,7 @@ class NovelExtensionsViewModel(
         }
     }
 
-    fun updateExtension(extension: Extension.Loaded) {
+    fun updateExtension(extension: Extension.Installed) {
         viewModelScope.launchIO {
             extensionManager.updateExtension(extension).collectToInstallUpdate(extension)
         }
@@ -334,6 +335,7 @@ class NovelExtensionsViewModel(
     private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: Extension) =
         this
             .onEach { installStep -> addDownloadState(extension, installStep) }
+            .takeWhile { installStep -> installStep != InstallStep.Installed }
             .onCompletion { removeDownloadState(extension) }
             .collect()
 
@@ -358,14 +360,14 @@ class NovelExtensionsViewModel(
 
 /**
  * What "Update all" acts on: installed extensions (APK-based or JS plugin) with an available
- * update, split by install path. Available and not loaded entries are never included.
+ * update, split by install path.
  */
 internal data class UpdateAllPlan(
-    val apkUpdates: List<Extension.Loaded>,
+    val apkUpdates: List<Extension.Installed>,
     val jsPluginUpdates: List<Extension.JsPlugin>,
 )
 
 internal fun List<Extension>.toUpdateAllPlan() = UpdateAllPlan(
-    apkUpdates = filterIsInstance<Extension.Loaded>().filter { it.hasUpdate },
+    apkUpdates = filterIsInstance<Extension.Installed>().filter { it.hasUpdate },
     jsPluginUpdates = filterIsInstance<Extension.JsPlugin>().filter { it.isInstalled && it.hasUpdate },
 )

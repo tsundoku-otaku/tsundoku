@@ -22,29 +22,39 @@ class TrackRepositoryImpl(
 ) : TrackRepository {
 
     override suspend fun getTrackById(id: Long): Track? {
-        return database.manga_syncQueries.getTrackById(id, TrackMapper::mapTrack).awaitAsOneOrNull()
+        return database.manga_trackQueries
+            .getTrackById(id, TrackMapper::mapTrack)
+            .awaitAsOneOrNull()
     }
 
     override suspend fun getTracksByMangaId(mangaId: Long): List<Track> {
-        return database.manga_syncQueries.getTracksByMangaId(mangaId, TrackMapper::mapTrack).awaitAsList()
+        return database.manga_trackQueries
+            .getTracksByMangaId(mangaId, TrackMapper::mapTrack)
+            .awaitAsList()
     }
 
     override suspend fun getAllTracks(): List<Track> {
-        return database.manga_syncQueries.getTracks(TrackMapper::mapTrack).awaitAsList()
+        return database.manga_trackQueries
+            .getTracks(TrackMapper::mapTrack)
+            .awaitAsList()
     }
 
     override fun getTracksAsFlow(): Flow<List<Track>> {
-        return database.manga_syncQueries.getTracks(TrackMapper::mapTrack).subscribeToDebouncedList(1.seconds)
+        return database.manga_trackQueries
+            .getTracks(TrackMapper::mapTrack)
+            .subscribeToDebouncedList(1.seconds)
     }
 
     override fun getTracksByMangaIdAsFlow(mangaId: Long): Flow<List<Track>> {
-        return database.manga_syncQueries.getTracksByMangaId(mangaId, TrackMapper::mapTrack).subscribeToList()
+        return database.manga_trackQueries
+            .getTracksByMangaId(mangaId, TrackMapper::mapTrack)
+            .subscribeToList()
     }
 
     override suspend fun delete(mangaId: Long, trackerId: Long) {
-        database.manga_syncQueries.delete(
+        database.manga_trackQueries.delete(
             mangaId = mangaId,
-            syncId = trackerId,
+            trackerId = trackerId,
         )
     }
 
@@ -59,9 +69,9 @@ class TrackRepositoryImpl(
     private suspend fun upsertValues(vararg tracks: Track) {
         database.transaction {
             tracks.forEach { mangaTrack ->
-                database.manga_syncQueries.upsert(
+                database.manga_trackQueries.upsert(
                     mangaId = mangaTrack.mangaId,
-                    syncId = mangaTrack.trackerId,
+                    trackerId = mangaTrack.trackerId,
                     remoteId = mangaTrack.remoteId,
                     libraryId = mangaTrack.libraryId,
                     title = mangaTrack.title,

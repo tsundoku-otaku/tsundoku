@@ -13,11 +13,10 @@ import tachiyomi.domain.manga.repository.MangaRepository
 enum class DuplicateMatchMode {
     EXACT, // Exact title match (case-insensitive, trimmed)
     CONTAINS, // One title contains another
-    URL, // Same URL within the same extension/source
 }
 
 enum class BlankTitleFilter {
-    EXCLUDE, // Default; avoids one giant false-duplicate group of every blank title/URL
+    EXCLUDE, // Default; avoids one giant false-duplicate group of every blank title
     INCLUDE,
 }
 
@@ -124,14 +123,6 @@ class FindDuplicateNovels(
     }
 
     /**
-     * Find duplicates by URL within the same extension.
-     * Returns groups where multiple manga have the same URL from the same source.
-     */
-    suspend fun findUrlDuplicates(includeBlank: Boolean = false): List<DuplicateGroup> {
-        return mangaRepository.findDuplicatesByUrl(includeBlank)
-    }
-
-    /**
      * Materialize the given manga ids and group them by normalized title, keeping single entries.
      * The caller resolves the id set (e.g. category-filtered) so only the needed rows are loaded.
      */
@@ -190,21 +181,6 @@ class FindDuplicateNovels(
         return result
     }
 
-    /**
-     * Turns [DuplicateGroup]s into a key->ids map. URL-mode groups are keyed by URL alone (the
-     * SQL groups by url+source), so two different-source groups can share a normalizedTitle;
-     * disambiguate rather than letting `.associate` silently drop one group's ids.
-     */
-    private fun groupsToMap(groups: List<DuplicateGroup>): Map<String, List<Long>> {
-        val result = LinkedHashMap<String, List<Long>>()
-        groups.forEach { group ->
-            val baseKey = group.normalizedTitle
-            val key = if (result.containsKey(baseKey)) "$baseKey#${group.ids.first()}" else baseKey
-            result[key] = group.ids
-        }
-        return result
-    }
-
     private fun groupContainsPairs(pairs: List<DuplicatePair>): Map<String, List<Long>> {
         val groups = mutableMapOf<String, MutableSet<Long>>()
         pairs.forEach { pair ->
@@ -231,8 +207,7 @@ class FindDuplicateNovels(
         val includeBlank = blankTitleFilter != BlankTitleFilter.EXCLUDE
 
         val rawGroups = when (mode) {
-            DuplicateMatchMode.EXACT -> groupsToMap(findExact(includeBlank))
-            DuplicateMatchMode.URL -> groupsToMap(findUrlDuplicates(includeBlank))
+            DuplicateMatchMode.EXACT -> findExact(includeBlank).associate { it.normalizedTitle to it.ids }
             DuplicateMatchMode.CONTAINS -> groupContainsPairs(findContains())
         }.filterValues { it.size > 1 }
 

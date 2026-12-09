@@ -43,51 +43,50 @@ class LibraryPageSqlTest {
         db.createStatement().use { st ->
             st.executeUpdate(
                 """
-                CREATE TABLE mangas(
-                    _id INTEGER NOT NULL PRIMARY KEY,
-                    source INTEGER NOT NULL,
-                    url TEXT NOT NULL,
-                    genre TEXT,
-                    title TEXT NOT NULL,
-                    alternative_titles TEXT,
-                    status INTEGER NOT NULL,
-                    thumbnail_url TEXT,
-                    favorite_at INTEGER,
-                    last_update INTEGER,
-                    next_update INTEGER,
-                    cover_last_modified INTEGER NOT NULL DEFAULT 0,
-                    calculate_interval INTEGER NOT NULL DEFAULT 0,
-                    is_novel INTEGER NOT NULL DEFAULT 0,
-                    total_count INTEGER NOT NULL DEFAULT 0,
-                    read_count INTEGER NOT NULL DEFAULT 0,
-                    latest_upload INTEGER NOT NULL DEFAULT 0,
-                    chapter_fetched_at INTEGER NOT NULL DEFAULT 0,
-                    last_read INTEGER NOT NULL DEFAULT 0,
-                    bookmark_count INTEGER NOT NULL DEFAULT 0
+                CREATE TABLE manga(
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    source_id INTEGER NOT NULL,
+                    remote_url TEXT NOT NULL,
+                    remote_genre TEXT,
+                    remote_title TEXT NOT NULL,
+                    remote_alternative_titles TEXT,
+                    remote_status INTEGER NOT NULL,
+                    remote_cover TEXT,
+                    user_favorite_at INTEGER,
+                    state_chapter_last_update INTEGER,
+                    state_chapter_next_update INTEGER,
+                    state_cover_last_modified INTEGER NOT NULL DEFAULT 0,
+                    state_chapter_fetch_interval INTEGER NOT NULL DEFAULT 0,
+                    state_is_novel INTEGER NOT NULL DEFAULT 0,
+                    state_total_count INTEGER NOT NULL DEFAULT 0,
+                    state_read_count INTEGER NOT NULL DEFAULT 0,
+                    state_latest_upload INTEGER NOT NULL DEFAULT 0,
+                    state_chapter_fetched_at INTEGER NOT NULL DEFAULT 0,
+                    state_last_read INTEGER NOT NULL DEFAULT 0,
+                    state_bookmark_count INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(source_id, remote_url)
                 )
                 """.trimIndent(),
             )
             st.executeUpdate(
                 """
-                CREATE TABLE mangas_categories(
-                    _id INTEGER NOT NULL PRIMARY KEY,
+                CREATE TABLE manga_category(
                     manga_id INTEGER NOT NULL,
-                    category_id INTEGER NOT NULL
+                    category_id INTEGER NOT NULL,
+                    UNIQUE(manga_id, category_id)
                 )
                 """.trimIndent(),
             )
             // Same alternatives the real schema gives the planner.
             st.executeUpdate(
-                "CREATE INDEX library_favorite_at_index ON mangas(favorite_at) WHERE favorite_at IS NOT NULL",
+                "CREATE INDEX manga_user_favorite_at_index ON manga(user_favorite_at) " +
+                    "WHERE user_favorite_at IS NOT NULL",
             )
             st.executeUpdate(
-                "CREATE INDEX idx_mangas_library_is_novel ON mangas(is_novel) WHERE favorite_at IS NOT NULL",
+                "CREATE INDEX manga_library_is_novel_index ON manga(state_is_novel) " +
+                    "WHERE user_favorite_at IS NOT NULL",
             )
-            st.executeUpdate("CREATE INDEX idx_mangas_source ON mangas(source)")
-            st.executeUpdate(
-                "CREATE INDEX mangas_categories_manga_category_index ON mangas_categories(manga_id, category_id)",
-            )
-            st.executeUpdate("CREATE INDEX idx_mangas_categories_category_id ON mangas_categories(category_id)")
+            st.executeUpdate("CREATE INDEX manga_category_category_id_index ON manga_category(category_id)")
             LibraryPageSql.createIndexStatements().forEach(st::executeUpdate)
         }
     }
@@ -100,8 +99,8 @@ class LibraryPageSqlTest {
     private fun insert(rows: List<Row>) {
         db.prepareStatement(
             """
-            INSERT INTO mangas(_id, source, url, genre, title, status, favorite_at, last_update,
-                is_novel, total_count, read_count, last_read)
+            INSERT INTO manga(id, source_id, remote_url, remote_genre, remote_title, remote_status, user_favorite_at,
+                state_chapter_last_update, state_is_novel, state_total_count, state_read_count, state_last_read)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
         ).use { st ->
@@ -122,7 +121,7 @@ class LibraryPageSqlTest {
             }
             st.executeBatch()
         }
-        db.prepareStatement("INSERT INTO mangas_categories(manga_id, category_id) VALUES (?, ?)").use { st ->
+        db.prepareStatement("INSERT INTO manga_category(manga_id, category_id) VALUES (?, ?)").use { st ->
             for (row in rows) {
                 for (category in row.categories) {
                     st.setLong(1, row.id)
@@ -243,7 +242,7 @@ class LibraryPageSqlTest {
 
         ids(lookup) shouldContainExactly walked
         walked.size shouldBe 10
-        plan(lookup) shouldContain "mangas_categories"
+        plan(lookup) shouldContain "manga_category"
         single(LibraryPageSql.count(8L, false, spec)) shouldBe 10L
         single(LibraryPageSql.count(8L, false, spec, smallCategory = true)) shouldBe 10L
         single(LibraryPageSql.count(0L, false, spec)) shouldBe 2_990L
@@ -388,7 +387,7 @@ class LibraryPageSqlTest {
 
         // Different definitions must stay different, or a stale index would pass as current.
         LibraryPageSql.normalizeDdl(expected) shouldNotBe
-            LibraryPageSql.normalizeDdl(expected.replace("WHERE favorite_at IS NOT NULL", "WHERE favorite_at IS NULL"))
+            LibraryPageSql.normalizeDdl(expected.replace("user_favorite_at IS NOT NULL", "user_favorite_at IS NULL"))
         LibraryPageSql.createIndexStatements().map(LibraryPageSql::normalizeDdl).distinct().size shouldBe
             LibraryPageSql.createIndexStatements().size
         LibraryPageSql.normalizeDdl(expected) shouldBe
@@ -527,7 +526,7 @@ class LibraryPageSqlTest {
             ids(LibraryPageSql.ids(category, false, spec, limit = -1)) shouldContainExactly pages
             ids(bySource) shouldContainExactly pages
             ids(LibraryPageSql.ids(category, false, spec, limit = 7)) shouldContainExactly pages.take(7)
-            plan(bySource) shouldContain "idx_mangas_source"
+            plan(bySource) shouldContain "sqlite_autoindex_manga_1"
             single(LibraryPageSql.count(category, false, spec, bySource = true)) shouldBe pages.size.toLong()
         }
     }

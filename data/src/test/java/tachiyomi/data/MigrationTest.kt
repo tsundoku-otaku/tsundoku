@@ -54,16 +54,73 @@ class MigrationTest {
 
         db.rows("PRAGMA foreign_key_check").shouldBeEmpty()
         db.rows("PRAGMA integrity_check") shouldContainExactly listOf("ok")
-        db.rows("SELECT _id, favorite_at FROM mangas ORDER BY _id") shouldContainExactly
+        db.rows("SELECT id, user_favorite_at FROM manga ORDER BY id") shouldContainExactly
             listOf("1|1111", "2|0", "3|null", "4|4444", "5|5555")
-        db.rows("SELECT alternative_titles, is_novel, chapter_flags FROM mangas WHERE _id = 1") shouldContainExactly
+        db.rows(
+            "SELECT remote_alternative_titles, state_is_novel, user_chapter_flags FROM manga WHERE id = 1",
+        ) shouldContainExactly
             listOf("First\u001fSecond, with comma|1|${0x00200000}")
-        db.rows("SELECT url FROM mangas WHERE _id IN (4, 5) ORDER BY _id") shouldContainExactly listOf("/d", "/d/")
-        db.rows("SELECT name, content_type FROM categories WHERE _id > 0 ORDER BY _id") shouldContainExactly
-            listOf("Reading|1", "Reading|2")
-        db.rows("SELECT sync_id, score FROM manga_sync ORDER BY sync_id") shouldContainExactly
+        db.rows("SELECT remote_url FROM manga WHERE id IN (4, 5) ORDER BY id") shouldContainExactly
+            listOf("/d", "/d/")
+        db.rows("SELECT name, `order`, content_type FROM category ORDER BY id") shouldContainExactly
+            listOf("|-1|0", "Reading|0|1", "Reading|1|2")
+        db.rows("SELECT tracker_id, score FROM manga_track ORDER BY tracker_id") shouldContainExactly
             listOf("3|15.0", "100|7.5")
-        db.rows("SELECT is_novel, is_js FROM sources ORDER BY _id") shouldContainExactly listOf("0|0", "1|1", "1|0")
+        db.rows("SELECT is_novel, is_js FROM source ORDER BY id") shouldContainExactly listOf("0|0", "1|1", "1|0")
+    }
+
+    @Test
+    fun `duplicate entries and chapters merge into the library copy`() {
+        seed()
+        manga(id = 20, url = "/dup", favorite = 0, added = 0, novel = 1, alt = "Other")
+        manga(id = 21, url = "/dup", favorite = 1, added = 0)
+        manga(id = 22, url = "/dup", favorite = 1, added = 2222)
+        chapter(id = 30, manga = 20, url = "/same", read = 1, fetched = 0)
+        chapter(id = 31, manga = 21, url = "/same", bookmark = 1, fetched = 500)
+        chapter(id = 32, manga = 22, url = "/same")
+        chapter(id = 33, manga = 22, url = "/own")
+        db.exec("INSERT INTO history(chapter_id, last_read, time_read) VALUES (31, 100, 5), (32, 300, 7)")
+        db.exec("INSERT INTO mangas_categories(manga_id, category_id) VALUES (20, 1), (21, 2), (22, 2)")
+        track(manga = 20, tracker = 101, lastRead = 9)
+        track(manga = 21, tracker = 101, lastRead = 2)
+        track(manga = 22, tracker = 101, lastRead = 4)
+        track(manga = 20, tracker = 102, lastRead = 1)
+        db.exec("UPDATE mangas SET total_count = 99, read_count = 99, last_read = 99 WHERE _id = 21")
+        migrate()
+
+        db.rows("PRAGMA foreign_key_check").shouldBeEmpty()
+        db.rows(
+            "SELECT id, user_favorite_at, remote_alternative_titles, state_is_novel FROM manga " +
+                "WHERE remote_url = '/dup'",
+        ) shouldContainExactly listOf("21|2222|Other|1")
+        db.rows(
+            "SELECT id, remote_url, user_read, user_bookmark, state_date_fetch FROM chapter " +
+                "WHERE manga_id = 21 ORDER BY id",
+        ) shouldContainExactly listOf("31|/same|1|1|500", "33|/own|0|0|2000")
+        db.rows("SELECT chapter_id, read_at, read_duration FROM history WHERE manga_id = 21") shouldContainExactly
+            listOf("31|300|12")
+        db.rows("SELECT category_id FROM manga_category WHERE manga_id = 21") shouldContainExactly listOf("2")
+        db.rows(
+            "SELECT tracker_id, last_chapter_read FROM manga_track WHERE manga_id = 21 ORDER BY tracker_id",
+        ) shouldContainExactly listOf("101|4.0", "102|1.0")
+        aggregates() shouldBe viewAggregates()
+    }
+
+    @Test
+    fun `rows left behind by deleted entries are dropped`() {
+        seed()
+        db.exec("PRAGMA foreign_keys = OFF")
+        chapter(id = 40, manga = 404)
+        db.exec("INSERT INTO history(chapter_id, last_read, time_read) VALUES (40, 1, 1), (405, 1, 1)")
+        db.exec("INSERT INTO mangas_categories(manga_id, category_id) VALUES (404, 1), (1, 404)")
+        db.exec("INSERT INTO excluded_scanlators(manga_id, scanlator) VALUES (404, 'x')")
+        track(manga = 404, tracker = 101, lastRead = 1)
+        migrate()
+
+        db.rows("PRAGMA foreign_key_check").shouldBeEmpty()
+        db.rows("SELECT id FROM chapter WHERE manga_id = 404").shouldBeEmpty()
+        db.rows("SELECT manga_id, category_id FROM manga_category ORDER BY manga_id") shouldContainExactly
+            listOf("1|2", "2|1")
     }
 
     @Test
@@ -72,16 +129,20 @@ class MigrationTest {
         migrate()
         aggregates() shouldBe viewAggregates()
 
-        chapter(id = 10, manga = 1, read = 1, fetched = 4000, uploaded = 5000)
+        db.exec(
+            "INSERT INTO chapter(id, manga_id, remote_url, remote_name, remote_chapter_number, remote_date_upload, " +
+                "remote_order, remote_memo, user_read, user_bookmark, user_last_page_read, state_date_fetch) " +
+                "VALUES (10, 1, '/10', '10', 1, 5000, 0, x'7b7d', 1, 0, 0, 4000)",
+        )
         aggregates() shouldBe viewAggregates()
 
-        db.exec("UPDATE chapters SET read = 1, bookmark = 1 WHERE _id = 2")
+        db.exec("UPDATE chapter SET user_read = 1, user_bookmark = 1 WHERE id = 2")
         aggregates() shouldBe viewAggregates()
 
-        db.exec("UPDATE history SET last_read = 8888 WHERE chapter_id = 1")
+        db.exec("UPDATE history SET read_at = 8888 WHERE chapter_id = 1")
         aggregates() shouldBe viewAggregates()
 
-        db.exec("DELETE FROM chapters WHERE _id = 10")
+        db.exec("DELETE FROM chapter WHERE id = 10")
         aggregates() shouldBe viewAggregates()
     }
 
@@ -92,11 +153,11 @@ class MigrationTest {
         val before = aggregates()
 
         db.exec("INSERT INTO tsundoku_aggregate_suspension(manga_id) VALUES (1)")
-        db.exec("DELETE FROM chapters WHERE _id = 2")
+        db.exec("DELETE FROM chapter WHERE id = 2")
         aggregates() shouldBe before
 
         db.exec("DELETE FROM tsundoku_aggregate_suspension")
-        db.exec("DELETE FROM chapters WHERE _id = 3")
+        db.exec("DELETE FROM chapter WHERE id = 3")
         aggregates() shouldBe viewAggregates()
     }
 
@@ -138,16 +199,19 @@ class MigrationTest {
         db.exec("UPDATE mangas SET is_syncing = 1 WHERE _id = 2")
         db.exec(
             "INSERT INTO categories(_id, name, sort, flags, content_type) " +
-                "VALUES (1, 'Reading', 1, 0, 1), (2, 'Reading', 2, 0, 2)",
+                "VALUES (1, 'Reading', 1, 0, 1), (2, 'Reading', 1, 0, 2)",
         )
         db.exec("INSERT INTO mangas_categories(manga_id, category_id) VALUES (1, 2), (2, 1)")
-        listOf(3, 100).forEach { tracker ->
-            db.exec(
-                "INSERT INTO manga_sync(manga_id, sync_id, remote_id, title, last_chapter_read, total_chapters, " +
-                    "status, score, remote_url, start_date, finish_date) " +
-                    "VALUES (1, $tracker, 1, 'A', 1, 2, 1, 7.5, '', 0, 0)",
-            )
-        }
+        track(manga = 1, tracker = 3, lastRead = 1)
+        track(manga = 1, tracker = 100, lastRead = 1)
+    }
+
+    private fun track(manga: Int, tracker: Int, lastRead: Int) {
+        db.exec(
+            "INSERT INTO manga_sync(manga_id, sync_id, remote_id, title, last_chapter_read, total_chapters, " +
+                "status, score, remote_url, start_date, finish_date) " +
+                "VALUES ($manga, $tracker, 1, 'A', $lastRead, 2, 1, 7.5, '', 0, 0)",
+        )
     }
 
     private fun manga(
@@ -178,23 +242,24 @@ class MigrationTest {
         scanlator: String? = null,
         fetched: Long = 2000,
         uploaded: Long = 3000,
+        url: String = "/$id",
     ) {
         val quoted = scanlator?.let { "'$it'" } ?: "NULL"
         db.exec(
             "INSERT INTO chapters(_id, manga_id, url, name, scanlator, read, bookmark, last_page_read, " +
                 "chapter_number, source_order, date_fetch, date_upload) " +
-                "VALUES ($id, $manga, '/$id', '$id', $quoted, $read, $bookmark, 0, 1, 0, $fetched, $uploaded)",
+                "VALUES ($id, $manga, '$url', '$id', $quoted, $read, $bookmark, 0, 1, 0, $fetched, $uploaded)",
         )
     }
 
     private fun aggregates() = db.rows(
-        "SELECT _id, total_count, read_count, latest_upload, chapter_fetched_at, last_read, bookmark_count " +
-            "FROM mangas WHERE favorite_at IS NOT NULL ORDER BY _id",
+        "SELECT id, state_total_count, state_read_count, state_latest_upload, state_chapter_fetched_at, " +
+            "state_last_read, state_bookmark_count FROM manga WHERE user_favorite_at IS NOT NULL ORDER BY id",
     )
 
     private fun viewAggregates() = db.rows(
-        "SELECT _id, totalCount, readCount, latestUpload, chapterFetchedAt, lastRead, bookmarkCount " +
-            "FROM libraryView ORDER BY _id",
+        "SELECT id, totalCount, readCount, latestUpload, chapterFetchedAt, lastRead, bookmarkCount " +
+            "FROM libraryView ORDER BY id",
     )
 
     private fun resource(name: String) =

@@ -40,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.WhileSubscribed
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -72,6 +73,7 @@ import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.source.local.LocalNovelSource
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import eu.kanade.tachiyomi.source.model.Filter as SourceModelFilter
 
 @AssistedInject
@@ -273,7 +275,7 @@ class BrowseSourceViewModel(
                 }
                 getManga.subscribe(normalizedUrl, sourceId)
                     .map { it ?: normalizedManga }
-                    .stateIn(viewModelScope, SharingStarted.Eagerly, normalizedManga)
+                    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), normalizedManga)
             }
                 .filter { !hideInLibraryItems || !it.value.favorite }
         }

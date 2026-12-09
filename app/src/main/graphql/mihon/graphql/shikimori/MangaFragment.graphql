@@ -1,0 +1,26 @@
+fragment MangaFragment on Manga {
+  id
+  name
+  russian
+  english
+  japanese
+  synonyms
+  chapters
+  kind
+  poster {
+    mainUrl
+  }
+  score
+  url
+  status
+  airedOn {
+    date
+  }
+  description
+  personRoles {
+    person {
+      name
+    }
+    rolesEn
+  }
+}

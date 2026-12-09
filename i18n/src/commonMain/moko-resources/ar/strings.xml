@@ -1319,7 +1319,6 @@
     <string name="duplicate_invert_selection">عكس التحديد</string>
     <string name="duplicate_match_exact">مطابق</string>
     <string name="duplicate_match_contains">يحتوي</string>
-    <string name="duplicate_match_url">نفس الرابط</string>
     <string name="action_clear_category">مسح التصنيف…</string>
     <string name="duplicate_listing_mode">عرض الكل</string>
     <string name="duplicate_listing_truncated">عرض %1$d من أصل %2$d نتيجة مطابقة. ضيّق باستخدام تصفيات التصنيف، أو استخدم \"تحديد الكل\" للتعامل مع كل %2$d.</string>

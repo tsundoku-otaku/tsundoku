@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import mihon.core.common.extensions.EMPTY
 import mihon.core.common.extensions.JsonObjectEmptyBytes
+import tachiyomi.core.common.util.lang.toLong
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.Database
 import tachiyomi.data.subscribeToList
@@ -42,44 +43,44 @@ class ChapterRepositoryImpl(
     ): List<Chapter> {
         return database.transactionWithResult {
             removedIds.chunked(SQLITE_VARIABLE_LIMIT).forEach { chunk ->
-                database.chaptersQueries.removeChaptersWithIds(chunk)
+                database.chapterQueries.removeChaptersWithIds(chunk)
             }
             val existing = added.map { it.mangaId }
                 .distinct()
                 .flatMap { mangaId ->
-                    database.chaptersQueries
+                    database.chapterQueries
                         .getChapterUrlsByMangaId(mangaId)
                         .awaitAsList()
                         .map { mangaId to it }
                 }
                 .toMutableSet()
             val stored = added.filter { existing.add(it.mangaId to it.url) }.map { chapter ->
-                val chapterId = database.chaptersQueries.insertReturningId(
-                    chapter.mangaId,
-                    chapter.url,
-                    chapter.name,
-                    chapter.scanlator,
-                    chapter.read,
-                    chapter.bookmark,
-                    chapter.lastPageRead,
-                    chapter.chapterNumber,
-                    chapter.sourceOrder,
-                    chapter.dateFetch,
-                    chapter.dateUpload,
-                    chapter.memo,
+                val chapterId = database.chapterQueries.insertReturningId(
+                    mangaId = chapter.mangaId,
+                    remoteUrl = chapter.url,
+                    remoteName = chapter.name,
+                    remoteScanlator = chapter.scanlator,
+                    userRead = chapter.read,
+                    userBookmark = chapter.bookmark,
+                    userLastPageRead = chapter.lastPageRead,
+                    remoteChapterNumber = chapter.chapterNumber,
+                    remoteOrder = chapter.sourceOrder,
+                    stateDateFetch = chapter.dateFetch,
+                    remoteDateUpload = chapter.dateUpload,
+                    remoteMemo = chapter.memo,
                 )
                     .awaitAsOne()
                 chapter.copy(id = chapterId)
             }
             updated.forEach { chapterUpdate ->
-                database.chaptersQueries.updateRemote(
-                    name = chapterUpdate.name,
-                    scanlator = chapterUpdate.scanlator,
-                    chapterNumber = chapterUpdate.chapterNumber,
-                    sourceOrder = chapterUpdate.sourceOrder,
-                    dateUpload = chapterUpdate.dateUpload,
-                    chapterId = chapterUpdate.id,
-                    memo = chapterUpdate.memo,
+                database.chapterQueries.updateRemote(
+                    remoteName = chapterUpdate.name,
+                    remoteScanlator = chapterUpdate.scanlator,
+                    remoteChapterNumber = chapterUpdate.chapterNumber,
+                    remoteOrder = chapterUpdate.sourceOrder,
+                    remoteDateUpload = chapterUpdate.dateUpload,
+                    id = chapterUpdate.id,
+                    remoteMemo = chapterUpdate.memo,
                 )
             }
             stored
@@ -89,12 +90,12 @@ class ChapterRepositoryImpl(
     private suspend fun partialUpdate(vararg chapterUpdates: ChapterUpdate) {
         database.transaction {
             chapterUpdates.forEach { chapterUpdate ->
-                database.chaptersQueries.update(
-                    read = chapterUpdate.read,
-                    bookmark = chapterUpdate.bookmark,
-                    lastPageRead = chapterUpdate.lastPageRead,
-                    dateFetch = chapterUpdate.dateFetch,
-                    chapterId = chapterUpdate.id,
+                database.chapterQueries.update(
+                    userRead = chapterUpdate.read,
+                    userBookmark = chapterUpdate.bookmark,
+                    userLastPageRead = chapterUpdate.lastPageRead,
+                    stateDateFetch = chapterUpdate.dateFetch,
+                    id = chapterUpdate.id,
                 )
             }
         }
@@ -105,8 +106,8 @@ class ChapterRepositoryImpl(
             database.transaction {
                 mangaIds.chunked(SQLITE_VARIABLE_LIMIT).forEach { chunk ->
                     database.tsundoku_libraryQueries.suspendAggregates(chunk)
-                    database.chaptersQueries.removeChaptersByMangaIds(chunk)
-                    database.mangasQueries.resetChapterAggregatesForIds(chunk)
+                    database.chapterQueries.removeChaptersByMangaIds(chunk)
+                    database.mangaQueries.resetChapterAggregatesForIds(chunk)
                     database.tsundoku_libraryQueries.resumeAggregates(chunk)
                 }
             }
@@ -116,62 +117,71 @@ class ChapterRepositoryImpl(
     }
 
     override suspend fun getChapterByMangaId(mangaId: Long, applyScanlatorFilter: Boolean): List<Chapter> {
-        return if (applyScanlatorFilter) {
-            database.chaptersQueries.getChaptersByMangaIdFiltered(mangaId, ::mapChapter)
-        } else {
-            database.chaptersQueries.getChaptersByMangaIdUnfiltered(mangaId, ::mapChapter)
-        }.awaitAsList()
+        return database.chapterQueries
+            .getChaptersByMangaId(
+                mangaId = mangaId,
+                applyScanlatorFilter = applyScanlatorFilter.toLong(),
+                mapper = ::mapChapter,
+            )
+            .awaitAsList()
     }
 
     override suspend fun getScanlatorsByMangaId(mangaId: Long): List<String> {
-        return database.chaptersQueries.getScanlatorsByMangaId(mangaId) { it.orEmpty() }.awaitAsList()
+        return database.chapterQueries
+            .getScanlatorsByMangaId(mangaId) { it.orEmpty() }
+            .awaitAsList()
     }
 
     override fun getScanlatorsByMangaIdAsFlow(mangaId: Long): Flow<List<String>> {
-        return database.chaptersQueries.getScanlatorsByMangaId(mangaId) { it.orEmpty() }.subscribeToList()
+        return database.chapterQueries
+            .getScanlatorsByMangaId(mangaId) { it.orEmpty() }
+            .subscribeToList()
     }
 
     override suspend fun getBookmarkedChaptersByMangaId(mangaId: Long): List<Chapter> {
-        return database.chaptersQueries.getBookmarkedChaptersByMangaId(
-            mangaId,
-            ::mapChapter,
-        ).awaitAsList()
+        return database.chapterQueries
+            .getBookmarkedChaptersByMangaId(mangaId, ::mapChapter)
+            .awaitAsList()
     }
 
     override suspend fun getChapterById(id: Long): Chapter? {
-        return database.chaptersQueries.getChapterById(id, ::mapChapter).awaitAsOneOrNull()
+        return database.chapterQueries
+            .getChapterById(id, ::mapChapter)
+            .awaitAsOneOrNull()
     }
 
     override suspend fun getChaptersByIds(ids: List<Long>): List<Chapter> {
         if (ids.isEmpty()) return emptyList()
-        return database.chaptersQueries.getChaptersByIds(ids, ::mapChapter).awaitAsList()
+        return database.chapterQueries
+            .getChaptersByIds(ids, ::mapChapter)
+            .awaitAsList()
     }
 
     override suspend fun getChapterByMangaIdAsFlow(mangaId: Long, applyScanlatorFilter: Boolean): Flow<List<Chapter>> {
-        return if (applyScanlatorFilter) {
-            database.chaptersQueries.getChaptersByMangaIdFiltered(mangaId, ::mapChapter)
-        } else {
-            database.chaptersQueries.getChaptersByMangaIdUnfiltered(mangaId, ::mapChapter)
-        }.subscribeToList()
+        return database.chapterQueries
+            .getChaptersByMangaId(
+                mangaId = mangaId,
+                applyScanlatorFilter = applyScanlatorFilter.toLong(),
+                mapper = ::mapChapter,
+            )
+            .subscribeToList()
     }
 
     override suspend fun getChapterByUrlAndMangaId(url: String, mangaId: Long): Chapter? {
-        return database.chaptersQueries.getChapterByUrlAndMangaId(
-            url,
-            mangaId,
-            ::mapChapter,
-        ).awaitAsOneOrNull()
+        return database.chapterQueries
+            .getChapterByUrlAndMangaId(mangaId = mangaId, remoteUrl = url, mapper = ::mapChapter)
+            .awaitAsOneOrNull()
     }
 
     override suspend fun findMangaIdsWithChapterNameMatching(query: String): List<Long> {
-        return database.chaptersQueries.findMangaIdsWithChapterNameMatching(query).awaitAsList()
+        return database.chapterQueries.findMangaIdsWithChapterNameMatching(query).awaitAsList()
     }
 
     override suspend fun <T : Any> getChaptersForBackup(
         mangaId: Long,
         mapper: (chapter: Chapter, memo: ByteArray) -> T,
     ): List<T> {
-        return database.chaptersQueries.getChaptersByMangaIdForBackup(mangaId) {
+        return database.chapterQueries.getChaptersByMangaIdForBackup(mangaId) {
                 url,
                 name,
                 scanlator,
@@ -187,17 +197,17 @@ class ChapterRepositoryImpl(
             val chapter = mapChapter(
                 id = -1,
                 mangaId = mangaId,
-                url = url,
-                name = name,
-                scanlator = scanlator,
-                read = read,
-                bookmark = bookmark,
-                lastPageRead = lastPageRead,
-                chapterNumber = chapterNumber,
-                sourceOrder = sourceOrder,
-                dateFetch = dateFetch,
-                dateUpload = dateUpload,
-                memo = JsonObject.EMPTY,
+                remoteUrl = url,
+                remoteName = name,
+                remoteScanlator = scanlator,
+                userRead = read,
+                userBookmark = bookmark,
+                userLastPageRead = lastPageRead,
+                remoteChapterNumber = chapterNumber,
+                remoteOrder = sourceOrder,
+                stateDateFetch = dateFetch,
+                remoteDateUpload = dateUpload,
+                remoteMemo = JsonObject.EMPTY,
             )
             mapper(chapter, memo ?: JsonObjectEmptyBytes)
         }.awaitAsList()
@@ -206,31 +216,31 @@ class ChapterRepositoryImpl(
     private fun mapChapter(
         id: Long,
         mangaId: Long,
-        url: String,
-        name: String,
-        scanlator: String?,
-        read: Boolean,
-        bookmark: Boolean,
-        lastPageRead: Long,
-        chapterNumber: Double,
-        sourceOrder: Long,
-        dateFetch: Long,
-        dateUpload: Long,
-        memo: JsonObject,
+        remoteUrl: String,
+        remoteName: String,
+        remoteScanlator: String?,
+        remoteChapterNumber: Double,
+        remoteDateUpload: Long,
+        remoteOrder: Long,
+        remoteMemo: JsonObject,
+        userRead: Boolean,
+        userBookmark: Boolean,
+        userLastPageRead: Long,
+        stateDateFetch: Long,
     ): Chapter = Chapter(
         id = id,
         mangaId = mangaId,
-        read = read,
-        bookmark = bookmark,
-        lastPageRead = lastPageRead,
-        dateFetch = dateFetch,
-        sourceOrder = sourceOrder,
-        url = url,
-        name = name,
-        dateUpload = dateUpload,
-        chapterNumber = chapterNumber,
-        scanlator = scanlator,
-        memo = memo,
+        read = userRead,
+        bookmark = userBookmark,
+        lastPageRead = userLastPageRead,
+        dateFetch = stateDateFetch,
+        sourceOrder = remoteOrder,
+        url = remoteUrl,
+        name = remoteName,
+        dateUpload = remoteDateUpload,
+        chapterNumber = remoteChapterNumber,
+        scanlator = remoteScanlator,
+        memo = remoteMemo,
     )
 
     companion object {
