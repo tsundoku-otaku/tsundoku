@@ -767,7 +767,6 @@
     <string name="label_add_repo_input">URL nguồn</string>
     <string name="delete_repo_confirmation">Bạn có muốn xóa nguồn \"%s\"?</string>
     <string name="action_open_repo">Mở nguồn</string>
-    <string name="onboarding_storage_help_action">Hướng dẫn lưu trữ</string>
     <string name="manga_interval_expected_update_soon">Sớm</string>
     <string name="manga_interval_custom_amount">Tần suất cập nhật tùy chỉnh:</string>
     <string name="pref_display_profile">Tùy chỉnh hồ sơ màn hình</string>
