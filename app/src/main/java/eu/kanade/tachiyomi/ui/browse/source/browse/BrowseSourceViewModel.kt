@@ -392,9 +392,16 @@ class BrowseSourceViewModel(
         // Unsubmitted toolbar text is ignored like a plain filter apply, except a loaded preset's query
         val preset = state.value.pendingPreset
         val query = preset?.query ?: "".takeIf { preset?.dropsQuery == true }
+        val unchangedPresetId = state.value.activePresetId.takeIf {
+            preset == null &&
+                ManageFilterPresets.serializeFilters(state.value.pendingFilters) ==
+                ManageFilterPresets.serializeFilters(state.value.filters)
+        }
         search(query = query, filters = state.value.pendingFilters)
         if (preset != null) {
             mutableState.update { it.copy(appliedPresetQuery = preset.query, activePresetId = preset.presetId) }
+        } else if (unchangedPresetId != null) {
+            mutableState.update { it.copy(activePresetId = unchangedPresetId) }
         }
     }
 

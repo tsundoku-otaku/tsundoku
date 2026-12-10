@@ -64,7 +64,7 @@ fun FilterPresetsDialog(
         ordered.add(toIndex, item)
         onMovePreset(item.id, toIndex)
     }
-    LaunchedEffect(presets) {
+    LaunchedEffect(presets, reorderableState.isAnyItemDragging) {
         if (!reorderableState.isAnyItemDragging) {
             ordered.clear()
             ordered.addAll(presets)
