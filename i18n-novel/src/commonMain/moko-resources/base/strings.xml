@@ -687,6 +687,13 @@
     <string name="pref_translation_libretranslate_url">LibreTranslate server URL</string>
     <string name="pref_translation_ollama_url">Ollama server URL</string>
     <string name="pref_translation_ollama_model">Ollama model name</string>
+    <string name="pref_translation_model">Model</string>
+    <string name="pref_translation_load_models">Load available models</string>
+    <string name="pref_translation_load_models_summary">Fetch the model list from the server</string>
+    <string name="pref_translation_loading_models">Loading models…</string>
+    <string name="pref_translation_no_models">The server returned no models</string>
+    <string name="pref_translation_choose_model">Choose a model</string>
+    <string name="pref_translation_models_found">%d models available</string>
     <string name="not_set">Not set</string>
     <string name="no_limit">No limit</string>
     <string name="no_downloaded_chapters">No downloaded chapters found</string>

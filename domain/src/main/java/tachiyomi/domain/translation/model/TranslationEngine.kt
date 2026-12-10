@@ -64,6 +64,16 @@ interface TranslationEngine {
      * Check if the engine is properly configured (API key set, etc.).
      */
     fun isConfigured(): Boolean = true
+
+    /**
+     * Whether [listModels] can fetch the models the engine's server offers.
+     */
+    val supportsModelList: Boolean get() = false
+
+    /**
+     * Model ids the configured server offers. Throws on network or auth failure.
+     */
+    suspend fun listModels(): List<String> = emptyList()
 }
 
 /**

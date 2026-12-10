@@ -104,6 +104,11 @@ class TranslationPreferences(
      */
     fun openAiApiKey() = secret(Secret.OPENAI_API_KEY, "")
 
+    fun openAiModel() = preferenceStore.getString(
+        "translation_openai_model",
+        "gpt-6-luna",
+    )
+
     /**
      * NVIDIA NIM base URL.
      */
@@ -144,6 +149,11 @@ class TranslationPreferences(
      * DeepSeek API key.
      */
     fun deepSeekApiKey() = secret(Secret.DEEPSEEK_API_KEY, "")
+
+    fun deepSeekModel() = preferenceStore.getString(
+        "translation_deepseek_model",
+        "deepseek-flash",
+    )
 
     /**
      * Custom system prompt for DeepSeek models. Blank means use [TranslationPromptDefaults.DEFAULT_SYSTEM_PROMPT].
@@ -371,7 +381,7 @@ class TranslationPreferences(
 
     fun geminiModel() = preferenceStore.getString(
         "translation_gemini_model",
-        "gemini-2.0-flash",
+        "gemini-3.6-flash",
     )
 
     /**

@@ -61,13 +61,19 @@ class GeminiTranslateEngine(
             preferences.geminiModel().get().isNotBlank()
     }
 
+    override val supportsModelList: Boolean = true
+
+    override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
+        ModelLists.gemini(client, preferences.geminiApiKey().get())
+    }
+
     override suspend fun translate(
         texts: List<String>,
         sourceLanguage: String,
         targetLanguage: String,
     ): TranslationResult = withContext(Dispatchers.IO) {
         val apiKey = preferences.geminiApiKey().get()
-        val model = preferences.geminiModel().get()
+        val model = preferences.geminiModel().get().trim()
 
         if (apiKey.isBlank()) {
             return@withContext TranslationResult.Error(

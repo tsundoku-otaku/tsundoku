@@ -4,7 +4,6 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -44,11 +43,8 @@ class OpenAITranslateEngine(
 
     @Serializable
     private data class ChatRequest(
-        val model: String = "gpt-3.5-turbo",
+        val model: String,
         val messages: List<Message>,
-        val temperature: Double = 0.3,
-        @SerialName("max_tokens")
-        val maxTokens: Int = 4096,
     )
 
     @Serializable
@@ -59,7 +55,7 @@ class OpenAITranslateEngine(
 
     @Serializable
     private data class ChatResponse(
-        val choices: List<Choice>,
+        val choices: List<Choice> = emptyList(),
         val error: ErrorInfo? = null,
     )
 
@@ -76,7 +72,15 @@ class OpenAITranslateEngine(
     )
 
     override fun isConfigured(): Boolean {
-        return preferences.openAiApiKey().get().isNotBlank()
+        return preferences.openAiApiKey().get().isNotBlank() &&
+            preferences.openAiModel().get().isNotBlank()
+    }
+
+    override val supportsModelList: Boolean = true
+
+    override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
+        ModelLists.openAiCompatible(client, "https://api.openai.com/v1/models", preferences.openAiApiKey().get())
+            .filterNot { id -> NON_CHAT_MODEL_MARKERS.any { it in id } }
     }
 
     override suspend fun translate(
@@ -85,6 +89,7 @@ class OpenAITranslateEngine(
         targetLanguage: String,
     ): TranslationResult = withContext(Dispatchers.IO) {
         val apiKey = preferences.openAiApiKey().get()
+        val model = preferences.openAiModel().get().trim()
 
         if (apiKey.isBlank()) {
             return@withContext TranslationResult.Error(
@@ -93,9 +98,16 @@ class OpenAITranslateEngine(
             )
         }
 
+        if (model.isBlank()) {
+            return@withContext TranslationResult.Error(
+                "OpenAI model not configured",
+                TranslationResult.ErrorCode.API_KEY_MISSING,
+            )
+        }
+
         try {
             val translatedTexts = texts.map { text ->
-                translateSingleText(apiKey, text, sourceLanguage, targetLanguage)
+                translateSingleText(apiKey, model, text, sourceLanguage, targetLanguage)
             }
 
             TranslationResult.Success(translatedTexts)
@@ -111,6 +123,7 @@ class OpenAITranslateEngine(
 
     private suspend fun translateSingleText(
         apiKey: String,
+        model: String,
         text: String,
         sourceLanguage: String,
         targetLanguage: String,
@@ -132,6 +145,7 @@ class OpenAITranslateEngine(
         )
 
         val request = ChatRequest(
+            model = model,
             messages = listOf(
                 Message(role = "system", content = systemPrompt),
                 Message(role = "user", content = userPrompt),
@@ -180,6 +194,19 @@ class OpenAITranslateEngine(
     ) : Exception(message)
 
     companion object {
+        private val NON_CHAT_MODEL_MARKERS = listOf(
+            "embedding",
+            "tts",
+            "whisper",
+            "dall-e",
+            "image",
+            "audio",
+            "realtime",
+            "transcribe",
+            "moderation",
+            "search",
+        )
+
         const val ENGINE_ID = 2L
     }
 }

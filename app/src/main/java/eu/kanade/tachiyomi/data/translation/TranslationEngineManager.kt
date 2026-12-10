@@ -113,7 +113,7 @@ class TranslationEngineManager(
         const val ENGINE_OPENAI = 2L
         const val ENGINE_DEEPSEEK = 3L
         const val ENGINE_OLLAMA = 4L
-        const val ENGINE_SYSTRAN = 5L
+        const val ENGINE_SYSTRAN = 12L
         const val ENGINE_DEEPL = 6L
         const val ENGINE_GOOGLE = 7L
         const val ENGINE_GEMINI = 8L

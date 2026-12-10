@@ -4,7 +4,6 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -40,16 +39,17 @@ class DeepSeekTranslateEngine(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val apiUrl = "https://api.deepseek.com/v1/chat/completions"
+    private val apiUrl = "https://api.deepseek.com/chat/completions"
 
     @Serializable
     private data class ChatRequest(
-        val model: String = "deepseek-chat",
+        val model: String,
         val messages: List<Message>,
-        val temperature: Double = 0.3,
-        @SerialName("max_tokens")
-        val maxTokens: Int = 4096,
+        val thinking: Thinking,
     )
+
+    @Serializable
+    private data class Thinking(val type: String)
 
     @Serializable
     private data class Message(
@@ -59,7 +59,7 @@ class DeepSeekTranslateEngine(
 
     @Serializable
     private data class ChatResponse(
-        val choices: List<Choice>,
+        val choices: List<Choice> = emptyList(),
         val error: ErrorInfo? = null,
     )
 
@@ -76,7 +76,14 @@ class DeepSeekTranslateEngine(
     )
 
     override fun isConfigured(): Boolean {
-        return preferences.deepSeekApiKey().get().isNotBlank()
+        return preferences.deepSeekApiKey().get().isNotBlank() &&
+            preferences.deepSeekModel().get().isNotBlank()
+    }
+
+    override val supportsModelList: Boolean = true
+
+    override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
+        ModelLists.openAiCompatible(client, "https://api.deepseek.com/models", preferences.deepSeekApiKey().get())
     }
 
     override suspend fun translate(
@@ -85,6 +92,7 @@ class DeepSeekTranslateEngine(
         targetLanguage: String,
     ): TranslationResult = withContext(Dispatchers.IO) {
         val apiKey = preferences.deepSeekApiKey().get()
+        val model = preferences.deepSeekModel().get().trim()
 
         if (apiKey.isBlank()) {
             return@withContext TranslationResult.Error(
@@ -93,9 +101,16 @@ class DeepSeekTranslateEngine(
             )
         }
 
+        if (model.isBlank()) {
+            return@withContext TranslationResult.Error(
+                "DeepSeek model not configured",
+                TranslationResult.ErrorCode.API_KEY_MISSING,
+            )
+        }
+
         try {
             val translatedTexts = texts.map { text ->
-                translateSingleText(apiKey, text, sourceLanguage, targetLanguage)
+                translateSingleText(apiKey, model, text, sourceLanguage, targetLanguage)
             }
 
             TranslationResult.Success(translatedTexts)
@@ -111,6 +126,7 @@ class DeepSeekTranslateEngine(
 
     private suspend fun translateSingleText(
         apiKey: String,
+        model: String,
         text: String,
         sourceLanguage: String,
         targetLanguage: String,
@@ -132,6 +148,8 @@ class DeepSeekTranslateEngine(
         )
 
         val request = ChatRequest(
+            model = model,
+            thinking = Thinking("disabled"),
             messages = listOf(
                 Message(role = "system", content = systemPrompt),
                 Message(role = "user", content = userPrompt),
