@@ -23,7 +23,8 @@ import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.source.isNovelSource
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import okio.buffer
@@ -32,7 +33,6 @@ import okio.sink
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.backup.service.BackupPreferences
-import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
@@ -48,7 +48,6 @@ class BackupCreator(
     @Assisted private val isAutoBackup: Boolean,
     private val context: Context,
     private val parser: ProtoBuf,
-    private val getFavorites: GetFavorites,
     private val backupPreferences: BackupPreferences,
     private val mangaRepository: MangaRepository,
     private val sourceManager: SourceManager,
@@ -88,8 +87,7 @@ class BackupCreator(
                 throw IllegalStateException(context.stringResource(MR.strings.create_backup_file_error))
             }
 
-            val nonFavoriteManga = if (options.readEntries) mangaRepository.getReadMangaNotInLibrary() else emptyList()
-            val backupManga = backupMangas(getFavorites.await() + nonFavoriteManga, options)
+            val backupManga = backupMangas(options)
 
             file.openOutputStream()
                 .also {
@@ -140,15 +138,27 @@ class BackupCreator(
         return categoriesBackupCreator()
     }
 
-    private suspend fun backupMangas(mangas: List<Manga>, options: BackupOptions): Flow<BackupManga> {
-        if (!options.libraryEntries) return emptyFlow()
+    private fun backupMangas(options: BackupOptions): Flow<BackupManga> = flow {
+        if (!options.libraryEntries) return@flow
 
-        val included = mangas.filter { manga ->
-            // isNovel is reliable for entries of uninstalled sources, the source covers entries not migrated yet
-            val isNovel = manga.isNovel || sourceManager.getOrStub(manga.source).isNovelSource()
-            if (isNovel) options.includeNovels else options.includeManga
+        // Favorites are keyset-paged so a very large library is never fully resident at once
+        var afterId = 0L
+        while (true) {
+            val page = mangaRepository.getFavoritesAfter(afterId, FAVORITES_PAGE_SIZE)
+            if (page.isEmpty()) break
+            afterId = page.last().id
+            emitAll(mangaBackupCreator(page.filter { isIncluded(it, options) }, options))
         }
-        return mangaBackupCreator(included, options)
+        if (options.readEntries) {
+            val nonFavoriteManga = mangaRepository.getReadMangaNotInLibrary()
+            emitAll(mangaBackupCreator(nonFavoriteManga.filter { isIncluded(it, options) }, options))
+        }
+    }
+
+    private suspend fun isIncluded(manga: Manga, options: BackupOptions): Boolean {
+        // isNovel is reliable for entries of uninstalled sources, the source covers entries not migrated yet
+        val isNovel = manga.isNovel || sourceManager.getOrStub(manga.source).isNovelSource()
+        return if (isNovel) options.includeNovels else options.includeManga
     }
 
     private suspend fun backupSources(sourceIds: Set<Long>): List<BackupSource> {
@@ -175,6 +185,7 @@ class BackupCreator(
 
     companion object {
         private const val MAX_AUTO_BACKUPS: Int = 4
+        private const val FAVORITES_PAGE_SIZE = 500L
         private val FILENAME_REGEX = """${BuildConfig.APPLICATION_ID}_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}.tachibk""".toRegex()
 
         fun getFilename(): String {
