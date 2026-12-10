@@ -286,7 +286,7 @@ class BrowseSourceViewModel(
         // Get fresh filter list from source
         val freshFilters = source.getFilterList()
 
-        // Reset pendingFilters to the source's own defaults; a loaded preset's
+        // Reset pendingFilters to the source's own defaults. A loaded preset's
         // search text goes with the rest of it, and so does search text an applied preset set
         mutableState.update {
             val previous = it.pendingPreset
