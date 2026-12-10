@@ -27,8 +27,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Progress slider mode in novel reader settings and an option to hide the WebView scrollbar [@mrissaoussama](https://github.com/mrissaoussama) [#518](https://github.com/tsundoku-otaku/tsundoku/pull/518)
 - Categories for novel reader find & replace rules and CSS/JS snippets [@mrissaoussama](https://github.com/mrissaoussama) [#516](https://github.com/tsundoku-otaku/tsundoku/pull/516)
 - Choose the translation model from a list fetched from the server, and optional thinking mode for LLM engines [@mrissaoussama](https://github.com/mrissaoussama) [#527](https://github.com/tsundoku-otaku/tsundoku/pull/527)
-- Favorite filter presets show next to Popular and Latest and apply in one tap, and presets can be reordered [@mrissaoussama](https://github.com/mrissaoussama)
-- Warn before saving a filter preset that already exists [@mrissaoussama](https://github.com/mrissaoussama)
+- Favorite filter presets show next to Popular and Latest and apply in one tap, and presets can be reordered [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
+- Warn before saving a filter preset that already exists [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
 
 
 ### Changed
@@ -41,8 +41,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Novel reader settings reopen on the last used tab [@mrissaoussama](https://github.com/mrissaoussama) [#515](https://github.com/tsundoku-otaku/tsundoku/pull/515)
 - Browse source actions other than Popular, Latest and Filter moved to the overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#524](https://github.com/tsundoku-otaku/tsundoku/pull/524)
 - Local novels source shows Help instead of Open in WebView [@mrissaoussama](https://github.com/mrissaoussama) [#524](https://github.com/tsundoku-otaku/tsundoku/pull/524)
-- Browse selection uses a top bar with select all and inverse and a bottom bar for the actions [@mrissaoussama](https://github.com/mrissaoussama)
-- The default filter preset always applies, its auto-apply option is gone, and Reset clears to the source's own filters [@mrissaoussama](https://github.com/mrissaoussama)
+- Browse selection uses a top bar with select all and inverse and a bottom bar for the actions [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
+- The default filter preset always applies, its auto-apply option is gone, and Reset clears to the source's own filters [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
 
 ### Improved
 - Chapter search and word count read a book once per scan instead of reopening it for every chapter [@RibatTRW](https://github.com/RibatTRW) [#511](https://github.com/tsundoku-otaku/tsundoku/pull/511)
