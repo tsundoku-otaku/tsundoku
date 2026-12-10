@@ -9,19 +9,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,6 +31,7 @@ import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.CollapsibleBox
 import tachiyomi.presentation.core.components.HeadingItem
@@ -50,12 +49,9 @@ fun SourceFilterDialog(
     onReset: () -> Unit,
     onFilter: () -> Unit,
     onUpdate: (FilterList) -> Unit,
-    onOpenPresets: () -> Unit,
-    currentSearchQuery: String?,
-    onSavePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> Unit,
+    onOpenPresets: (() -> Unit)? = null,
 ) {
     val updateFilters = { onUpdate(filters) }
-    var showSaveDialog by remember { mutableStateOf(false) }
 
     AdaptiveSheet(onDismissRequest = onDismissRequest) {
         LazyColumn {
@@ -75,20 +71,15 @@ fun SourceFilterDialog(
                         )
                     }
 
-                    // Save icon
-                    IconButton(onClick = { showSaveDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Save,
-                            contentDescription = "Save preset",
-                        )
-                    }
-
-                    // Open presets modal instead of dropdown
-                    IconButton(onClick = onOpenPresets) {
-                        Icon(
-                            imageVector = Icons.Outlined.BookmarkBorder,
-                            contentDescription = "Presets",
-                        )
+                    if (onOpenPresets != null) {
+                        TextButton(onClick = onOpenPresets) {
+                            Icon(
+                                imageVector = Icons.Outlined.BookmarkBorder,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                            Text(stringResource(TDMR.strings.filter_presets_title))
+                        }
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
@@ -107,17 +98,6 @@ fun SourceFilterDialog(
                 FilterItem(it, updateFilters)
             }
         }
-    }
-
-    if (showSaveDialog) {
-        SavePresetDialog(
-            hasSearchText = !currentSearchQuery.isNullOrBlank(),
-            onDismiss = { showSaveDialog = false },
-            onSave = { name, setAsDefault, includeSearchText ->
-                onSavePreset(name, setAsDefault, includeSearchText)
-                showSaveDialog = false
-            },
-        )
     }
 }
 

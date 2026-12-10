@@ -11,10 +11,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.FlipToBack
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -54,11 +59,15 @@ import eu.kanade.core.util.ifSourcesLoaded
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.browse.BrowseSourceContent
 import eu.kanade.presentation.browse.MissingSourceScreen
+import eu.kanade.presentation.browse.components.BrowseSourceSelectionBar
 import eu.kanade.presentation.browse.components.BrowseSourceToolbar
 import eu.kanade.presentation.browse.components.RemoveMangaDialog
+import eu.kanade.presentation.browse.components.SelectionBarAction
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.category.visualName
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.components.AppBarActions
+import eu.kanade.presentation.components.AppBarTitle
 import eu.kanade.presentation.library.components.MassImportDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.util.AssistContentScreen
@@ -130,6 +139,7 @@ data class BrowseSourceScreen(
 
         val navigateUp: () -> Unit = {
             when {
+                state.selectionMode -> viewModel.toggleSelectionMode()
                 !state.isUserQuery && state.toolbarQuery != null -> viewModel.setToolbarQuery(null)
                 // Check if we should show confirmation before going back
                 source.isNovelSource() && confirmBackAfterPages > 0 && currentPage > confirmBackAfterPages -> {
@@ -264,58 +274,52 @@ data class BrowseSourceScreen(
                     isChecked = state.selectionMode,
                 ),
             )
-            if (state.selectionMode) {
+        }
+
+        val selectionActions = buildList {
+            if (source is LocalNovelSource) {
                 add(
-                    AppBar.OverflowAction(
-                        title = stringResource(MR.strings.action_select_all),
+                    SelectionBarAction(
+                        title = stringResource(TDMR.strings.local_novel_source_add_to_library),
+                        icon = Icons.Outlined.BookmarkAdd,
+                        onClick = viewModel::showBulkAddLocalNovelsDialog,
+                    ),
+                )
+                add(
+                    SelectionBarAction(
+                        title = stringResource(TDMR.strings.local_novel_source_refresh_covers),
+                        icon = Icons.Outlined.Image,
                         onClick = {
-                            viewModel.selectAll(mangaList.itemSnapshotList.items.mapNotNull { it.value })
+                            viewModel.refreshLocalNovelCovers(state.selection) { count ->
+                                scope.launchIO {
+                                    snackbarHostState.showSnackbar(
+                                        context.stringResource(TDMR.strings.local_novel_source_covers_refreshed, count),
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                }
+                            }
                         },
                     ),
                 )
-            }
-            if (state.selectionMode && state.selection.isNotEmpty()) {
-                if (source is LocalNovelSource) {
-                    add(
-                        AppBar.OverflowAction(
-                            title = stringResource(TDMR.strings.local_novel_source_add_to_library),
-                            onClick = viewModel::showBulkAddLocalNovelsDialog,
-                        ),
-                    )
-                    add(
-                        AppBar.OverflowAction(
-                            title = stringResource(TDMR.strings.local_novel_source_refresh_covers),
-                            onClick = {
-                                viewModel.refreshLocalNovelCovers(state.selection) { count ->
-                                    scope.launchIO {
-                                        snackbarHostState.showSnackbar(
-                                            context.stringResource(
-                                                TDMR.strings.local_novel_source_covers_refreshed,
-                                                count,
-                                            ),
-                                            duration = SnackbarDuration.Short,
-                                        )
-                                    }
-                                }
-                            },
-                        ),
-                    )
-                    add(
-                        AppBar.OverflowAction(
-                            title = stringResource(MR.strings.action_delete),
-                            onClick = viewModel::showDeleteLocalNovelsDialog,
-                        ),
-                    )
-                } else {
-                    add(
-                        AppBar.OverflowAction(
-                            title = stringResource(MR.strings.add_to_library),
-                            onClick = { showMassImportDialog = true },
-                        ),
-                    )
-                }
+                add(
+                    SelectionBarAction(
+                        title = stringResource(MR.strings.action_delete),
+                        icon = Icons.Outlined.Delete,
+                        onClick = viewModel::showDeleteLocalNovelsDialog,
+                    ),
+                )
+            } else {
+                add(
+                    SelectionBarAction(
+                        title = stringResource(MR.strings.add_to_library),
+                        icon = Icons.Outlined.BookmarkAdd,
+                        onClick = { showMassImportDialog = true },
+                    ),
+                )
             }
         }
+        val presets by viewModel.filterPresets.collectAsState()
+        val favoritePresets = presets.filter { it.isFavorite }
 
         Scaffold(
             topBar = {
@@ -324,39 +328,64 @@ data class BrowseSourceScreen(
                         .background(MaterialTheme.colorScheme.surface)
                         .pointerInput(Unit) {},
                 ) {
-                    BrowseSourceToolbar(
-                        searchQuery = state.toolbarQuery,
-                        onSearchQueryChange = viewModel::setToolbarQuery,
-                        source = viewModel.source,
-                        displayMode = viewModel.displayMode,
-                        onDisplayModeChange = { viewModel.displayMode = it },
-                        navigateUp = navigateUp,
-                        onWebViewClick = onWebViewClick,
-                        showPageNumber = showPageNumber,
-                        currentPage = currentPage,
-                        onPageJump = { targetPage ->
-                            viewModel.jumpToPage(targetPage)
-                            scope.launchIO {
-                                snackbarHostState.showSnackbar(
-                                    message = "Jumping to page $targetPage...",
-                                    duration = SnackbarDuration.Short,
+                    if (state.selectionMode) {
+                        val selectableItems = { mangaList.itemSnapshotList.items.map { it.value } }
+                        AppBar(
+                            titleContent = { AppBarTitle(state.selection.size.toString()) },
+                            actions = {
+                                AppBarActions(
+                                    listOf(
+                                        AppBar.Action(
+                                            title = stringResource(MR.strings.action_select_all),
+                                            icon = Icons.Outlined.SelectAll,
+                                            onClick = { viewModel.selectAll(selectableItems()) },
+                                        ),
+                                        AppBar.Action(
+                                            title = stringResource(MR.strings.action_select_inverse),
+                                            icon = Icons.Outlined.FlipToBack,
+                                            onClick = { viewModel.invertSelection(selectableItems()) },
+                                        ),
+                                    ),
                                 )
-                            }
-                        },
-                        onPageRangeLoad = { startPage, endPage ->
-                            viewModel.loadPageRange(startPage, endPage)
-                            scope.launchIO {
-                                snackbarHostState.showSnackbar(
-                                    message = "Loading pages $startPage to $endPage...",
-                                    duration = SnackbarDuration.Short,
-                                )
-                            }
-                        },
-                        onHelpClick = onHelpClick,
-                        onSettingsClick = { navigator.push(SourcePreferencesScreen(sourceId)) },
-                        onSearch = viewModel::search,
-                        overflowActions = overflowActions,
-                    )
+                            },
+                            isActionMode = true,
+                            onCancelActionMode = viewModel::toggleSelectionMode,
+                        )
+                    } else {
+                        BrowseSourceToolbar(
+                            searchQuery = state.toolbarQuery,
+                            onSearchQueryChange = viewModel::setToolbarQuery,
+                            source = viewModel.source,
+                            displayMode = viewModel.displayMode,
+                            onDisplayModeChange = { viewModel.displayMode = it },
+                            navigateUp = navigateUp,
+                            onWebViewClick = onWebViewClick,
+                            showPageNumber = showPageNumber,
+                            currentPage = currentPage,
+                            onPageJump = { targetPage ->
+                                viewModel.jumpToPage(targetPage)
+                                scope.launchIO {
+                                    snackbarHostState.showSnackbar(
+                                        message = "Jumping to page $targetPage...",
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                }
+                            },
+                            onPageRangeLoad = { startPage, endPage ->
+                                viewModel.loadPageRange(startPage, endPage)
+                                scope.launchIO {
+                                    snackbarHostState.showSnackbar(
+                                        message = "Loading pages $startPage to $endPage...",
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                }
+                            },
+                            onHelpClick = onHelpClick,
+                            onSettingsClick = { navigator.push(SourcePreferencesScreen(sourceId)) },
+                            onSearch = viewModel::search,
+                            overflowActions = overflowActions,
+                        )
+                    }
 
                     Row(
                         modifier = Modifier
@@ -404,7 +433,8 @@ data class BrowseSourceScreen(
                         }
                         if (state.filters.isNotEmpty()) {
                             FilterChip(
-                                selected = state.listing is Listing.Search,
+                                selected = state.listing is Listing.Search &&
+                                    favoritePresets.none { it.id == state.activePresetId },
                                 onClick = viewModel::openFilterSheet,
                                 leadingIcon = {
                                     Icon(
@@ -419,20 +449,20 @@ data class BrowseSourceScreen(
                                 },
                             )
                         }
-                        if (state.selectionMode) {
+                        favoritePresets.forEach { preset ->
                             FilterChip(
-                                selected = true,
-                                onClick = viewModel::toggleSelectionMode,
-                                trailingIcon = {
+                                selected = state.listing is Listing.Search && state.activePresetId == preset.id,
+                                onClick = { viewModel.applyFilterPreset(preset.id) },
+                                leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = stringResource(MR.strings.action_cancel),
+                                        imageVector = Icons.Outlined.BookmarkBorder,
+                                        contentDescription = null,
                                         modifier = Modifier
                                             .size(FilterChipDefaults.IconSize),
                                     )
                                 },
                                 label = {
-                                    Text(text = stringResource(MR.strings.duplicate_n_selected, state.selection.size))
+                                    Text(text = preset.name)
                                 },
                             )
                         }
@@ -440,6 +470,12 @@ data class BrowseSourceScreen(
 
                     HorizontalDivider()
                 }
+            },
+            bottomBar = {
+                BrowseSourceSelectionBar(
+                    visible = state.selectionMode && state.selection.isNotEmpty(),
+                    actions = selectionActions,
+                )
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { paddingValues ->
@@ -500,28 +536,19 @@ data class BrowseSourceScreen(
                     onFilter = { viewModel.applyFilters() },
                     onUpdate = viewModel::setFilters,
                     onOpenPresets = viewModel::openPresetSheet,
-                    currentSearchQuery = state.pendingQuery,
-                    onSavePreset = viewModel::saveFilterPreset,
                 )
             }
             is BrowseSourceViewModel.Dialog.FilterPresets -> {
-                val presets by viewModel.filterPresets.collectAsState()
-                val autoApplyEnabled by viewModel.autoApplyFilterPresets.collectAsState()
                 FilterPresetsDialog(
                     onDismissRequest = viewModel::closePresetSheet,
                     presets = presets,
                     currentSearchQuery = state.pendingQuery,
-                    autoApplyEnabled = autoApplyEnabled,
-                    onSavePreset = { name, setAsDefault, includeSearchText ->
-                        viewModel.saveFilterPreset(name, setAsDefault, includeSearchText)
-                    },
-                    onLoadPreset = { presetId ->
-                        viewModel.loadFilterPreset(presetId)
-                        // loadFilterPreset now opens the filter dialog automatically
-                    },
+                    onSavePreset = viewModel::saveFilterPreset,
+                    onLoadPreset = viewModel::loadFilterPreset,
                     onDeletePreset = viewModel::deleteFilterPreset,
                     onSetDefaultPreset = viewModel::setDefaultFilterPreset,
-                    onToggleAutoApply = viewModel::setAutoApplyPresets,
+                    onSetFavoritePreset = viewModel::setFavoriteFilterPreset,
+                    onMovePreset = viewModel::moveFilterPreset,
                 )
             }
             is BrowseSourceViewModel.Dialog.AddDuplicateManga -> {

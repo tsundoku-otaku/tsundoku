@@ -1099,14 +1099,15 @@
     <string name="filter_preset_set_default">Set as default preset</string>
     <string name="filter_preset_include_search_text">Also include current search text</string>
     <string name="filter_presets_title">Filter presets</string>
-    <string name="filter_preset_auto_apply">Auto-apply default preset when opening source</string>
     <string name="filter_preset_save_current">Save current filters as preset</string>
     <string name="filter_preset_none">No saved presets</string>
     <string name="filter_preset_default">Default preset</string>
     <string name="filter_preset_remove_default">Remove default</string>
     <string name="filter_preset_delete">Delete preset</string>
     <string name="filter_preset_search_text">Search: %1$s</string>
-    <string name="filter_preset_search_not_default">Includes search text, so it can\'t be the default</string>
+    <string name="filter_preset_favorite">Show as chip</string>
+    <string name="filter_preset_unfavorite">Hide chip</string>
+    <string name="filter_preset_help">Tap a preset to edit it in the filter sheet. Starred presets show as chips next to Popular and Latest. The default preset fills the filter sheet and opens from the filter icon in Browse. Drag to reorder.</string>
     <string name="stepper_clamped">Will be set to %1$s</string>
     <string name="stepper_decrease">Decrease</string>
     <string name="stepper_enter_value">Enter value (%1$s to %2$s)</string>

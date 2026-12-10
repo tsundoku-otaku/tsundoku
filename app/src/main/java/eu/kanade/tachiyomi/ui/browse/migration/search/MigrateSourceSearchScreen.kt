@@ -139,9 +139,6 @@ data class MigrateSourceSearchScreen(
                     onReset = viewModel::resetFilters,
                     onFilter = { viewModel.applyFilters() },
                     onUpdate = viewModel::setFilters,
-                    onOpenPresets = { /* Migration search doesn't support presets */ },
-                    currentSearchQuery = null,
-                    onSavePreset = { _, _, _ -> },
                 )
             }
             is BrowseSourceViewModel.Dialog.Migrate -> {
