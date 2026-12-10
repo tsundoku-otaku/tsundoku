@@ -621,17 +621,28 @@ class BrowseSourceViewModel(
             "BrowseSource: saveFilterPreset name=$name, setAsDefault=$setAsDefault, " +
                 "includeSearchText=$includeSearchText, sourceId=$sourceId"
         }
-        val currentQuery = state.value.pendingQuery?.takeIf { it.isNotBlank() }
         manageFilterPresets.savePreset(
             sourceId = sourceId,
             name = name,
             filters = state.value.pendingFilters, // Save pendingFilters (what user is editing)
             setAsDefault = setAsDefault,
-            searchQuery = if (includeSearchText && !setAsDefault) currentQuery else null,
+            searchQuery = presetQuery(setAsDefault, includeSearchText),
             favorite = favorite,
         )
         logcat(LogPriority.INFO) { "BrowseSource: Preset '$name' saved" }
     }
+
+    fun findDuplicateFilterPreset(name: String, setAsDefault: Boolean, includeSearchText: Boolean): FilterPreset? {
+        return manageFilterPresets.findDuplicate(
+            sourceId = sourceId,
+            name = name,
+            filters = state.value.pendingFilters,
+            searchQuery = presetQuery(setAsDefault, includeSearchText),
+        )
+    }
+
+    private fun presetQuery(setAsDefault: Boolean, includeSearchText: Boolean): String? =
+        state.value.pendingQuery?.takeIf { includeSearchText && !setAsDefault && it.isNotBlank() }
 
     fun loadFilterPreset(presetId: Long) {
         if (source !is CatalogueSource) return

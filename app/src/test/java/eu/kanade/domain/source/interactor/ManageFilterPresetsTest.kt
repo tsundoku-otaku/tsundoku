@@ -127,6 +127,16 @@ class ManageFilterPresetsTest {
     }
 
     @Test
+    fun `findDuplicate matches the name or the same filters and search text`() {
+        manage.savePreset(1L, "Mine", filters(true), searchQuery = "q")
+
+        assertEquals("Mine", manage.findDuplicate(1L, " mine ", filters(false), null)?.name)
+        assertEquals("Mine", manage.findDuplicate(1L, "other", filters(true), "q")?.name)
+        assertNull(manage.findDuplicate(1L, "other", filters(true), null))
+        assertNull(manage.findDuplicate(1L, "other", filters(false), "q"))
+    }
+
+    @Test
     fun `movePreset reorders the stored list`() {
         stored = FilterPresetList(listOf(preset(1), preset(2), preset(3)))
 

@@ -42,22 +42,18 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import tachiyomi.presentation.core.components.material.Button
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
 fun FilterPresetsDialog(
     onDismissRequest: () -> Unit,
     presets: List<FilterPreset>,
-    currentSearchQuery: String?,
-    onSavePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) -> Unit,
     onLoadPreset: (Long) -> Unit,
     onDeletePreset: (Long) -> Unit,
     onSetDefaultPreset: (Long?) -> Unit,
     onSetFavoritePreset: (Long, Boolean) -> Unit,
     onMovePreset: (Long, Int) -> Unit,
 ) {
-    var showSaveDialog by remember { mutableStateOf(false) }
     val ordered = remember { presets.toMutableStateList() }
     val lazyListState = rememberLazyListState()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
@@ -81,18 +77,11 @@ fun FilterPresetsDialog(
             modifier = Modifier.padding(vertical = 16.dp),
         ) {
             item(key = "header") {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text(
-                        text = stringResource(TDMR.strings.filter_presets_title),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Button(
-                        onClick = { showSaveDialog = true },
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    ) {
-                        Text(stringResource(TDMR.strings.filter_preset_save_current))
-                    }
-                }
+                Text(
+                    text = stringResource(TDMR.strings.filter_presets_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                )
             }
 
             items(ordered, key = { it.id }) { preset ->
@@ -135,17 +124,6 @@ fun FilterPresetsDialog(
                 }
             }
         }
-    }
-
-    if (showSaveDialog) {
-        SavePresetDialog(
-            hasSearchText = !currentSearchQuery.isNullOrBlank(),
-            onDismiss = { showSaveDialog = false },
-            onSave = { name, setAsDefault, includeSearchText, favorite ->
-                onSavePreset(name, setAsDefault, includeSearchText, favorite)
-                showSaveDialog = false
-            },
-        )
     }
 }
 
@@ -231,9 +209,11 @@ private fun PresetActions(
 @Composable
 internal fun SavePresetDialog(
     hasSearchText: Boolean,
+    findDuplicate: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> FilterPreset?,
     onDismiss: () -> Unit,
     onSave: (name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) -> Unit,
 ) {
+    var duplicate by remember { mutableStateOf<FilterPreset?>(null) }
     var presetName by remember { mutableStateOf("") }
     var favorite by remember { mutableStateOf(true) }
     var setAsDefault by remember { mutableStateOf(false) }
@@ -264,7 +244,10 @@ internal fun SavePresetDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(presetName, setAsDefault, includeSearchText, favorite) },
+                onClick = {
+                    duplicate = findDuplicate(presetName, setAsDefault, includeSearchText)
+                    if (duplicate == null) onSave(presetName, setAsDefault, includeSearchText, favorite)
+                },
                 enabled = presetName.isNotBlank(),
             ) {
                 Text(stringResource(MR.strings.action_save))
@@ -276,6 +259,41 @@ internal fun SavePresetDialog(
             }
         },
     )
+
+    duplicate?.let { existing ->
+        val sameName = existing.name.trim().equals(presetName.trim(), ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { duplicate = null },
+            title = { Text(stringResource(TDMR.strings.filter_preset_duplicate_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (sameName) {
+                            TDMR.strings.filter_preset_duplicate_name
+                        } else {
+                            TDMR.strings.filter_preset_duplicate_filters
+                        },
+                        existing.name,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        duplicate = null
+                        onSave(presetName, setAsDefault, includeSearchText, favorite)
+                    },
+                ) {
+                    Text(stringResource(TDMR.strings.filter_preset_add_anyway))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { duplicate = null }) {
+                    Text(stringResource(MR.strings.action_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable

@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -53,6 +54,8 @@ fun SourceFilterDialog(
     onUpdate: (FilterList) -> Unit,
     onOpenPresets: (() -> Unit)? = null,
     currentSearchQuery: String? = null,
+    findDuplicatePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> FilterPreset? =
+        { _, _, _ -> null },
     onSavePreset: ((name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) -> Unit)? =
         null,
 ) {
@@ -115,6 +118,7 @@ fun SourceFilterDialog(
     if (showSaveDialog && onSavePreset != null) {
         SavePresetDialog(
             hasSearchText = !currentSearchQuery.isNullOrBlank(),
+            findDuplicate = findDuplicatePreset,
             onDismiss = { showSaveDialog = false },
             onSave = { name, setAsDefault, includeSearchText, favorite ->
                 onSavePreset(name, setAsDefault, includeSearchText, favorite)

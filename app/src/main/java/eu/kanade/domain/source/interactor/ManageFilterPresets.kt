@@ -88,6 +88,14 @@ class ManageFilterPresets(
         }
     }
 
+    /** A preset with the same name, or with the same filters and search text. */
+    fun findDuplicate(sourceId: Long, name: String, filters: FilterList, searchQuery: String?): FilterPreset? {
+        val presets = getPresets(sourceId).presets
+        presets.find { it.name.trim().equals(name.trim(), ignoreCase = true) }?.let { return it }
+        val filterState = serializeFilters(filters)
+        return presets.find { it.filterState == filterState && it.searchQuery == searchQuery }
+    }
+
     fun getPreset(sourceId: Long, presetId: Long): FilterPreset? {
         return getPresets(sourceId).presets.find { it.id == presetId }
     }

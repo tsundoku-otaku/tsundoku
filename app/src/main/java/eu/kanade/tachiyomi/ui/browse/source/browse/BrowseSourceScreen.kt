@@ -538,14 +538,13 @@ data class BrowseSourceScreen(
                     onOpenPresets = viewModel::openPresetSheet,
                     currentSearchQuery = state.pendingQuery,
                     onSavePreset = viewModel::saveFilterPreset,
+                    findDuplicatePreset = viewModel::findDuplicateFilterPreset,
                 )
             }
             is BrowseSourceViewModel.Dialog.FilterPresets -> {
                 FilterPresetsDialog(
                     onDismissRequest = viewModel::closePresetSheet,
                     presets = presets,
-                    currentSearchQuery = state.pendingQuery,
-                    onSavePreset = viewModel::saveFilterPreset,
                     onLoadPreset = viewModel::loadFilterPreset,
                     onDeletePreset = viewModel::deleteFilterPreset,
                     onSetDefaultPreset = viewModel::setDefaultFilterPreset,
