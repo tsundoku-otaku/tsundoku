@@ -342,6 +342,7 @@ object SettingsTranslationScreen : SearchableSettings {
                         try {
                             val loaded = engine.listModels()
                             if (loaded.isEmpty()) {
+                                modelLists.remove(engineId)
                                 modelListErrors[engineId] = configKey to "✗ $noModelsStr"
                             } else {
                                 modelLists[engineId] = configKey to loaded
