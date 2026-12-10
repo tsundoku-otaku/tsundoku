@@ -10,8 +10,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -50,8 +52,12 @@ fun SourceFilterDialog(
     onFilter: () -> Unit,
     onUpdate: (FilterList) -> Unit,
     onOpenPresets: (() -> Unit)? = null,
+    currentSearchQuery: String? = null,
+    onSavePreset: ((name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) -> Unit)? =
+        null,
 ) {
     val updateFilters = { onUpdate(filters) }
+    var showSaveDialog by remember { mutableStateOf(false) }
 
     AdaptiveSheet(onDismissRequest = onDismissRequest) {
         LazyColumn {
@@ -71,14 +77,20 @@ fun SourceFilterDialog(
                         )
                     }
 
+                    if (onSavePreset != null) {
+                        IconButton(onClick = { showSaveDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Save,
+                                contentDescription = stringResource(TDMR.strings.filter_preset_save_title),
+                            )
+                        }
+                    }
                     if (onOpenPresets != null) {
-                        TextButton(onClick = onOpenPresets) {
+                        IconButton(onClick = onOpenPresets) {
                             Icon(
                                 imageVector = Icons.Outlined.BookmarkBorder,
-                                contentDescription = null,
-                                modifier = Modifier.padding(end = 8.dp),
+                                contentDescription = stringResource(TDMR.strings.filter_presets_title),
                             )
-                            Text(stringResource(TDMR.strings.filter_presets_title))
                         }
                     }
 
@@ -98,6 +110,17 @@ fun SourceFilterDialog(
                 FilterItem(it, updateFilters)
             }
         }
+    }
+
+    if (showSaveDialog && onSavePreset != null) {
+        SavePresetDialog(
+            hasSearchText = !currentSearchQuery.isNullOrBlank(),
+            onDismiss = { showSaveDialog = false },
+            onSave = { name, setAsDefault, includeSearchText, favorite ->
+                onSavePreset(name, setAsDefault, includeSearchText, favorite)
+                showSaveDialog = false
+            },
+        )
     }
 }
 

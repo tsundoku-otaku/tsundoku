@@ -536,6 +536,8 @@ data class BrowseSourceScreen(
                     onFilter = { viewModel.applyFilters() },
                     onUpdate = viewModel::setFilters,
                     onOpenPresets = viewModel::openPresetSheet,
+                    currentSearchQuery = state.pendingQuery,
+                    onSavePreset = viewModel::saveFilterPreset,
                 )
             }
             is BrowseSourceViewModel.Dialog.FilterPresets -> {

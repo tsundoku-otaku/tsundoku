@@ -86,17 +86,9 @@ fun FilterPresetsDialog(
                         text = stringResource(TDMR.strings.filter_presets_title),
                         style = MaterialTheme.typography.titleLarge,
                     )
-                    Text(
-                        text = stringResource(TDMR.strings.filter_preset_help),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
                     Button(
                         onClick = { showSaveDialog = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
+                        modifier = Modifier.padding(vertical = 12.dp),
                     ) {
                         Text(stringResource(TDMR.strings.filter_preset_save_current))
                     }
