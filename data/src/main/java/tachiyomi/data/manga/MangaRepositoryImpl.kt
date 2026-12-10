@@ -172,8 +172,8 @@ class MangaRepositoryImpl(
         return database.mangaQueries.getFavoritesEntry(MangaMapper::mapMangaEntry).awaitAsList()
     }
 
-    override suspend fun getFavoritesEntryPaged(afterId: Long, limit: Long): List<Manga> {
-        return database.mangaQueries.getFavoritesEntryPaged(afterId, limit, MangaMapper::mapMangaEntry).awaitAsList()
+    override suspend fun getFavoritesAfter(afterId: Long, limit: Long): List<Manga> {
+        return database.mangaQueries.getFavoritesAfter(afterId, limit, MangaMapper::mapManga).awaitAsList()
     }
 
     override fun getFavoritesEntryBySourceId(sourceId: Long): Flow<List<Manga>> {
