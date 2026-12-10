@@ -407,6 +407,7 @@ class BrowseSourceViewModel(
         mutableState.update {
             it.copy(
                 pendingFilters = filters,
+                toolbarQuery = preset.searchQuery,
                 appliedPresetQuery = preset.searchQuery,
                 activePresetId = presetId,
             )
