@@ -78,6 +78,14 @@ class NvidiaNimTranslateEngine(
             preferences.nvidiaNimModel().get().isNotBlank()
     }
 
+    override val supportsModelList: Boolean = true
+
+    override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
+        val baseUrl = preferences.nvidiaNimBaseUrl().get().trim().trimEnd('/')
+        val modelsUrl = if (baseUrl.endsWith("/v1")) "$baseUrl/models" else "$baseUrl/v1/models"
+        ModelLists.openAiCompatible(client, modelsUrl, preferences.nvidiaNimApiKey().get().trim())
+    }
+
     override suspend fun translate(
         texts: List<String>,
         sourceLanguage: String,

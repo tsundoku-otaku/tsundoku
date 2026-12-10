@@ -52,7 +52,8 @@ class OllamaTranslateEngine(
     private data class GenerateRequest(
         val model: String,
         val prompt: String,
-        val stream: Boolean = false,
+        val stream: Boolean,
+        val think: Boolean? = null,
     )
 
     @Serializable
@@ -67,6 +68,12 @@ class OllamaTranslateEngine(
         // Check if Ollama is reachable
         return preferences.ollamaUrl().get().isNotBlank() &&
             preferences.ollamaModel().get().isNotBlank()
+    }
+
+    override val supportsModelList: Boolean = true
+
+    override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
+        ModelLists.ollama(client, preferences.ollamaUrl().get().trim().trimEnd('/'))
     }
 
     override suspend fun translate(
@@ -126,6 +133,11 @@ class OllamaTranslateEngine(
             model = model,
             prompt = prompt,
             stream = false,
+            think = when (preferences.ollamaThinking().get()) {
+                "on" -> true
+                "off" -> false
+                else -> null
+            },
         )
 
         val requestBody = json.encodeToString(GenerateRequest.serializer(), request)

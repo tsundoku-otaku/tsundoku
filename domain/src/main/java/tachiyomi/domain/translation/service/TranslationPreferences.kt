@@ -104,6 +104,16 @@ class TranslationPreferences(
      */
     fun openAiApiKey() = secret(Secret.OPENAI_API_KEY, "")
 
+    fun openAiModel() = preferenceStore.getString(
+        "translation_openai_model",
+        "gpt-6-luna",
+    )
+
+    fun openAiReasoningEffort() = preferenceStore.getString(
+        "translation_openai_reasoning_effort",
+        "",
+    )
+
     /**
      * NVIDIA NIM base URL.
      */
@@ -144,6 +154,16 @@ class TranslationPreferences(
      * DeepSeek API key.
      */
     fun deepSeekApiKey() = secret(Secret.DEEPSEEK_API_KEY, "")
+
+    fun deepSeekModel() = preferenceStore.getString(
+        "translation_deepseek_model",
+        "deepseek-flash",
+    )
+
+    fun deepSeekThinking() = preferenceStore.getBoolean(
+        "translation_deepseek_thinking",
+        false,
+    )
 
     /**
      * Custom system prompt for DeepSeek models. Blank means use [TranslationPromptDefaults.DEFAULT_SYSTEM_PROMPT].
@@ -196,6 +216,11 @@ class TranslationPreferences(
     /**
      * Ollama model name.
      */
+    fun ollamaThinking() = preferenceStore.getString(
+        "translation_ollama_thinking",
+        "",
+    )
+
     fun ollamaModel() = preferenceStore.getString(
         "translation_ollama_model",
         "llama3",
@@ -371,7 +396,12 @@ class TranslationPreferences(
 
     fun geminiModel() = preferenceStore.getString(
         "translation_gemini_model",
-        "gemini-2.0-flash",
+        "gemini-3.6-flash",
+    )
+
+    fun geminiThinkingLevel() = preferenceStore.getString(
+        "translation_gemini_thinking_level",
+        "",
     )
 
     /**

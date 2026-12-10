@@ -26,6 +26,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Choose how far one volume key press scrolls in the novel reader [@mrissaoussama](https://github.com/mrissaoussama) [#519](https://github.com/tsundoku-otaku/tsundoku/pull/519)
 - Progress slider mode in novel reader settings and an option to hide the WebView scrollbar [@mrissaoussama](https://github.com/mrissaoussama) [#518](https://github.com/tsundoku-otaku/tsundoku/pull/518)
 - Categories for novel reader find & replace rules and CSS/JS snippets [@mrissaoussama](https://github.com/mrissaoussama) [#516](https://github.com/tsundoku-otaku/tsundoku/pull/516)
+- Choose the translation model from a list fetched from the server, and optional thinking mode for LLM engines [@mrissaoussama](https://github.com/mrissaoussama) [#527](https://github.com/tsundoku-otaku/tsundoku/pull/527)
 
 
 ### Changed
@@ -71,6 +72,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Fix duplicate app folders created by concurrent storage lookups [@mrissaoussama](https://github.com/mrissaoussama) [#504](https://github.com/tsundoku-otaku/tsundoku/pull/504)
 - WebView reader images load through the app's network client and are cached on disk [@mrissaoussama](https://github.com/mrissaoussama) [#520](https://github.com/tsundoku-otaku/tsundoku/pull/520)
 - EPUB 3 books with a landmarks nav before the toc nav get their table of contents [@mrissaoussama](https://github.com/mrissaoussama) [#514](https://github.com/tsundoku-otaku/tsundoku/pull/514)
+- DeepSeek and OpenAI translation failing with a missing model error [@mrissaoussama](https://github.com/mrissaoussama) [#527](https://github.com/tsundoku-otaku/tsundoku/pull/527)
 
 ### Other
 - Add link to Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#442](https://github.com/tsundoku-otaku/tsundoku/pull/442)
