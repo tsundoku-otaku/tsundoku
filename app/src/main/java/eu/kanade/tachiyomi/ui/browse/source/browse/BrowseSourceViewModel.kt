@@ -388,14 +388,19 @@ class BrowseSourceViewModel(
         }
     }
 
+    private fun filterState(filter: Any?): Any? = when (filter) {
+        is SourceModelFilter.Group<*> -> filter.state.map(::filterState)
+        is SourceModelFilter.Sort -> filter.state?.let { it.index to it.ascending }
+        is SourceModelFilter<*> -> filter.state
+        else -> null
+    }
+
     fun applyFilters() {
         // Unsubmitted toolbar text is ignored like a plain filter apply, except a loaded preset's query
         val preset = state.value.pendingPreset
         val query = preset?.query ?: "".takeIf { preset?.dropsQuery == true }
         val unchangedPresetId = state.value.activePresetId.takeIf {
-            preset == null &&
-                ManageFilterPresets.serializeFilters(state.value.pendingFilters) ==
-                ManageFilterPresets.serializeFilters(state.value.filters)
+            preset == null && state.value.pendingFilters.map(::filterState) == state.value.filters.map(::filterState)
         }
         search(query = query, filters = state.value.pendingFilters)
         if (preset != null) {
