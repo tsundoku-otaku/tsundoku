@@ -64,6 +64,10 @@ object TelemetryConfig {
             .getCertificateFingerprints()
             .any { it == TSUNDOKU_CERTIFICATE_FINGERPRINT }
     }
+
+    fun recordException(throwable: Throwable) {
+        crashlytics?.recordException(throwable)
+    }
 }
 
 private val TSUNDOKU_PACKAGES = hashSetOf("app.tsundoku", "app.tsundoku.debug")

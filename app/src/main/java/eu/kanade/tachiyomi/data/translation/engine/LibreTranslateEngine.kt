@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.translation.engine
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.Dispatchers
@@ -16,17 +17,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import tachiyomi.domain.translation.model.TranslationEngine
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * LibreTranslate translation engine.
  * Uses the free and open-source LibreTranslate API.
  * https://github.com/LibreTranslate/LibreTranslate
  */
+@Inject
 class LibreTranslateEngine(
-    private val networkHelper: NetworkHelper = Injekt.get(),
-    private val preferences: TranslationPreferences = Injekt.get(),
+    private val networkHelper: NetworkHelper,
+    private val preferences: TranslationPreferences,
 ) : TranslationEngine {
 
     private val client: OkHttpClient

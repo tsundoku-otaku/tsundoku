@@ -73,6 +73,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - EPUB 3 books with a landmarks nav before the toc nav get their table of contents [@mrissaoussama](https://github.com/mrissaoussama) [#514](https://github.com/tsundoku-otaku/tsundoku/pull/514)
 
 ### Other
+- Merged v0.21.3 from Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#526](https://github.com/tsundoku-otaku/tsundoku/pull/526)
 - Add link to Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#442](https://github.com/tsundoku-otaku/tsundoku/pull/442)
 - Chapter search and word count share one HTML scanner [@mrissaoussama](https://github.com/mrissaoussama) [#464](https://github.com/tsundoku-otaku/tsundoku/pull/464)
 - Novel WebView reader serves its own URLs (custom font, local chapter origin) under the reserved `tsundoku.invalid` domain [@mrissaoussama](https://github.com/mrissaoussama) [#513](https://github.com/tsundoku-otaku/tsundoku/pull/513)
@@ -531,6 +532,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 This project was originally forked from Mihon, and, while we keep separate version numbers, we would like to note in our changelog when we merge from upstream, and link to their changelog to try to give appropriate credit.
 This project is greatly advantaged by building off all of their work, and their continued contributions!
 
+Merged from v0.21.3 [feadad5](https://github.com/mihonapp/mihon/commit/feadad5e1e2bf638be6e2ca317d11657b09d4596)
 Merged from v0.20.4 [df65072](https://github.com/mihonapp/mihon/commit/df6507256acce8e7f3660783a3db6dbd1a31b6b5)
 Merged from v0.20.1 [a8d3e39](https://github.com/mihonapp/mihon/commit/a8d3e397794aa7ecf51e1a8a85f9c247c14b1430)
 Merged from v0.20.0 [19f1d00](https://github.com/mihonapp/mihon/commit/19f1d00fcbef6ab7783066ff9ae8e377f696b231)
@@ -539,4 +541,4 @@ Merged from v0.19.7 [25d4bf5](https://github.com/mihonapp/mihon/commit/25d4bf5e2
 Merged from v0.19.4 [81871a3](https://github.com/mihonapp/mihon/commit/81871a34694c8e408d907731292b7266c5b993cc)
 Forked from Mihon v0.19.3 [7161bc2](https://github.com/mihonapp/mihon/commit/7161bc2e825bdfd66a1829f7dce42bd0570b1008)
 
-[mihon]: https://github.com/mihonapp/mihon/blob/df6507256acce8e7f3660783a3db6dbd1a31b6b5/CHANGELOG.md
+[mihon]: https://github.com/mihonapp/mihon/blob/feadad5e1e2bf638be6e2ca317d11657b09d4596/CHANGELOG.md

@@ -24,11 +24,12 @@ class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker {
 
     // Komga is self-hosted; DNS.SYSTEM avoids DoH breaking IP-based addressing, rateLimitExempt
     // because a self-hosted server isn't a novel/manga source and shouldn't be paced like one.
-    override val client: OkHttpClient =
+    override val client: OkHttpClient by lazy {
         networkService.client.newBuilder()
             .dns(Dns.SYSTEM)
             .build()
             .rateLimitExempt()
+    }
 
     val api by lazy { KomgaApi(id, client) }
 
@@ -97,7 +98,7 @@ class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker {
     override suspend fun match(manga: Manga): TrackSearch? =
         try {
             api.getTrackSearch(manga.url)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
 
@@ -110,4 +111,6 @@ class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker {
         } else {
             null
         }
+
+    override suspend fun updateUserConfig() = Unit
 }

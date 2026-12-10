@@ -29,6 +29,7 @@ import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.widget.NestedScrollView
+import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
@@ -71,10 +72,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
 import logcat.logcat
+import mihon.app.di.appGraph
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.injectLazy
 import kotlin.math.roundToInt
 
 class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
@@ -88,14 +89,16 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private val textRenderer by lazy {
         NovelTextRenderer(activity, preferences, scope, ::onLinkClicked)
     }
-    private val preferences: ReaderPreferences by injectLazy()
-    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by injectLazy()
+    private val preferences: ReaderPreferences by lazy { activity.appGraph.readerPreferences }
+    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by lazy {
+        activity.appGraph.libraryPreferences
+    }
     private val contentPipeline = ContentPipeline(preferences)
     private var isAutoScrolling = false
     private var autoScrollJob: Job? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val config = NovelConfig(scope)
+    private val config = NovelConfig(scope, preferences)
     private val navigator get() = config.navigator
 
     private var loadJob: Job? = null
@@ -548,7 +551,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (!preferences.novelMarkShortChapterAsRead.get()) return false
         val chapter = page?.chapter?.chapter ?: return false
         // A search jump sets last_page_read to the match, but a chapter that fits on screen is still read whole.
-        return !chapter.read && (chapter.last_page_read <= 0 || activity.viewModel.isSearchJumpChapter(chapter.id))
+        return !chapter.read && (chapter.lastPageRead <= 0 || activity.viewModel.isSearchJumpChapter(chapter.id))
     }
 
     private fun syncShortChapterProgressIfNeeded() {
@@ -1302,7 +1305,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         context = activity,
         scope = scope,
         preferences = preferences,
-        localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
+        localSource = { activity.viewModel.source as? tachiyomi.source.local.LocalNovelSource },
         host = object : TextViewNarration.Host {
             override fun locate(chapterId: Long, texts: List<String?>): List<IntRange?>? {
                 val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return null
@@ -1642,7 +1645,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     val headerView = TextView(activity).apply {
                         text = activity.chapterTitleOrNumber(
                             preparedChapter.chapter.name,
-                            preparedChapter.chapter.chapter_number.toDouble(),
+                            preparedChapter.chapter.chapterNumber,
                         )
                         textSize = 18f
                         themed(ChromeColor.MUTED)
@@ -1987,7 +1990,13 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         } ?: point?.let { (x, y) -> loadedChapters.firstNotNullOfOrNull { locateText(it, y, x) } }
         val target = pointTarget?.first ?: loadedChapters.getOrNull(currentChapterIndex) ?: loadedChapters.firstOrNull()
         val offset = pointTarget?.second ?: target?.let { locateText(it, scrollView.scrollY, null)?.second }
-        startReadingAt(target, offset, point, alignToSentence = alignToSentence ?: (pointTarget != null), fromViewport = true)
+        startReadingAt(
+            target,
+            offset,
+            point,
+            alignToSentence = alignToSentence ?: (pointTarget != null),
+            fromViewport = true,
+        )
     }
 
     private fun startReadingAt(
@@ -2003,7 +2012,12 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val narrationTarget = target ?: currentNarrationTarget()
         clearPendingTtsInit()
         val deferred = awaitNarrationLookup(narrationTarget) {
-            val current = target?.let { old -> loadedChapters.firstOrNull { it.chapter.chapter.id == old.chapter.chapter.id } }
+            val current = target?.let { old ->
+                loadedChapters.firstOrNull {
+                    it.chapter.chapter.id ==
+                        old.chapter.chapter.id
+                }
+            }
             when {
                 target != null && current !== target -> Unit
                 fromViewport && offset == null ->
@@ -2019,7 +2033,8 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val pendingId = narrationTarget?.chapter?.chapter?.id
             if ((offset != null || fromViewport) && pendingId != null && narrationTarget.isTextSet == false) {
                 cancelNarrationHandoff()
-                pendingNarrationOffset = PendingNarrationStart(pendingId, offset, point, ttsStartGeneration, pauseGeneration)
+                pendingNarrationOffset =
+                    PendingNarrationStart(pendingId, offset, point, ttsStartGeneration, pauseGeneration)
                 return
             }
             startNarration(narrationTarget, offset)
@@ -2315,7 +2330,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
 
         val headerView = TextView(activity).apply {
-            text = activity.chapterTitleOrNumber(chapter.chapter.name, chapter.chapter.chapter_number.toDouble())
+            text = activity.chapterTitleOrNumber(chapter.chapter.name, chapter.chapter.chapterNumber)
             textSize = 18f
             themed(ChromeColor.MUTED)
             gravity = Gravity.CENTER
@@ -2510,7 +2525,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (activity.viewModel.state.value.isLoadingAdjacentChapter) return
         scope.launch {
             val base = withContext(Dispatchers.IO) {
-                activity.viewModel.getSource()?.getChapterUrlOrNull(loaded.chapter.chapter)
+                activity.viewModel.source?.getChapterUrlOrNull(loaded.chapter.chapter.toSChapter())
             }?.toHttpUrlOrNull() ?: NovelWebViewHosts.LOCAL_BASE_URL.toHttpUrlOrNull() ?: return@launch
             val url = base.resolve(span.url.trim())?.toString() ?: return@launch
             val chapter = activity.viewModel.findNovelChapterByLink(url)
@@ -2587,7 +2602,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val opensAtLink = pendingLink?.chapterId == page.chapter.chapter.id
         if (opensAtLink) pendingLink = null
         val jumpProgress = if (opensAtLink) null else activity.viewModel.takeJumpProgress(page.chapter)
-        val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
+        val savedProgress = jumpProgress ?: page.chapter.chapter.lastPageRead
         val isRead = page.chapter.chapter.read
         logcat(LogPriority.DEBUG) {
             "NovelViewer: Restoring progress, savedProgress=$savedProgress, isRead=$isRead for ${page.chapter.chapter.name}"
@@ -2753,7 +2768,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
         pendingNarrationOffset?.takeIf { it.chapterId == loaded.chapter.chapter.id }?.let { pending ->
             pendingNarrationOffset = null
-            if (pending.generation != ttsStartGeneration || pending.pauses != pauseGeneration || !useNarration(loaded)) {
+            if (pending.generation != ttsStartGeneration || pending.pauses != pauseGeneration ||
+                !useNarration(loaded)
+            ) {
                 return@let
             }
             val offset = pending.offset
@@ -3121,7 +3138,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return null
         return activity.chapterTitleOrNumber(
             loaded.chapter.chapter.name,
-            loaded.chapter.chapter.chapter_number.toDouble(),
+            loaded.chapter.chapter.chapterNumber,
         )
     }
 

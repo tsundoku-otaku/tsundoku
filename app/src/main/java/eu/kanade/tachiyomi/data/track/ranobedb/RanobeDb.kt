@@ -222,6 +222,8 @@ class RanobeDb(id: Long) : BaseTracker(id, "RanobeDB"), DeletableTracker {
         saveCredentials(username.ifBlank { "cookie_auth" }, password)
     }
 
+    override suspend fun updateUserConfig() = Unit
+
     private fun extractBookId(track: Track): Long? {
         if (track.remote_id > 0) return track.remote_id
         val url = track.tracking_url

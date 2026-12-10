@@ -2,6 +2,9 @@ package tachiyomi.source.local.image
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import tachiyomi.core.common.storage.nameWithoutExtension
@@ -16,6 +19,8 @@ private const val DEFAULT_COVER_NAME = "cover.jpg"
  * Uses [LocalNovelSourceFileSystem] to resolve novel directories,
  * unlike [LocalCoverManager] which uses the manga file system.
  */
+@Inject
+@SingleIn(AppScope::class)
 class LocalNovelCoverManager(
     private val context: Context,
     private val fileSystem: LocalNovelSourceFileSystem,

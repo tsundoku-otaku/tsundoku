@@ -2,6 +2,9 @@ package eu.kanade.tachiyomi.jsplugin
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
@@ -28,21 +31,22 @@ import logcat.LogPriority
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.storage.service.StorageManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 
 /**
  * Manages JavaScript plugins from LNReader-compatible repositories.
  * Handles fetching plugin lists, downloading plugins, caching, and creating JsSource instances.
  */
+@Inject
+@SingleIn(AppScope::class)
 class JsPluginManager(
     private val context: Context,
+    private val networkHelper: NetworkHelper,
+    private val sourcePreferences: SourcePreferences,
+    private val storageManager: StorageManager,
 ) {
-    private val networkHelper: NetworkHelper = Injekt.get()
-    private val sourcePreferences: SourcePreferences = Injekt.get()
-    private val storageManager: StorageManager = Injekt.get()
 
     // Plugin repo/list/icon fetches, not a source's own content requests (JsSource routes
     // through JSLibraryProvider's fetch() instead) - not paced by novel-source throttling.
@@ -167,7 +171,17 @@ class JsPluginManager(
 
                 val dedupedPlugins = allPlugins
                     .groupBy { it.id }
-                    .map { (_, dupes) -> dupes.reduce { newest, cur -> if (compareVersions(cur.version, newest.version) > 0) cur else newest } }
+                    .map { (_, dupes) ->
+                        dupes.reduce { newest, cur ->
+                            if (compareVersions(cur.version, newest.version) >
+                                0
+                            ) {
+                                cur
+                            } else {
+                                newest
+                            }
+                        }
+                    }
                 _availablePlugins.value = dedupedPlugins
 
                 // Save to cache file
@@ -244,11 +258,9 @@ class JsPluginManager(
             }
 
             // Save to disk
-            val pluginFile = dir.replaceFile("${plugin.id}.js") ?: throw Exception("Failed to create plugin file")
-            pluginFile.writeUtf8(code)
+            dir.replaceFileWith("${plugin.id}.js", code)
 
             // Save metadata
-            val metadataFile = dir.replaceFile("${plugin.id}.json") ?: throw Exception("Failed to create metadata file")
             val installedPlugin = InstalledJsPlugin(
                 plugin = plugin,
                 code = code,
@@ -257,7 +269,7 @@ class JsPluginManager(
             )
             val metadataJson = json.encodeToString(installedPlugin.plugin)
             logcat(LogPriority.INFO) { "Saving metadata for ${plugin.id}: ${metadataJson.take(200)}" }
-            metadataFile.writeText(metadataJson)
+            dir.replaceFileWith("${plugin.id}.json", metadataJson)
 
             // Update state
             _installedPlugins.update { current ->
@@ -340,12 +352,10 @@ class JsPluginManager(
                 return@withContext false
             }
 
-            val pluginFile = dir.replaceFile("${plugin.id}.js") ?: throw Exception("Failed to create plugin file")
-            pluginFile.writeUtf8(code)
+            dir.replaceFileWith("${plugin.id}.js", code)
 
-            val metadataFile = dir.replaceFile("${plugin.id}.json") ?: throw Exception("Failed to create metadata file")
             val metadataJson = json.encodeToString(plugin)
-            metadataFile.writeText(metadataJson)
+            dir.replaceFileWith("${plugin.id}.json", metadataJson)
 
             val installedPlugin = InstalledJsPlugin(
                 plugin = plugin,
@@ -750,6 +760,27 @@ class JsPluginManager(
             return null
         }
         return findFile(name) ?: tmpFile
+    }
+
+    /**
+     * Writes [text] to a staged file first, so a failed write keeps the installed file.
+     */
+    private fun UniFile.replaceFileWith(name: String, text: String) {
+        val stagedName = "$name.part"
+        findFile(stagedName)?.delete()
+        val staged = createFile(stagedName) ?: throw IOException("Unable to create $stagedName")
+        try {
+            staged.writeUtf8(text)
+        } catch (e: Exception) {
+            staged.delete()
+            throw e
+        }
+        findFile(name)?.delete()
+        if (!staged.renameTo(name)) {
+            staged.delete()
+            val target = replaceFile(name) ?: throw IOException("Unable to replace $name")
+            target.writeUtf8(text)
+        }
     }
 
     private fun UniFile.readText(): String {

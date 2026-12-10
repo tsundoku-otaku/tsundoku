@@ -1,42 +1,54 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.model.JsPluginRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
-import mihon.core.viewmodel.StateViewModel
+import kotlinx.coroutines.launch
 import mihon.domain.extension.interactor.AddExtensionStore
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.interactor.RemoveExtensionStore
 import mihon.domain.extension.interactor.UpdateExtensionStores
 import mihon.domain.extension.model.ExtensionStore
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class NovelExtensionReposViewModel(
-    private val jsPluginManager: JsPluginManager = Injekt.get(),
-    private val getExtensionStores: GetExtensionStores = Injekt.get(),
-    private val addExtensionStore: AddExtensionStore = Injekt.get(),
-    private val removeExtensionStore: RemoveExtensionStore = Injekt.get(),
-    private val updateExtensionStores: UpdateExtensionStores = Injekt.get(),
-    private val extensionManager: ExtensionManager = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
-) : StateViewModel<NovelRepoScreenState>(NovelRepoScreenState.Loading) {
+    private val jsPluginManager: JsPluginManager,
+    private val getExtensionStores: GetExtensionStores,
+    private val addExtensionStore: AddExtensionStore,
+    private val removeExtensionStore: RemoveExtensionStore,
+    private val updateExtensionStores: UpdateExtensionStores,
+    private val extensionManager: ExtensionManager,
+    private val sourcePreferences: SourcePreferences,
+) : ViewModel() {
+
+    val state: StateFlow<NovelRepoScreenState>
+        field = MutableStateFlow<NovelRepoScreenState>(NovelRepoScreenState.Loading)
 
     private val _events: Channel<NovelRepoEvent> = Channel(Int.MAX_VALUE)
     val events = _events.receiveAsFlow()
 
     init {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             combine(
                 jsPluginManager.repositories,
                 getExtensionStores.subscribe(isNovel = true),
@@ -47,9 +59,9 @@ class NovelExtensionReposViewModel(
                     kotlinRepos = kotlinRepos.toSet(),
                     disabledKotlinRepos = disabledKotlinRepos.toSet(),
                 )
-            }.collectLatest { state ->
-                mutableState.update {
-                    state.copy(dialog = (it as? NovelRepoScreenState.Success)?.dialog)
+            }.collectLatest { newState ->
+                state.update {
+                    newState.copy(dialog = (it as? NovelRepoScreenState.Success)?.dialog)
                 }
             }
         }
@@ -59,7 +71,7 @@ class NovelExtensionReposViewModel(
      * Create a JS plugin repository
      */
     fun createJsRepo(name: String, url: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             jsPluginManager.addRepository(name, url)
             dismissDialog()
         }
@@ -69,7 +81,7 @@ class NovelExtensionReposViewModel(
      * Add a Kotlin extension store (mihon extension index).
      */
     fun createKotlinRepo(indexUrl: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             addExtensionStore(indexUrl, isNovel = true).fold(
                 onSuccess = {
                     extensionManager.findAvailableExtensions()
@@ -81,14 +93,14 @@ class NovelExtensionReposViewModel(
     }
 
     fun deleteJsRepo(url: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             jsPluginManager.removeRepository(url)
             dismissDialog()
         }
     }
 
     fun deleteKotlinRepo(indexUrl: String) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             removeExtensionStore(indexUrl)
             sourcePreferences.disabledExtensionRepos.set(
                 sourcePreferences.disabledExtensionRepos.get() - indexUrl,
@@ -100,7 +112,7 @@ class NovelExtensionReposViewModel(
 
     fun setJsRepoEnabled(url: String, enabled: Boolean) {
         jsPluginManager.setRepositoryEnabled(url, enabled)
-        viewModelScope.launchIO { jsPluginManager.refreshAvailablePlugins() }
+        viewModelScope.launch(Dispatchers.IO) { jsPluginManager.refreshAvailablePlugins() }
     }
 
     fun setKotlinRepoEnabled(indexUrl: String, enabled: Boolean) {
@@ -109,18 +121,18 @@ class NovelExtensionReposViewModel(
                 if (enabled) disabledRepos - indexUrl else disabledRepos + indexUrl
             },
         )
-        viewModelScope.launchIO { extensionManager.findAvailableExtensions() }
+        viewModelScope.launch(Dispatchers.IO) { extensionManager.findAvailableExtensions() }
     }
 
     fun refreshRepos() {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             jsPluginManager.refreshAvailablePlugins(forceRefresh = true)
             updateExtensionStores()
         }
     }
 
     fun showDialog(dialog: NovelRepoDialog) {
-        mutableState.update {
+        state.update {
             when (it) {
                 NovelRepoScreenState.Loading -> it
                 is NovelRepoScreenState.Success -> it.copy(dialog = dialog)
@@ -129,7 +141,7 @@ class NovelExtensionReposViewModel(
     }
 
     fun dismissDialog() {
-        mutableState.update {
+        state.update {
             when (it) {
                 NovelRepoScreenState.Loading -> it
                 is NovelRepoScreenState.Success -> it.copy(dialog = null)

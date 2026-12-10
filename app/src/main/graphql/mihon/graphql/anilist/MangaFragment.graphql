@@ -1,0 +1,34 @@
+fragment MangaFragment on Media {
+  id
+  staff {
+    edges {
+      role
+      node {
+        name {
+          userPreferred
+        }
+      }
+    }
+  }
+  title {
+    userPreferred
+    english
+    native
+    romaji
+  }
+  synonyms
+  coverImage {
+    large
+  }
+  format
+  countryOfOrigin
+  status
+  chapters
+  description
+  startDate {
+    year
+    month
+    day
+  }
+  averageScore
+}

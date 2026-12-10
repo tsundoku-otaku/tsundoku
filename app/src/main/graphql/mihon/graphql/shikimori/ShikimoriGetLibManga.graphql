@@ -1,0 +1,23 @@
+query ShikimoriGetLibManga(
+  $remote_id: String!,
+) {
+  mangas(
+    ids: $remote_id,
+    limit: 1,
+  ) {
+    id
+    url
+    name
+    russian
+    english
+    japanese
+    synonyms
+    chapters
+    userRate {
+      id
+      chapters
+      status
+      score
+    }
+  }
+}

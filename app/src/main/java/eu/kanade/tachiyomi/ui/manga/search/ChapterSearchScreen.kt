@@ -1,18 +1,23 @@
 package eu.kanade.tachiyomi.ui.manga.search
 
-import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.manga.ChapterSearchScreenContent
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.download.ChapterContentReader
@@ -20,6 +25,7 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -27,15 +33,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
@@ -45,8 +51,6 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentSkipListMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -65,12 +69,7 @@ class ChapterSearchScreen(
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
 
-        val viewModel = viewModel<Model>(
-            factory = Model.Factory,
-            extras = CreationExtras {
-                set(Model.MANGA_ID_KEY, mangaId)
-            },
-        )
+        val viewModel = assistedMetroViewModel<Model, Model.Factory> { create(mangaId) }
         val state by viewModel.state.collectAsStateWithLifecycle()
 
         ChapterSearchScreenContent(
@@ -86,17 +85,28 @@ class ChapterSearchScreen(
         )
     }
 
+    @AssistedInject
     class Model(
-        private val mangaId: Long,
-        private val getManga: GetManga = Injekt.get(),
-        private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-        private val sourceManager: SourceManager = Injekt.get(),
-        private val downloadManager: DownloadManager = Injekt.get(),
-        private val contentReader: ChapterContentReader = ChapterContentReader(
-            Injekt.get<Application>(),
-            Injekt.get<DownloadProvider>(),
-        ),
-    ) : StateViewModel<State>(State()) {
+        @Assisted private val mangaId: Long,
+        private val getManga: GetManga,
+        private val getChaptersByMangaId: GetChaptersByMangaId,
+        private val sourceManager: SourceManager,
+        private val downloadManager: DownloadManager,
+        context: Context,
+        downloadProvider: DownloadProvider,
+    ) : ViewModel() {
+
+        @AssistedFactory
+        @ManualViewModelAssistedFactoryKey
+        @ContributesIntoMap(AppScope::class)
+        interface Factory : ManualViewModelAssistedFactory {
+            fun create(mangaId: Long): Model
+        }
+
+        private val contentReader: ChapterContentReader = ChapterContentReader(context, downloadProvider)
+
+        val state: StateFlow<State>
+            field = MutableStateFlow<State>(State())
 
         private var searchJob: Job? = null
         private var rangeJob: Job? = null
@@ -104,8 +114,8 @@ class ChapterSearchScreen(
         private var source: Source? = null
 
         init {
-            viewModelScope.launchIO {
-                val manga = getManga.await(mangaId) ?: return@launchIO
+            viewModelScope.launch(Dispatchers.IO) {
+                val manga = getManga.await(mangaId) ?: return@launch
                 val source = sourceManager.getOrStub(manga.source).also { source = it }
                 val readsLocally = source.isLocal() || manga.isLocalNovel()
                 if (!readsLocally) downloadManager.awaitDownloadCacheReady()
@@ -121,8 +131,8 @@ class ChapterSearchScreen(
                         )
                     }
                 // On the thread searches are submitted from, so one can't slip between the check and the replay.
-                withUIContext {
-                    mutableState.update { it.copy(manga = manga, chapters = chapters) }
+                withContext(Dispatchers.Main) {
+                    state.update { it.copy(manga = manga, chapters = chapters) }
                     val pending = state.value.submittedQuery
                     if (state.value.pendingSearch && pending != null) search(pending)
                 }
@@ -130,17 +140,17 @@ class ChapterSearchScreen(
         }
 
         fun updateQuery(query: String) {
-            mutableState.update { it.copy(query = query, regexError = null) }
+            state.update { it.copy(query = query, regexError = null) }
         }
 
         // Toggling an option is a new search for the text on screen, once anything was searched.
         fun updateOptions(options: ChapterSearchOptions) {
-            mutableState.update { it.copy(options = options, regexError = null) }
+            state.update { it.copy(options = options, regexError = null) }
             if (state.value.submittedQuery != null) search()
         }
 
         fun updateRange(from: String, to: String) {
-            mutableState.update { it.copy(rangeFrom = from, rangeTo = to) }
+            state.update { it.copy(rangeFrom = from, rangeTo = to) }
             rangeJob?.cancel()
             val submitted = state.value.submittedQuery ?: return
             rangeJob = viewModelScope.launch {
@@ -155,33 +165,33 @@ class ChapterSearchScreen(
             val generation = searchGeneration.incrementAndGet()
             val current = state.value
             if (query.isEmpty()) {
-                mutableState.update { it.copy(submittedQuery = null, isSearching = false, pendingSearch = false) }
+                state.update { it.copy(submittedQuery = null, isSearching = false, pendingSearch = false) }
                 return
             }
             // Recorded before validation, so fixing a bad range or pattern searches this query.
-            mutableState.update { it.copy(submittedQuery = query) }
+            state.update { it.copy(submittedQuery = query) }
 
             val regex = try {
                 ChapterTextSearch.buildRegex(query, current.options)
             } catch (e: PatternSyntaxException) {
-                mutableState.update { it.copy(regexError = e.description, isSearching = false, pendingSearch = false) }
+                state.update { it.copy(regexError = e.description, isSearching = false, pendingSearch = false) }
                 return
             }
-            mutableState.update { it.copy(regexError = null) }
+            state.update { it.copy(regexError = null) }
 
             val manga = current.manga
             val allChapters = current.chapters
             val source = source
             if (manga == null || allChapters == null || source == null) {
                 // Entry still loading; run once it is ready
-                mutableState.update { it.copy(pendingSearch = true) }
+                state.update { it.copy(pendingSearch = true) }
                 return
             }
 
             val from = parseRangeBound(current.rangeFrom)
             val to = parseRangeBound(current.rangeTo)
             if (from == null || to == null) {
-                mutableState.update {
+                state.update {
                     it.copy(
                         isSearching = false,
                         pendingSearch = false,
@@ -201,7 +211,7 @@ class ChapterSearchScreen(
                 }
             }
 
-            mutableState.update {
+            state.update {
                 it.copy(
                     pendingSearch = false,
                     isSearching = true,
@@ -214,7 +224,7 @@ class ChapterSearchScreen(
 
             val isLiteral = !current.options.isRegex && !current.options.wholeWord
             val ignoreCase = !current.options.caseSensitive
-            searchJob = viewModelScope.launchIO {
+            searchJob = viewModelScope.launch(Dispatchers.IO) {
                 val context = currentCoroutineContext()
                 val found = ConcurrentSkipListMap<Int, ChapterSearchResult>()
                 val searched = AtomicInteger()
@@ -223,7 +233,7 @@ class ChapterSearchScreen(
 
                 fun publish(finished: Boolean) {
                     lastPublish.set(System.currentTimeMillis())
-                    mutableState.update { state ->
+                    state.update { state ->
                         if (searchGeneration.get() != generation) return@update state
                         state.copy(
                             searchedCount = searched.get(),
@@ -295,14 +305,6 @@ class ChapterSearchScreen(
                 val trimmed = text.trim()
                 if (trimmed.isEmpty()) return Double.NaN
                 return trimmed.replace(',', '.').toDoubleOrNull()
-            }
-
-            val MANGA_ID_KEY = CreationExtras.Key<Long>()
-
-            val Factory = viewModelFactory {
-                initializer {
-                    Model(mangaId = get(MANGA_ID_KEY)!!)
-                }
             }
         }
     }

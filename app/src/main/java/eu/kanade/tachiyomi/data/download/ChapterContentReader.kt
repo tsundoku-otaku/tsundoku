@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.data.download
 import android.content.Context
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.source.model.Page
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import mihon.core.archive.ArchiveReader
 import mihon.core.archive.rewriteResolvedAssetRefs
@@ -37,7 +39,7 @@ class ChapterContentReader(
      *
      * @return the concatenated content, or `null` if nothing was found.
      */
-    fun readDownloadedContent(
+    suspend fun readDownloadedContent(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -71,9 +73,13 @@ class ChapterContentReader(
         }
         readsLocally -> ChapterTextReader(readChapter = { source.fetchPageText(Page(0, it.url)) }, onClose = {})
         else -> {
-            val chapterFiles = lazy { listMangaDir(manga, source) }
+            val listingLock = Mutex()
+            var chapterFiles: Map<String, UniFile>? = null
             ChapterTextReader(readChapter = {
-                readDownloadedContent(manga, it, source, chapterFiles.value)
+                val files = listingLock.withLock {
+                    chapterFiles ?: listMangaDir(manga, source).also { files -> chapterFiles = files }
+                }
+                readDownloadedContent(manga, it, source, files)
             }, onClose = {})
         }
     }
@@ -118,13 +124,13 @@ class ChapterContentReader(
     }
 
     /** The files of [manga]'s download directory by name. */
-    private fun listMangaDir(manga: Manga, source: eu.kanade.tachiyomi.source.Source): Map<String, UniFile> =
+    private suspend fun listMangaDir(manga: Manga, source: eu.kanade.tachiyomi.source.Source): Map<String, UniFile> =
         downloadProvider.findMangaDir(manga.title, source)?.listFiles().orEmpty()
             .mapNotNull { file -> file.name?.let { name -> name to file } }
             .toMap()
 
     /** [readDownloadedContent] for one chapter, finding its files in a listing of the download directory. */
-    private fun readDownloadedContent(
+    private suspend fun readDownloadedContent(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -147,7 +153,7 @@ class ChapterContentReader(
 
     // ── Internals ───────────────────────────────────────────────────
 
-    private fun readFromChapterDir(
+    private suspend fun readFromChapterDir(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -177,7 +183,7 @@ class ChapterContentReader(
      * When `findChapterDir` returns null, fall back to scanning the manga directory
      * for a CBZ whose base name matches the chapter.
      */
-    private fun readFromMangaDirCbz(
+    private suspend fun readFromMangaDirCbz(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -207,7 +213,7 @@ class ChapterContentReader(
      * Read all embedded images for [chapter] from its downloaded files.
      * Returns a map of filename → bytes, e.g. `"image_0.jpg" → ByteArray`.
      */
-    fun readChapterImages(
+    suspend fun readChapterImages(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -222,7 +228,7 @@ class ChapterContentReader(
         }
     }
 
-    private fun readImagesFromChapterDir(
+    private suspend fun readImagesFromChapterDir(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,
@@ -239,7 +245,7 @@ class ChapterContentReader(
         return if (isCbz) readImagesFromCbz(chapterDirOrCbz) else readImagesFromDirectory(chapterDirOrCbz)
     }
 
-    private fun readImagesFromMangaDirCbz(
+    private suspend fun readImagesFromMangaDirCbz(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,

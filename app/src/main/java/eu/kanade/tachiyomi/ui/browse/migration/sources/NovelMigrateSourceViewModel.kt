@@ -1,43 +1,55 @@
 package eu.kanade.tachiyomi.ui.browse.migration.sources
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.interactor.GetNovelSourcesWithFavoriteCount
 import eu.kanade.domain.source.interactor.SetMigrateSorting
 import eu.kanade.domain.source.service.SourcePreferences
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.Source
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class NovelMigrateSourceViewModel(
-    preferences: SourcePreferences = Injekt.get(),
-    private val getNovelSourcesWithFavoriteCount: GetNovelSourcesWithFavoriteCount = Injekt.get(),
-    private val setMigrateSorting: SetMigrateSorting = Injekt.get(),
-) : StateViewModel<NovelMigrateSourceViewModel.State>(State()) {
+    preferences: SourcePreferences,
+    private val getNovelSourcesWithFavoriteCount: GetNovelSourcesWithFavoriteCount,
+    private val setMigrateSorting: SetMigrateSorting,
+) : ViewModel() {
+
+    val state: StateFlow<NovelMigrateSourceViewModel.State>
+        field = MutableStateFlow<NovelMigrateSourceViewModel.State>(State())
 
     private val _channel = Channel<Event>(Int.MAX_VALUE)
     val channel = _channel.receiveAsFlow()
 
     init {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             getNovelSourcesWithFavoriteCount.subscribe()
                 .catch {
                     logcat(LogPriority.ERROR, it)
                     _channel.send(Event.FailedFetchingSourcesWithCount)
                 }
                 .collectLatest { sources ->
-                    mutableState.update {
+                    state.update {
                         it.copy(
                             isLoading = false,
                             items = sources.toList(),
@@ -47,11 +59,11 @@ class NovelMigrateSourceViewModel(
         }
 
         preferences.migrationSortingDirection.changes()
-            .onEach { mutableState.update { state -> state.copy(sortingDirection = it) } }
+            .onEach { state.update { state -> state.copy(sortingDirection = it) } }
             .launchIn(viewModelScope)
 
         preferences.migrationSortingMode.changes()
-            .onEach { mutableState.update { state -> state.copy(sortingMode = it) } }
+            .onEach { state.update { state -> state.copy(sortingMode = it) } }
             .launchIn(viewModelScope)
     }
 

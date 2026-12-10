@@ -41,7 +41,7 @@ object ContextMenuUtils {
         return object : TextClassifier {
 
             override fun classifyText(
-                request: TextClassification.Request
+                request: TextClassification.Request,
             ): TextClassification {
                 val original = system.classifyText(request)
 
@@ -80,7 +80,7 @@ object ContextMenuUtils {
                     0,
                     intent,
                     PendingIntent.FLAG_IMMUTABLE or
-                        PendingIntent.FLAG_UPDATE_CURRENT
+                        PendingIntent.FLAG_UPDATE_CURRENT,
                 )
 
                 val defineLabel = appContext.stringResource(TDMR.strings.action_define)
@@ -88,11 +88,11 @@ object ContextMenuUtils {
                 val defineAction = RemoteAction(
                     Icon.createWithResource(
                         appContext,
-                        android.R.drawable.ic_menu_search
+                        android.R.drawable.ic_menu_search,
                     ),
                     defineLabel,
                     "$defineLabel $text",
-                    pendingIntent
+                    pendingIntent,
                 )
 
                 val builder = TextClassification.Builder()
@@ -104,7 +104,7 @@ object ContextMenuUtils {
                     val type = original.getEntity(i)
                     builder.setEntityType(
                         type,
-                        original.getConfidenceScore(type)
+                        original.getConfidenceScore(type),
                     )
                 }
 
@@ -117,11 +117,11 @@ object ContextMenuUtils {
             }
 
             override fun suggestSelection(
-                request: TextSelection.Request
+                request: TextSelection.Request,
             ): TextSelection = system.suggestSelection(request)
 
             override fun generateLinks(
-                request: TextLinks.Request
+                request: TextLinks.Request,
             ): TextLinks = system.generateLinks(request)
 
             override fun getMaxGenerateLinksTextLength(): Int =
@@ -131,15 +131,15 @@ object ContextMenuUtils {
                 system.onSelectionEvent(event)
 
             override fun onTextClassifierEvent(
-                event: TextClassifierEvent
+                event: TextClassifierEvent,
             ) = system.onTextClassifierEvent(event)
 
             override fun detectLanguage(
-                request: TextLanguage.Request
+                request: TextLanguage.Request,
             ): TextLanguage = system.detectLanguage(request)
 
             override fun suggestConversationActions(
-                request: ConversationActions.Request
+                request: ConversationActions.Request,
             ): ConversationActions = system.suggestConversationActions(request)
         }
     }
@@ -154,7 +154,7 @@ object ContextMenuUtils {
      */
     private fun shouldShowDictionary(
         selection: String,
-        locale: Locale
+        locale: Locale,
     ): Boolean {
         val text = selection.trim()
         if (text.isEmpty()) return false
@@ -180,5 +180,4 @@ object ContextMenuUtils {
 
         return wordCount in 1..MAX_DICTIONARY_WORDS
     }
-
 }

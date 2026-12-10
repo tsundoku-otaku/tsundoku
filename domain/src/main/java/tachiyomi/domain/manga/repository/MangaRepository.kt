@@ -8,9 +8,11 @@ import tachiyomi.domain.library.model.LibraryMangaForUpdate
 import tachiyomi.domain.library.model.LibraryPageCursor
 import tachiyomi.domain.library.model.LibraryPageSpec
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.model.MangaSelectionMetric
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
+import kotlin.time.Instant
 
 data class FavoriteMetadataMatches(
     val author: Set<Long> = emptySet(),
@@ -40,7 +42,7 @@ interface MangaRepository {
 
     suspend fun getMangasByIds(ids: List<Long>): List<Manga>
 
-    suspend fun getMangaByIdAsFlow(id: Long): Flow<Manga>
+    fun getMangaByIdAsFlow(id: Long): Flow<Manga>
 
     /** Raw [Manga.memo] JSON for a manga, used for per-field custom metadata overrides. */
     suspend fun getMemo(mangaId: Long): JsonObject
@@ -51,7 +53,7 @@ interface MangaRepository {
 
     suspend fun clearDescriptionsAndGenresForMangaIds(ids: List<Long>)
 
-    suspend fun clearCoversForMangaIds(ids: List<Long>, coverLastModified: Long)
+    suspend fun clearCoversForMangaIds(ids: List<Long>, coverLastModified: Instant)
 
     suspend fun getMangaByUrlAndSourceId(url: String, sourceId: Long): Manga?
 
@@ -68,7 +70,7 @@ interface MangaRepository {
     suspend fun getFavoritesEntry(): List<Manga>
 
     /** Keyset-paged favorites (id > afterId, ascending) so very large libraries can be streamed. */
-    suspend fun getFavoritesEntryPaged(afterId: Long, limit: Long): List<Manga>
+    suspend fun getFavoritesAfter(afterId: Long, limit: Long): List<Manga>
 
     fun getFavoritesEntryBySourceId(sourceId: Long): Flow<List<Manga>>
 
@@ -239,12 +241,6 @@ interface MangaRepository {
     ): List<Long>
 
     /**
-     * Find duplicates by URL within the same source.
-     * Returns groups where multiple manga have the same URL from the same source.
-     */
-    suspend fun findDuplicatesByUrl(includeBlank: Boolean = false): List<DuplicateGroup>
-
-    /**
      * Get lightweight favorite genres for tag counting.
      * Returns list of (mangaId, genreList) pairs - much faster than getLibraryManga().
      */
@@ -300,6 +296,8 @@ interface MangaRepository {
 
     suspend fun resetViewerFlags(): Boolean
 
+    suspend fun deleteNonLibraryManga(sourceIds: List<Long>, keepReadManga: Boolean)
+
     suspend fun setMangaCategories(mangaId: Long, categoryIds: List<Long>)
 
     suspend fun setMangasCategories(mangaIds: List<Long>, categoryIds: List<Long>)
@@ -310,7 +308,17 @@ interface MangaRepository {
 
     suspend fun updateMangasCategories(mangaIds: List<Long>, addCategoryIds: List<Long>, removeCategoryIds: List<Long>)
 
+    suspend fun getExcludedScanlators(mangaId: Long): Set<String>
+
+    suspend fun getExcludedScanlatorsByMangaIds(mangaIds: List<Long>): Map<Long, List<String>>
+
+    fun getExcludedScanlatorsAsFlow(mangaId: Long): Flow<Set<String>>
+
+    suspend fun setExcludedScanlators(mangaId: Long, excludedScanlators: Set<String>)
+
     suspend fun update(update: MangaUpdate): Boolean
+
+    suspend fun updateRemote(update: MangaRemoteUpdate): Boolean
 
     suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean
 

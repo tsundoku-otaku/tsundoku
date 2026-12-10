@@ -27,19 +27,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.filterUserEnabled
 import eu.kanade.tachiyomi.source.nameWithTypeTag
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
@@ -47,8 +54,6 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.plus
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SourcePriorityScreen : Screen {
 
@@ -57,7 +62,7 @@ object SourcePriorityScreen : Screen {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = viewModel<SourcePriorityViewModel>()
+        val screenModel = metroViewModel<SourcePriorityViewModel>()
         val state by screenModel.state.collectAsState()
 
         Scaffold(
@@ -203,11 +208,17 @@ data class SourcePriorityItem(
     val displayName: String,
 )
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class SourcePriorityViewModel(
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
-) : StateViewModel<SourcePriorityViewModel.State>(State()) {
+    private val libraryPreferences: LibraryPreferences,
+    private val sourceManager: SourceManager,
+    private val sourcePreferences: SourcePreferences,
+) : ViewModel() {
+
+    val state: StateFlow<SourcePriorityViewModel.State>
+        field = MutableStateFlow<SourcePriorityViewModel.State>(State())
 
     data class State(
         val typePriorities: Map<DuplicateDetectionViewModel.SourceType, Int> =
@@ -238,7 +249,7 @@ class SourcePriorityViewModel(
                 null
             }
         }.toMap()
-        mutableState.update {
+        state.update {
             it.copy(
                 typePriorities = DuplicateDetectionViewModel.SourceType.entries.associateWith { type ->
                     map[type]
@@ -263,7 +274,7 @@ class SourcePriorityViewModel(
                 null
             }
         }.toMap()
-        mutableState.update { it.copy(sourcePriorities = map) }
+        state.update { it.copy(sourcePriorities = map) }
     }
 
     private fun loadSourceItems() {
@@ -280,13 +291,13 @@ class SourcePriorityViewModel(
                     }
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
                 val hasLocalSource = catalogueSources.any { it.isLocal() }
-                mutableState.update { it.copy(sourceItems = items, hasLocalSource = hasLocalSource) }
+                state.update { it.copy(sourceItems = items, hasLocalSource = hasLocalSource) }
             }
         }
     }
 
     fun setTypePriority(type: DuplicateDetectionViewModel.SourceType, priority: Int) {
-        mutableState.update { current ->
+        state.update { current ->
             val newMap = current.typePriorities + (type to priority)
             saveTypePriorities(newMap)
             current.copy(typePriorities = newMap)
@@ -294,7 +305,7 @@ class SourcePriorityViewModel(
     }
 
     fun setSourcePriority(sourceId: Long, priority: Int) {
-        mutableState.update { current ->
+        state.update { current ->
             val newMap = if (priority == 0) {
                 current.sourcePriorities - sourceId
             } else {

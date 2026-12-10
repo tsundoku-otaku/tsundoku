@@ -232,8 +232,9 @@ class TtsController(
             val index = offsets.indexOfLast { it <= charOffset }.coerceAtLeast(0)
             offsets.getOrNull(index)?.let { chunkStart ->
                 val local = (charOffset - chunkStart).coerceIn(0, ttsChunks[index].length)
-                firstChunkCut = (if (alignStartToSentence) TtsTextUtils.sentenceStart(ttsChunks[index], local) else local)
-                    .takeIf { it < ttsChunks[index].length } ?: 0
+                firstChunkCut =
+                    (if (alignStartToSentence) TtsTextUtils.sentenceStart(ttsChunks[index], local) else local)
+                        .takeIf { it < ttsChunks[index].length } ?: 0
             }
             index
         } else if (hasViewportStartOverride) {

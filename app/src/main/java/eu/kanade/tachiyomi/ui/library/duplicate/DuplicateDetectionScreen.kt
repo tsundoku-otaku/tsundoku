@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,19 +74,21 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.library.DeleteLibraryMangaDialog
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.toCommonCheckboxState
 import tachiyomi.domain.manga.interactor.BlankTitleFilter
@@ -96,8 +99,6 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import tachiyomi.core.common.i18n.stringResource as ctxStringResource
 import tachiyomi.domain.category.model.Category as CategoryModel
 
@@ -112,7 +113,7 @@ class DuplicateDetectionScreen : Screen {
         val clipboardManager = LocalClipboardManager.current
         val snackbarHostState = remember { SnackbarHostState() }
 
-        val screenModel = viewModel<DuplicateDetectionViewModel>()
+        val screenModel = metroViewModel<DuplicateDetectionViewModel>()
         val state by screenModel.state.collectAsState()
 
         // Preserve scroll position across navigation
@@ -334,17 +335,6 @@ class DuplicateDetectionScreen : Screen {
                             onClick = { screenModel.setMatchMode(DuplicateMatchMode.CONTAINS) },
                             label = { Text(stringResource(MR.strings.duplicate_match_contains)) },
                             leadingIcon = if (state.matchMode == DuplicateMatchMode.CONTAINS) {
-                                { Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp)) }
-                            } else {
-                                null
-                            },
-                        )
-                        FilterChip(
-                            selected = state.matchMode == DuplicateMatchMode.URL,
-                            enabled = !state.listingMode,
-                            onClick = { screenModel.setMatchMode(DuplicateMatchMode.URL) },
-                            label = { Text(stringResource(MR.strings.duplicate_match_url)) },
-                            leadingIcon = if (state.matchMode == DuplicateMatchMode.URL) {
                                 { Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp)) }
                             } else {
                                 null
@@ -1242,10 +1232,14 @@ private fun DuplicateItem(
     onToggleSelection: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val sourceManager: SourceManager = remember { Injekt.get() }
-    val downloadManager: DownloadManager = remember { Injekt.get() }
-    val sourceName = remember(manga.manga.source) {
-        sourceManager.getOrStub(manga.manga.source).getNameForMangaInfo()
+    val context = LocalContext.current
+    val sourceManager: SourceManager = remember { context.appGraph.sourceManager }
+    val downloadManager: DownloadManager = remember { context.appGraph.downloadManager }
+    val source by produceState<Source?>(initialValue = null, manga.manga.source) {
+        value = sourceManager.getOrStub(manga.manga.source)
+    }
+    val sourceName = remember(source) {
+        source?.getNameForMangaInfo() ?: manga.manga.source.toString()
     }
     val downloadedCount = remember(manga.manga.id) {
         downloadManager.getDownloadCount(manga.manga)
@@ -1352,9 +1346,8 @@ private fun DuplicateItem(
             // Third row: full URL (when enabled)
             if (showFullUrl) {
                 Spacer(modifier = Modifier.height(2.dp))
-                val source = remember(manga.manga.source) { sourceManager.getOrStub(manga.manga.source) }
                 val fullUrl = remember(manga.manga.url, source) {
-                    source.getMangaUrlOrNull(manga.manga.toSManga()) ?: manga.manga.url
+                    source?.getMangaUrlOrNull(manga.manga.toSManga()) ?: manga.manga.url
                 }
                 Text(
                     text = fullUrl,

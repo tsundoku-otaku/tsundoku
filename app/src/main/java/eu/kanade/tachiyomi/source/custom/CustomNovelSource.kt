@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.source.custom
 
 import android.app.Application
-import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.GET
@@ -18,9 +17,12 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.asJsoup
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -31,9 +33,9 @@ import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import kotlin.time.Duration.Companion.seconds
 
 internal fun rebaseCustomSourceUrl(
     url: String?,
@@ -326,12 +328,21 @@ private fun HttpSource.freshCopyOrNull(): HttpSource? {
 }
 
 private fun HttpSource.freshFactoryCopyOrNull(): HttpSource? = try {
-    Injekt.get<ExtensionManager>().getExtensionPackage(id)?.let { pkgName ->
-        ExtensionLoader.createSourceInstance(Injekt.get<Application>(), pkgName, id, javaClass.classLoader!!)
+    val context = Injekt.get<Application>()
+    // Only reached for a base source that is already loaded, so the extension list is ready and the
+    // suspend lookup returns at once. Callers are synchronous source members, hence runBlocking; the
+    // timeout keeps it from ever hanging the calling thread.
+    val pkgName = runBlocking {
+        withTimeoutOrNull(BASE_SOURCE_LOOKUP_TIMEOUT) { context.appGraph.extensionManager.getExtensionPackage(id) }
+    }
+    pkgName?.let {
+        ExtensionLoader.createSourceInstance(context, it, id, javaClass.classLoader!!)
     } as? HttpSource
 } catch (_: Throwable) {
     null
 }
+
+private val BASE_SOURCE_LOOKUP_TIMEOUT = 2.seconds
 
 internal fun customSourceStorageFileCandidates(
     directory: java.io.File,
@@ -541,7 +552,15 @@ class CustomNovelSource(
 
     private fun currentBase(): ResolvedBase? {
         val sourceId = config.basedOnSourceId ?: return null
-        val original = Injekt.get<SourceManager>().get(sourceId)
+        // Source members calling this are synchronous (HttpSource overrides, property getters), hence
+        // runBlocking. The custom source is itself served from the loaded source map, so the lookup
+        // normally returns at once; the timeout means an early call fails like an unloaded base
+        // source instead of blocking (no deadlock: nothing here waits on the calling thread).
+        val original = runBlocking {
+            withTimeoutOrNull(BASE_SOURCE_LOOKUP_TIMEOUT) {
+                Injekt.get<Application>().appGraph.sourceManager.get(sourceId)
+            }
+        }
             ?: throw IllegalStateException("Base source for $name is not installed or not loaded yet")
         resolvedBase?.takeIf { it.original === original }?.let { return it }
         return synchronized(resolveLock) {

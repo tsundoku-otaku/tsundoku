@@ -33,7 +33,6 @@ import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -61,17 +60,14 @@ import androidx.core.net.toUri
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.domain.base.BasePreferences
-import eu.kanade.domain.extension.interactor.TrustExtension
 import eu.kanade.domain.manga.interactor.MassImport
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.advanced.ClearDatabaseScreen
 import eu.kanade.presentation.more.settings.screen.debug.DebugInfoScreen
 import eu.kanade.tachiyomi.data.database.DatabaseMaintenanceJob
-import eu.kanade.tachiyomi.data.download.DownloadCache
-import eu.kanade.tachiyomi.data.library.MetadataUpdateJob
+import eu.kanade.tachiyomi.data.library.MetadataUpdateWorker
 import eu.kanade.tachiyomi.data.storage.QuotesPortableMigrator
 import eu.kanade.tachiyomi.data.storage.TranslationsPortableMigrator
-import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.network.PREF_DOH_360
 import eu.kanade.tachiyomi.network.PREF_DOH_ADGUARD
@@ -86,11 +82,9 @@ import eu.kanade.tachiyomi.network.PREF_DOH_QUAD101
 import eu.kanade.tachiyomi.network.PREF_DOH_QUAD9
 import eu.kanade.tachiyomi.network.PREF_DOH_SHECAN
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewImageCache
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewStorage
-import eu.kanade.tachiyomi.util.CrashLogUtil
 import eu.kanade.tachiyomi.util.system.GLUtil
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.isReleaseBuildType
@@ -98,30 +92,23 @@ import eu.kanade.tachiyomi.util.system.isShizukuInstalled
 import eu.kanade.tachiyomi.util.system.powerManager
 import eu.kanade.tachiyomi.util.system.setDefaultSettings
 import eu.kanade.tachiyomi.util.system.toast
+import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import okhttp3.Headers
-import tachiyomi.core.common.util.lang.launchNonCancellable
-import tachiyomi.core.common.util.lang.withIOContext
-import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.data.DatabaseMaintenance
-import tachiyomi.domain.category.interactor.GetCategories
-import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
-import tachiyomi.domain.manga.interactor.ResetViewerFlags
 import tachiyomi.domain.manga.model.MangaUpdate
-import tachiyomi.domain.manga.repository.MangaRepository
-import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import tachiyomi.core.common.i18n.stringResource as contextStringResource
 
@@ -137,10 +124,12 @@ object SettingsAdvancedScreen : SearchableSettings {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
 
-        val basePreferences = remember { Injekt.get<BasePreferences>() }
-        val networkPreferences = remember { Injekt.get<NetworkPreferences>() }
-        val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
-        val novelDownloadPreferences = remember { Injekt.get<NovelDownloadPreferences>() }
+        val graph = remember { context.appGraph }
+        val basePreferences = remember { graph.basePreferences }
+        val networkPreferences = remember { graph.networkPreferences }
+        val libraryPreferences = remember { graph.libraryPreferences }
+        val novelDownloadPreferences = remember { graph.novelDownloadPreferences }
+        val crashLogUtil = remember { graph.crashLogUtil }
 
         val libraryPageSize by libraryPreferences.experimentalLibraryPageSize.collectAsState()
 
@@ -150,7 +139,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                 subtitle = stringResource(MR.strings.pref_dump_crash_logs_summary),
                 onClick = {
                     scope.launch {
-                        CrashLogUtil(context).dumpLogs()
+                        crashLogUtil.dumpLogs()
                     }
                 },
             ),
@@ -178,16 +167,24 @@ object SettingsAdvancedScreen : SearchableSettings {
                 },
             ),
             Preference.PreferenceItem.SliderPreference(
-                value = libraryPageSize,
+                preference = libraryPreferences.experimentalLibraryPageSize,
                 valueRange = 50..10000 step 500,
                 steps = 18,
                 title = stringResource(TDMR.strings.pref_experimental_library_page_size),
                 subtitle = stringResource(TDMR.strings.pref_experimental_library_page_size_summary, libraryPageSize),
-                valueString = libraryPageSize.toString(),
-                enabled = libraryPreferences.experimentalLibraryPagination.get(),
+                visible = libraryPreferences.experimentalLibraryPagination.get(),
                 onValueChanged = {
-                    libraryPreferences.experimentalLibraryPageSize.set(it)
                     context.toast(MR.strings.requires_app_restart)
+                    true
+                },
+            ),
+            Preference.PreferenceItem.SwitchPreference(
+                preference = networkPreferences.redactSensitiveHeaders,
+                title = stringResource(MR.strings.pref_redact_sensitive_headers),
+                subtitle = stringResource(MR.strings.pref_redact_sensitive_headers_summary),
+                onValueChanged = {
+                    context.toast(MR.strings.requires_app_restart)
+                    true
                 },
             ),
             Preference.PreferenceItem.TextPreference(
@@ -243,7 +240,7 @@ object SettingsAdvancedScreen : SearchableSettings {
     private fun getNovelReaderGroup(): Preference.PreferenceGroup {
         val context = LocalContext.current
         val clearScope = rememberCoroutineScope()
-        val readerPreferences = remember { Injekt.get<ReaderPreferences>() }
+        val readerPreferences = remember { context.appGraph.readerPreferences }
         val devToolsEnabled by readerPreferences.novelWebViewDevTools.collectAsState()
         var showClearReaderDataDialog by remember { mutableStateOf(false) }
 
@@ -256,7 +253,8 @@ object SettingsAdvancedScreen : SearchableSettings {
                     TextButton(
                         onClick = {
                             clearScope.launch {
-                                val cleared = withIOContext { NovelWebViewStorage.create(context).clearAll() }
+                                val cleared =
+                                    withContext(Dispatchers.IO) { NovelWebViewStorage.create(context).clearAll() }
                                 context.toast(
                                     if (cleared) TDMR.strings.webview_reader_data_cleared else MR.strings.unknown_error,
                                 )
@@ -287,7 +285,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     preference = readerPreferences.novelConsoleErrorToast,
                     title = stringResource(TDMR.strings.pref_novel_console_error_toast),
                     subtitle = stringResource(TDMR.strings.pref_novel_console_error_toast_summary),
-                    enabled = devToolsEnabled,
+                    visible = devToolsEnabled,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.novelTtsLegacyNotification,
@@ -347,7 +345,7 @@ object SettingsAdvancedScreen : SearchableSettings {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
-        val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
+        val libraryPreferences = remember { context.appGraph.libraryPreferences }
         var showDeleteTranslationsDialog by remember { mutableStateOf(false) }
         var portableMigrationRunning by remember { mutableStateOf(false) }
         var categories by remember { mutableStateOf<List<Category>>(emptyList()) }
@@ -358,7 +356,7 @@ object SettingsAdvancedScreen : SearchableSettings {
         // Load categories when category-based dialogs are shown
         if (showBulkRemovalDialog && categories.isEmpty()) {
             scope.launch {
-                categories = Injekt.get<GetCategories>().await()
+                categories = context.appGraph.getCategories.await()
             }
         }
 
@@ -373,7 +371,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     TextButton(
                         onClick = {
                             scope.launch {
-                                Injekt.get<TranslatedChapterRepository>().deleteAll()
+                                context.appGraph.translatedChapterRepository.deleteAll()
                                 context.toast(MR.strings.pref_all_translations_deleted)
                                 showDeleteTranslationsDialog = false
                             }
@@ -736,11 +734,11 @@ object SettingsAdvancedScreen : SearchableSettings {
                                         return@launch
                                     }
 
-                                    val mangaRepo = Injekt.get<MangaRepository>()
-                                    val setMangaCategories = Injekt.get<SetMangaCategories>()
+                                    val mangaRepo = context.appGraph.mangaRepository
+                                    val setMangaCategories = context.appGraph.setMangaCategories
 
                                     val chunkSize = 50
-                                    val massImport = Injekt.get<MassImport>()
+                                    val massImport = context.appGraph.massImport
                                     val favorites = mangaRepo.getFavoriteIdUrlAndSource()
                                         .groupBy({ it.third }, { it.first to it.second })
                                     val matchFavorites = massImport.favoriteMatcher(favorites)
@@ -800,13 +798,13 @@ object SettingsAdvancedScreen : SearchableSettings {
                                             setMangaCategories.add(allMatchedIds.toList(), listOf(selectedCategoryId!!))
                                             removedCount = allMatchedIds.size
                                         } else {
-                                            val updates = allMatchedIds.map { MangaUpdate(id = it, favorite = false) }
+                                            val updates = allMatchedIds.map { MangaUpdate(it) { favoriteAt = null } }
                                             mangaRepo.updateAll(updates)
                                             removedCount = allMatchedIds.size
                                         }
                                     }
 
-                                    withUIContext {
+                                    withContext(Dispatchers.Main) {
                                         context.toast(
                                             buildString {
                                                 if (moveToCategoryMode) {
@@ -824,7 +822,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     pendingUrls = ""
                                 } catch (e: Exception) {
                                     logcat(LogPriority.ERROR, e) { "Bulk removal failed" }
-                                    withUIContext {
+                                    withContext(Dispatchers.Main) {
                                         context.toast("Error: ${e.message}")
                                     }
                                 } finally {
@@ -866,7 +864,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_invalidate_download_cache),
                     subtitle = stringResource(MR.strings.pref_invalidate_download_cache_summary),
                     onClick = {
-                        Injekt.get<DownloadCache>().invalidateCache()
+                        context.appGraph.downloadCache.invalidateCache()
                         context.toast(MR.strings.download_cache_invalidated)
                     },
                 ),
@@ -881,7 +879,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     onClick = {
                         scope.launch {
                             try {
-                                val stats = Injekt.get<DatabaseMaintenance>().getDetailedDatabaseStats()
+                                val stats = context.appGraph.databaseMaintenance.getDetailedDatabaseStats()
 
                                 val totalSize = (stats["total_size_bytes"] as? Long) ?: 0L
                                 val freelistSize = (stats["freelist_size_bytes"] as? Long) ?: 0L
@@ -937,8 +935,8 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     appendLine("Avg manga description: %.1f bytes".format(avgDescBytes))
 
                                     // Size estimation breakdown
-                                    val chapterCount = tableCounts["chapters"] ?: 0L
-                                    val mangaCount = tableCounts["mangas"] ?: 0L
+                                    val chapterCount = tableCounts["chapter"] ?: 0L
+                                    val mangaCount = tableCounts["manga"] ?: 0L
                                     if (chapterCount > 0) {
                                         appendLine()
                                         appendLine("--- Estimated Breakdown ---")
@@ -958,14 +956,14 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     }
                                 }
 
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.copyToClipboard("Database Stats", report)
                                     context.toast("Statistics copied to clipboard")
                                 }
                                 logcat(LogPriority.INFO) { report }
                             } catch (e: Exception) {
                                 logcat(LogPriority.ERROR, e) { "Failed to get database stats" }
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast("Error: ${e.message}")
                                 }
                             }
@@ -976,11 +974,15 @@ object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_db_maintenance),
                     subtitle = stringResource(MR.strings.pref_db_maintenance_subtitle),
                     onClick = {
-                        if (DatabaseMaintenanceJob.isRunning(context)) {
-                            context.toast(context.contextStringResource(TDMR.strings.db_maintenance_already_running))
-                        } else {
-                            DatabaseMaintenanceJob.start(context)
-                            context.toast(context.contextStringResource(TDMR.strings.db_maintenance_started))
+                        scope.launch {
+                            if (DatabaseMaintenanceJob.isRunning(context)) {
+                                context.toast(
+                                    context.contextStringResource(TDMR.strings.db_maintenance_already_running),
+                                )
+                            } else {
+                                DatabaseMaintenanceJob.start(context)
+                                context.toast(context.contextStringResource(TDMR.strings.db_maintenance_started))
+                            }
                         }
                     },
                 ),
@@ -1000,12 +1002,14 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     QuotesPortableMigrator.run()
                                 } catch (e: Exception) {
                                     logcat(LogPriority.ERROR, e)
-                                    withUIContext { context.toast(MR.strings.pref_portable_migration_error) }
+                                    withContext(Dispatchers.Main) {
+                                        context.toast(MR.strings.pref_portable_migration_error)
+                                    }
                                     return@launch
                                 } finally {
                                     portableMigrationRunning = false
                                 }
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(
                                         context.contextStringResource(MR.strings.pref_portable_migration_done, count),
                                     )
@@ -1025,12 +1029,14 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     TranslationsPortableMigrator.run()
                                 } catch (e: Exception) {
                                     logcat(LogPriority.ERROR, e)
-                                    withUIContext { context.toast(MR.strings.pref_portable_migration_error) }
+                                    withContext(Dispatchers.Main) {
+                                        context.toast(MR.strings.pref_portable_migration_error)
+                                    }
                                     return@launch
                                 } finally {
                                     portableMigrationRunning = false
                                 }
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(
                                         context.contextStringResource(MR.strings.pref_portable_migration_done, count),
                                     )
@@ -1087,7 +1093,7 @@ object SettingsAdvancedScreen : SearchableSettings {
 
                                 // Clear translation temp (.tmp) files
                                 try {
-                                    val translationRepo = Injekt.get<TranslatedChapterRepository>()
+                                    val translationRepo = context.appGraph.translatedChapterRepository
                                     clearedSize += translationRepo.clearTmpFiles()
                                 } catch (_: Exception) { }
 
@@ -1096,14 +1102,14 @@ object SettingsAdvancedScreen : SearchableSettings {
                                     clearedSize >= 1024 -> "%.2f KB".format(clearedSize / 1024.0)
                                     else -> "$clearedSize bytes"
                                 }
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(
                                         context.contextStringResource(MR.strings.pref_temp_files_cleared, sizeString),
                                     )
                                 }
                             } catch (e: Exception) {
                                 logcat(LogPriority.ERROR, e)
-                                withUIContext {
+                                withContext(Dispatchers.Main) {
                                     context.toast(MR.strings.pref_temp_files_error)
                                 }
                             }
@@ -1120,8 +1126,8 @@ object SettingsAdvancedScreen : SearchableSettings {
                     subtitle = "Trims whitespace and removes duplicate tags (case-insensitive)",
                     onClick = {
                         scope.launch {
-                            val count = Injekt.get<MangaRepository>().normalizeAllTags()
-                            withUIContext {
+                            val count = context.appGraph.mangaRepository.normalizeAllTags()
+                            withContext(Dispatchers.Main) {
                                 context.toast("Normalized tags for $count novels")
                             }
                         }
@@ -1147,7 +1153,8 @@ object SettingsAdvancedScreen : SearchableSettings {
         networkPreferences: NetworkPreferences,
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
-        val networkHelper = remember { Injekt.get<NetworkHelper>() }
+        val networkHelper = remember { context.appGraph.networkHelper }
+        val scope = rememberCoroutineScope()
 
         val userAgentPref = networkPreferences.defaultUserAgent
         val userAgent by userAgentPref.collectAsState()
@@ -1174,8 +1181,10 @@ object SettingsAdvancedScreen : SearchableSettings {
                                 clearSslPreferences()
                             }
                             WebStorage.getInstance().deleteAllData()
-                            context.applicationInfo?.dataDir?.let { File("$it/app_webview/").deleteRecursively() }
-                            context.toast(MR.strings.webview_data_deleted)
+                            scope.launch(Dispatchers.IO) {
+                                context.applicationInfo?.dataDir?.let { File("$it/app_webview/").deleteRecursively() }
+                                withContext(Dispatchers.Main) { context.toast(MR.strings.webview_data_deleted) }
+                            }
                         } catch (e: Throwable) {
                             logcat(LogPriority.ERROR, e)
                             context.toast(MR.strings.cache_delete_error)
@@ -1222,7 +1231,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_reset_user_agent_string),
-                    enabled = remember(userAgent) { userAgent != userAgentPref.defaultValue() },
+                    visible = remember(userAgent) { userAgent != userAgentPref.defaultValue() },
                     onClick = {
                         userAgentPref.delete()
                         context.toast(MR.strings.requires_app_restart)
@@ -1261,22 +1270,20 @@ object SettingsAdvancedScreen : SearchableSettings {
             preferenceItems = listOf(
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_refresh_library_covers),
-                    onClick = { MetadataUpdateJob.startNow(context) },
+                    onClick = { scope.launch { MetadataUpdateWorker.startNow(context.workManager) } },
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_reset_viewer_flags),
                     subtitle = stringResource(MR.strings.pref_reset_viewer_flags_summary),
                     onClick = {
-                        scope.launchNonCancellable {
-                            val success = Injekt.get<ResetViewerFlags>().await()
-                            withUIContext {
-                                val message = if (success) {
-                                    MR.strings.pref_reset_viewer_flags_success
-                                } else {
-                                    MR.strings.pref_reset_viewer_flags_error
-                                }
-                                context.toast(message)
+                        scope.launch {
+                            val success = context.appGraph.resetViewerFlags.await()
+                            val message = if (success) {
+                                MR.strings.pref_reset_viewer_flags_success
+                            } else {
+                                MR.strings.pref_reset_viewer_flags_error
                             }
+                            context.toast(message)
                         }
                     },
                 ),
@@ -1290,7 +1297,11 @@ object SettingsAdvancedScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_disallow_non_ascii_filenames),
                     subtitle = stringResource(MR.strings.pref_disallow_non_ascii_filenames_details),
                 ),
-
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = libraryPreferences.enableChapterNameHash,
+                    title = stringResource(MR.strings.pref_enable_chapter_name_hash),
+                    subtitle = stringResource(MR.strings.pref_enable_chapter_name_hash_details),
+                ),
             ),
         )
     }
@@ -1328,13 +1339,8 @@ object SettingsAdvancedScreen : SearchableSettings {
                     subtitleProvider = { value, options ->
                         stringResource(MR.strings.pref_hardware_bitmap_threshold_summary, options[value].orEmpty())
                     },
-                    enabled = !ImageUtil.HARDWARE_BITMAP_UNSUPPORTED &&
+                    visible = !ImageUtil.HARDWARE_BITMAP_UNSUPPORTED &&
                         GLUtil.DEVICE_TEXTURE_LIMIT > GLUtil.SAFE_TEXTURE_LIMIT,
-                ),
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = basePreferences.alwaysDecodeLongStripWithSSIV,
-                    title = stringResource(MR.strings.pref_always_decode_long_strip_with_ssiv_2),
-                    subtitle = stringResource(MR.strings.pref_always_decode_long_strip_with_ssiv_summary),
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_display_profile),
@@ -1355,7 +1361,7 @@ object SettingsAdvancedScreen : SearchableSettings {
         val uriHandler = LocalUriHandler.current
         val extensionInstallerPref = basePreferences.extensionInstaller
         var shizukuMissing by rememberSaveable { mutableStateOf(false) }
-        val trustExtension = remember { Injekt.get<TrustExtension>() }
+        val trustExtension = remember { context.appGraph.trustExtension }
 
         if (shizukuMissing) {
             val dismiss = { shizukuMissing = false }
@@ -1409,10 +1415,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.ext_revoke_trust),
-                    onClick = {
-                        trustExtension.revokeAll()
-                        context.toast(MR.strings.requires_app_restart)
-                    },
+                    onClick = { trustExtension.revokeAll() },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = basePreferences.jsPluginNativeCheerio,

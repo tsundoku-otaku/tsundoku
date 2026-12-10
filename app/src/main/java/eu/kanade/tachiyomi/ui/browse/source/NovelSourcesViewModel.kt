@@ -1,7 +1,13 @@
 package eu.kanade.tachiyomi.ui.browse.source
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.interactor.DeleteSourcePinGroup
 import eu.kanade.domain.source.interactor.GetEnabledNovelSources
 import eu.kanade.domain.source.interactor.GetSourcePinGroups
@@ -10,36 +16,42 @@ import eu.kanade.domain.source.interactor.SetSourcePinGroups
 import eu.kanade.domain.source.interactor.ToggleSource
 import eu.kanade.domain.source.interactor.ToggleSourcePin
 import eu.kanade.presentation.browse.SourceUiModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Source
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.TreeMap
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class NovelSourcesViewModel(
-    private val getEnabledNovelSources: GetEnabledNovelSources = Injekt.get(),
-    private val toggleSource: ToggleSource = Injekt.get(),
-    private val toggleSourcePin: ToggleSourcePin = Injekt.get(),
-    private val manageFilterPresets: ManageFilterPresets = Injekt.get(),
-    private val setSourcePinGroups: SetSourcePinGroups = Injekt.get(),
-    private val getSourcePinGroups: GetSourcePinGroups = Injekt.get(),
-    private val deleteSourcePinGroup: DeleteSourcePinGroup = Injekt.get(),
-) : StateViewModel<NovelSourcesViewModel.State>(State()) {
+    private val getEnabledNovelSources: GetEnabledNovelSources,
+    private val toggleSource: ToggleSource,
+    private val toggleSourcePin: ToggleSourcePin,
+    private val manageFilterPresets: ManageFilterPresets,
+    private val setSourcePinGroups: SetSourcePinGroups,
+    private val getSourcePinGroups: GetSourcePinGroups,
+    private val deleteSourcePinGroup: DeleteSourcePinGroup,
+) : ViewModel() {
+
+    val state: StateFlow<NovelSourcesViewModel.State>
+        field = MutableStateFlow<NovelSourcesViewModel.State>(State())
 
     private val _events = Channel<Event>(Int.MAX_VALUE)
     val events = _events.receiveAsFlow()
 
     init {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             getEnabledNovelSources.subscribe()
                 .catch {
                     logcat(LogPriority.ERROR, it)
@@ -56,7 +68,7 @@ class NovelSourcesViewModel(
         sources.take(5).forEach { s ->
             logcat(LogPriority.DEBUG) { "  Source: id=${s.id}, name=${s.name}, lang=${s.lang}" }
         }
-        mutableState.update { state ->
+        state.update { state ->
             val map = TreeMap<String, MutableList<Source>> { d1, d2 ->
                 // Sources without a lang defined will be placed at the end
                 when {
@@ -143,15 +155,15 @@ class NovelSourcesViewModel(
     }
 
     fun showSourceDialog(source: Source) {
-        mutableState.update { it.copy(dialog = Dialog.SourceOptions(source)) }
+        state.update { it.copy(dialog = Dialog.SourceOptions(source)) }
     }
 
     fun showPinGroupsDialog(source: Source) {
-        mutableState.update { it.copy(dialog = Dialog.PinGroups(source)) }
+        state.update { it.copy(dialog = Dialog.PinGroups(source)) }
     }
 
     fun closeDialog() {
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     sealed interface Event {

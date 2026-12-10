@@ -5,10 +5,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.more.NewUpdateScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.system.openInBrowser
@@ -27,13 +26,10 @@ class NewUpdateScreen(
         val changelogInfoNoChecksum = remember {
             changelogInfo.replace("""---(\R|.)*?Checksums(\R|.)*""".toRegex(), "")
         }
-        val viewModel = viewModel<NewUpdateScreenModel>(
-            factory = NewUpdateScreenModel.Factory,
-            extras = CreationExtras {
-                set(NewUpdateScreenModel.CHANGELOG_INFO_KEY, changelogInfoNoChecksum)
-                set(NewUpdateScreenModel.DOWNLOAD_LINK_KEY, downloadLink)
-            },
-        )
+        val viewModel =
+            assistedMetroViewModel<NewUpdateScreenModel, NewUpdateScreenModel.Factory> {
+                create(changelogInfo = changelogInfoNoChecksum, downloadLink = downloadLink)
+            }
 
         val state by viewModel.state.collectAsState()
 
@@ -51,6 +47,10 @@ class NewUpdateScreen(
                 }
             },
             onRejectUpdate = navigator::pop,
+            onSkipUpdate = {
+                viewModel.skipUpdate(versionName)
+                navigator.pop()
+            },
         )
     }
 }

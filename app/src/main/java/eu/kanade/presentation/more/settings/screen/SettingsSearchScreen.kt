@@ -17,8 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,11 +30,13 @@ import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -47,18 +47,19 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.components.UpIcon
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.util.Screen
+import kotlinx.coroutines.flow.collectLatest
+import mihon.app.di.appGraph
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Close
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.presentation.core.util.runOnEnterKeyPressed
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import cafe.adriel.voyager.core.screen.Screen as VoyagerScreen
 
 class SettingsSearchScreen : Screen() {
@@ -132,7 +133,7 @@ class SettingsSearchScreen : Screen() {
                             if (textFieldState.text.isNotEmpty()) {
                                 IconButton(onClick = { textFieldState.clearText() }) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Close,
+                                        imageVector = MaterialSymbols.Rounded.Close,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -145,7 +146,7 @@ class SettingsSearchScreen : Screen() {
             },
         ) { contentPadding ->
             SearchResult(
-                searchKey = textFieldState.text.toString(),
+                searchKey = { textFieldState.text.toString() },
                 listState = listState,
                 contentPadding = contentPadding,
             ) { result ->
@@ -158,65 +159,24 @@ class SettingsSearchScreen : Screen() {
 
 @Composable
 private fun SearchResult(
-    searchKey: String,
+    searchKey: () -> String,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = PaddingValues(),
     onItemClick: (SearchResultItem) -> Unit,
 ) {
-    if (searchKey.isEmpty()) return
-
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
 
-    val basePreferences = remember { Injekt.get<BasePreferences>() }
+    val context = LocalContext.current
+    val basePreferences = remember { context.appGraph.basePreferences }
     val hideMangaUi by basePreferences.hideMangaUi.collectAsState()
 
     val index = getIndex(hideMangaUi)
-    val result by produceState<List<SearchResultItem>?>(initialValue = null, searchKey) {
-        value = index.asSequence()
-            .flatMap { settingsData ->
-                settingsData.contents.asSequence()
-                    // Only search from enabled prefs and one with valid title
-                    .filter { it.enabled && it.title.isNotBlank() }
-                    // Flatten items contained inside *enabled* PreferenceGroup
-                    .flatMap { p ->
-                        when (p) {
-                            is Preference.PreferenceGroup -> {
-                                if (p.enabled) {
-                                    p.preferenceItems.asSequence()
-                                        .filter { it.enabled && it.title.isNotBlank() }
-                                        .map { p.title to it }
-                                } else {
-                                    emptySequence()
-                                }
-                            }
-                            is Preference.PreferenceItem<*, *> -> sequenceOf(null to p)
-                        }
-                    }
-                    // Don't show info preference
-                    .filterNot { it.second is Preference.PreferenceItem.InfoPreference }
-                    // Filter by search query
-                    .filter { (_, p) ->
-                        val inTitle = p.title.contains(searchKey, true)
-                        val inSummary = p.subtitle?.contains(searchKey, true) ?: false
-                        inTitle || inSummary
-                    }
-                    // Map result data
-                    .map { (categoryTitle, p) ->
-                        SearchResultItem(
-                            route = settingsData.route,
-                            title = p.title,
-                            breadcrumbs = getLocalizedBreadcrumb(
-                                path = settingsData.title,
-                                node = categoryTitle,
-                                isLtr = isLtr,
-                            ),
-                            highlightKey = p.title,
-                        )
-                    }
-            }
-            .take(10) // Just take top 10 result for quicker result
-            .toList()
+    // The query is read here rather than in composition, so typing doesn't rebuild the index on every key
+    val result by produceState<List<SearchResultItem>?>(initialValue = null, index) {
+        snapshotFlow(searchKey).collectLatest { searchKey ->
+            value = if (searchKey.isEmpty()) null else search(index, searchKey, isLtr)
+        }
     }
 
     Crossfade(
@@ -265,6 +225,55 @@ private fun SearchResult(
             }
         }
     }
+}
+
+private fun search(index: List<SettingsData>, searchKey: String, isLtr: Boolean): List<SearchResultItem> {
+    return index.asSequence()
+        .flatMap { settingsData ->
+            fun result(title: String, categoryTitle: String?) = SearchResultItem(
+                route = settingsData.route,
+                title = title,
+                breadcrumbs = getLocalizedBreadcrumb(
+                    path = settingsData.title,
+                    node = categoryTitle,
+                    isLtr = isLtr,
+                ),
+                highlightKey = title,
+            )
+
+            fun Preference.PreferenceItem<*, *>.matches(): Boolean {
+                // Don't show info preference
+                if (this is Preference.PreferenceItem.InfoPreference) return false
+                val inTitle = title.contains(searchKey, true)
+                val inSummary = subtitle?.contains(searchKey, true) ?: false
+                return inTitle || inSummary
+            }
+
+            settingsData.contents.asSequence()
+                // Only search from enabled prefs and one with valid title
+                .filter { it.visible && it.title.isNotBlank() }
+                .flatMap { p ->
+                    when (p) {
+                        is Preference.PreferenceGroup -> {
+                            // A matching heading leads to the group itself, not to one of its items
+                            val heading = if (p.title.contains(searchKey, true)) {
+                                sequenceOf(result(p.title, null))
+                            } else {
+                                emptySequence()
+                            }
+                            val items = p.preferenceItems.asSequence()
+                                .filter { it.visible && it.title.isNotBlank() && it.matches() }
+                                .map { result(it.title, p.title) }
+                            heading + items
+                        }
+                        is Preference.PreferenceItem<*, *> -> {
+                            if (p.matches()) sequenceOf(result(p.title, null)) else emptySequence()
+                        }
+                    }
+                }
+        }
+        .take(10) // Just take top 10 result for quicker result
+        .toList()
 }
 
 @Composable

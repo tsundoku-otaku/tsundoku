@@ -500,13 +500,15 @@ class HtmlUtilsTest {
 
     @Test
     fun `sanitizeForRender noscript content cannot become live markup`() {
-        val out = webView("<noscript><p title=\"</noscript><img src=x onerror=alert(1)>\"></p></noscript>", keepJs = false)
+        val out =
+            webView("<noscript><p title=\"</noscript><img src=x onerror=alert(1)>\"></p></noscript>", keepJs = false)
         assertFalse(out.contains("onerror", ignoreCase = true))
     }
 
     @Test
     fun `sanitizeForRender comments cannot join attribute fragments into a tag`() {
-        val out = webView("<p title=\"<!--\">a</p><p title=\"--><img src=x onmouseover=alert(1)>\">b</p>", keepJs = false)
+        val out =
+            webView("<p title=\"<!--\">a</p><p title=\"--><img src=x onmouseover=alert(1)>\">b</p>", keepJs = false)
         val doc = org.jsoup.Jsoup.parseBodyFragment(out)
         assertTrue(doc.select("[onmouseover]").isEmpty())
         assertTrue(doc.select("img").isEmpty())
@@ -515,7 +517,8 @@ class HtmlUtilsTest {
     @Test
     fun `sanitizeForRender strips srcdoc and data html urls when js is off`() {
         val out = webView(
-            "<iframe srcdoc=\"<script>Android.x()</script>\"></iframe><iframe src=\"data:text/html,<script>x()</script>\"></iframe>" +
+            "<iframe srcdoc=\"<script>Android.x()</script>\"></iframe>" +
+                "<iframe src=\"data:text/html,<script>x()</script>\"></iframe>" +
                 "<img src=\"data:image/png;base64,AAAA\">",
             keepJs = false,
         )
@@ -532,7 +535,11 @@ class HtmlUtilsTest {
 
     @Test
     fun `sanitizeForRender keeps javascript text in non url attributes and non handler on attributes`() {
-        val out = webView("<img src=\"/a.jpg\" alt=\"JavaScript: The Good Parts cover\" data-onboarding-step=\"1\">", keepJs = false)
+        val out =
+            webView(
+                "<img src=\"/a.jpg\" alt=\"JavaScript: The Good Parts cover\" data-onboarding-step=\"1\">",
+                keepJs = false,
+            )
         assertTrue(out.contains("alt=\"JavaScript: The Good Parts cover\""))
         assertTrue(out.contains("data-onboarding-step=\"1\""))
     }
@@ -567,7 +574,8 @@ class HtmlUtilsTest {
     fun `sanitizeForRender removes embedded documents when js is off`() {
         val out = webView(
             "<iframe src=\"https://example.com/x.html\"></iframe><object data=\"https://example.com/x.swf\"></object>" +
-                "<embed src=\"https://example.com/x.html\"><frameset><frame src=\"https://example.com/f.html\"></frameset>" +
+                "<embed src=\"https://example.com/x.html\">" +
+                "<frameset><frame src=\"https://example.com/f.html\"></frameset>" +
                 "<p>text</p>",
             keepJs = false,
         )
@@ -670,7 +678,11 @@ class HtmlUtilsTest {
 
     @Test
     fun `safelist fallback drops css when it is stripped`() {
-        val out = HtmlUtils.cleanWithSafelist("<style>p{}</style><p style=\"x:y\">a</p>", keepCss = false, blockMedia = false)
+        val out = HtmlUtils.cleanWithSafelist(
+            "<style>p{}</style><p style=\"x:y\">a</p>",
+            keepCss = false,
+            blockMedia = false,
+        )
         assertEquals("<p>a</p>", out)
     }
 

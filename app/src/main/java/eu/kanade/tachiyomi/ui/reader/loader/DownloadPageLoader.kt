@@ -1,9 +1,9 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
 import com.hippo.unifile.UniFile
-import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
@@ -27,7 +27,7 @@ internal class DownloadPageLoader(
     private val downloadProvider: DownloadProvider,
 ) : PageLoader() {
 
-    private val context: Application by injectLazy()
+    private val context: Context by injectLazy()
 
     private var archivePageLoader: ArchivePageLoader? = null
 
@@ -64,7 +64,9 @@ internal class DownloadPageLoader(
 
     private suspend fun getPagesFromArchive(file: UniFile): List<ReaderPage> {
         val entryNames = file.archiveReader(context).use { reader ->
-            reader.useEntries { entries -> entries.filter { it.isFile }.map { it.name.substringAfterLast('/') }.toSet() }
+            reader.useEntries { entries ->
+                entries.filter { it.isFile }.map { it.name.substringAfterLast('/') }.toSet()
+            }
         }
         val loader = ArchivePageLoader(file.archiveReader(context)).also { archivePageLoader = it }
         return loader.getPages().onEach { page ->
@@ -72,9 +74,9 @@ internal class DownloadPageLoader(
         }
     }
 
-    private fun getPagesFromDirectory(chapterDir: UniFile?): List<ReaderPage> {
+    private suspend fun getPagesFromDirectory(chapterDir: UniFile?): List<ReaderPage> {
         logcat { "DownloadPageLoader.getPagesFromDirectory: Starting" }
-        val pages = downloadManager.buildPageList(source, manga, chapter.chapter.toDomainChapter()!!)
+        val pages = downloadManager.buildPageList(source, manga, chapter.chapter)
         logcat { "DownloadPageLoader.getPagesFromDirectory: Got ${pages.size} pages from buildPageList" }
 
         return pages.map { page ->
@@ -121,7 +123,7 @@ internal class DownloadPageLoader(
         }
 
         // 3. Fallback to source (critical for edited EPUB chapters where the custom `.cbz` only contains 001.html)
-        return (source as? tachiyomi.source.local.LocalNovelSource)?.getChapterImage(dbChapter, url)
+        return (source as? tachiyomi.source.local.LocalNovelSource)?.getChapterImage(dbChapter.toSChapter(), url)
     }
 
     override suspend fun loadPage(page: ReaderPage) {

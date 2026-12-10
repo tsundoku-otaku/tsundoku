@@ -2,6 +2,9 @@
 
 package tachiyomi.domain.manga.interactor
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +27,7 @@ import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.model.LibraryMangaForUpdate
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.repository.MangaRepository
+import kotlin.time.Instant
 
 /**
  * Interactor for getting library manga.
@@ -31,6 +35,8 @@ import tachiyomi.domain.manga.repository.MangaRepository
  * This class uses a manual StateFlow that is ONLY refreshed when explicitly requested,
  * preventing the query from running hundreds of times during normal app usage.
  */
+@Inject
+@SingleIn(AppScope::class)
 class GetLibraryManga(
     private val mangaRepository: MangaRepository,
     private val libraryPreferences: LibraryPreferences,
@@ -222,7 +228,7 @@ class GetLibraryManga(
         totalChapters: Long? = null,
         readCount: Long? = null,
         bookmarkCount: Long? = null,
-        lastRead: Long? = null,
+        lastRead: Instant? = null,
     ) {
         val current = _libraryState.value
         // Entries not in the cached library (never favorited, or the cache isn't loaded) would copy

@@ -8,8 +8,8 @@ import eu.kanade.presentation.reader.settings.SnippetJson
 import eu.kanade.presentation.reader.settings.categoryGatePasses
 import eu.kanade.presentation.reader.settings.decodeCategoriesOrEmpty
 import eu.kanade.presentation.reader.settings.inDisplayOrder
-import eu.kanade.presentation.reader.settings.withUniqueIds
 import eu.kanade.presentation.reader.settings.safeTitle
+import eu.kanade.presentation.reader.settings.withUniqueIds
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress

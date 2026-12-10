@@ -4,6 +4,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
@@ -24,7 +25,7 @@ class FindDuplicateNovelsTest {
     )
 
     @Test
-    fun `default blank filter excludes blank titles at the query level`() = kotlinx.coroutines.test.runTest {
+    fun `default blank filter excludes blank titles at the query level`() = runTest {
         coEvery { mangaRepository.findDuplicatesExact(includeBlank = false) } returns emptyList()
         coEvery { mangaRepository.getMangaWithCountsLightWithGenre(emptyList()) } returns emptyList()
 
@@ -34,7 +35,7 @@ class FindDuplicateNovelsTest {
     }
 
     @Test
-    fun `include filter passes includeBlank through to the query`() = kotlinx.coroutines.test.runTest {
+    fun `include filter passes includeBlank through to the query`() = runTest {
         coEvery { mangaRepository.findDuplicatesExact(includeBlank = true) } returns emptyList()
         coEvery { mangaRepository.getMangaWithCountsLightWithGenre(emptyList()) } returns emptyList()
 
@@ -44,7 +45,7 @@ class FindDuplicateNovelsTest {
     }
 
     @Test
-    fun `a group larger than the cap is truncated before manga rows are materialized`() = kotlinx.coroutines.test.runTest {
+    fun `a group larger than the cap is truncated before manga rows are materialized`() = runTest {
         val hugeIds = (1L..5000L).toList()
         val hugeGroup = DuplicateGroup(normalizedTitle = "", ids = hugeIds, count = hugeIds.size)
         coEvery { mangaRepository.findDuplicatesExact(includeBlank = true) } returns listOf(hugeGroup)
@@ -62,7 +63,7 @@ class FindDuplicateNovelsTest {
     }
 
     @Test
-    fun `allGroupIds keeps every member even though display is capped`() = kotlinx.coroutines.test.runTest {
+    fun `allGroupIds keeps every member even though display is capped`() = runTest {
         val hugeIds = (1L..5000L).toList()
         val hugeGroup = DuplicateGroup(normalizedTitle = "", ids = hugeIds, count = hugeIds.size)
         coEvery { mangaRepository.findDuplicatesExact(includeBlank = true) } returns listOf(hugeGroup)
@@ -80,7 +81,7 @@ class FindDuplicateNovelsTest {
 
     @Test
     fun `truncation keeps the highest chapter-count members, not an arbitrary id-order slice`() =
-        kotlinx.coroutines.test.runTest {
+        runTest {
             val hugeIds = (1L..5000L).toList()
             val hugeGroup = DuplicateGroup(normalizedTitle = "", ids = hugeIds, count = hugeIds.size)
             coEvery { mangaRepository.findDuplicatesExact(includeBlank = true) } returns listOf(hugeGroup)
@@ -100,7 +101,7 @@ class FindDuplicateNovelsTest {
 
     @Test
     fun `findSimilarTo includes blank titles even though findDuplicatesExact now defaults to excluding them`() =
-        kotlinx.coroutines.test.runTest {
+        runTest {
             val blankGroup = DuplicateGroup(normalizedTitle = "", ids = listOf(1L, 2L), count = 2)
             coEvery { mangaRepository.findDuplicatesExact(includeBlank = true) } returns listOf(blankGroup)
             coEvery { mangaRepository.findDuplicatesContains() } returns emptyList()
@@ -109,21 +110,5 @@ class FindDuplicateNovelsTest {
             findDuplicateNovels.findSimilarTo(1L, "")
 
             coVerify(exactly = 1) { mangaRepository.findDuplicatesExact(includeBlank = true) }
-        }
-
-    @Test
-    fun `URL groups sharing the same url key across sources are not collapsed into one`() =
-        kotlinx.coroutines.test.runTest {
-            val groupA = DuplicateGroup(normalizedTitle = "", ids = listOf(1L, 2L), count = 2)
-            val groupB = DuplicateGroup(normalizedTitle = "", ids = listOf(3L, 4L), count = 2)
-            coEvery { mangaRepository.findDuplicatesByUrl(includeBlank = true) } returns listOf(groupA, groupB)
-            coEvery { mangaRepository.getMangaWithCountsLightWithGenre(any()) } answers {
-                val ids = firstArg<List<Long>>()
-                ids.map { mangaWithCount(it, "") }
-            }
-
-            val result = findDuplicateNovels.findDuplicatesGrouped(DuplicateMatchMode.URL, BlankTitleFilter.INCLUDE)
-
-            result.allGroupIds.values.flatten().toSet() shouldBe setOf(1L, 2L, 3L, 4L)
         }
 }

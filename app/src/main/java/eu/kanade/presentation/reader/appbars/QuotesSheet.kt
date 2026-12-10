@@ -52,13 +52,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.quote.Quote
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.ArrowDownward
+import mihon.icons.materialsymbols.rounded.Close
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -429,7 +430,7 @@ fun QuotesSheet(
                             )
                         }
                         Icon(
-                            painter = painterResource(R.drawable.ic_close_24dp),
+                            imageVector = MaterialSymbols.Rounded.Close,
                             contentDescription = stringResource(MR.strings.action_close),
                             modifier = Modifier
                                 .size(24.dp)
@@ -538,7 +539,7 @@ fun QuotesSheet(
                             )
                         }
                         Icon(
-                            painter = painterResource(R.drawable.ic_close_24dp),
+                            imageVector = MaterialSymbols.Rounded.Close,
                             contentDescription = stringResource(MR.strings.action_close),
                             modifier = Modifier
                                 .size(24.dp)
@@ -591,7 +592,7 @@ fun QuotesSheet(
                 ) {
                     if (hasMoreContent) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_arrow_down_24dp),
+                            imageVector = MaterialSymbols.Rounded.ArrowDownward,
                             contentDescription = "Scroll down for more quotes",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.size(16.dp),
@@ -700,7 +701,7 @@ private fun QuoteItem(
             )
             if (!isReorderMode) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_close_24dp),
+                    imageVector = MaterialSymbols.Rounded.Close,
                     contentDescription = stringResource(MR.strings.action_delete),
                     modifier = Modifier
                         .size(20.dp)

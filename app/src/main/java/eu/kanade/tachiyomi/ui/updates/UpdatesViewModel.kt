@@ -1,11 +1,17 @@
 package eu.kanade.tachiyomi.ui.updates
 
-import android.app.Application
+import android.content.Context
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.util.fastFilter
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
@@ -15,12 +21,16 @@ import eu.kanade.presentation.updates.UpdatesUiModel
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
-import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
+import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.util.lang.toLocalDate
+import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -37,10 +47,8 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.preference.TriState
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -56,11 +64,11 @@ import tachiyomi.domain.updates.interactor.ClearUpdatesCache
 import tachiyomi.domain.updates.interactor.GetUpdates
 import tachiyomi.domain.updates.model.UpdatesWithRelations
 import tachiyomi.domain.updates.service.UpdatesPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
-private const val UPDATE_BATCH_GAP_MS = 5_000L
+private val UPDATE_BATCH_GAP = 5.seconds
 
 enum class UpdatesFilter {
     ALL,
@@ -78,7 +86,7 @@ data class UpdatesNovelGroup(
     val mangaTitle: String,
     val coverUrl: String?,
     val sourceId: Long,
-    val latestChapterDate: Long,
+    val latestChapterDate: Instant,
     val chapters: List<UpdatesItem>,
     val isNovel: Boolean = false,
 ) {
@@ -88,7 +96,7 @@ data class UpdatesNovelGroup(
         val byFetch = chapters.sortedByDescending { it.update.dateFetch }
         var batchSize = byFetch.size
         for (i in 1 until byFetch.size) {
-            if (byFetch[i - 1].update.dateFetch - byFetch[i].update.dateFetch > UPDATE_BATCH_GAP_MS) {
+            if (byFetch[i - 1].update.dateFetch - byFetch[i].update.dateFetch > UPDATE_BATCH_GAP) {
                 batchSize = i
                 break
             }
@@ -99,24 +107,33 @@ data class UpdatesNovelGroup(
     val hasDownloaded: Boolean get() = chapters.any { it.downloadStateProvider() == Download.State.DOWNLOADED }
 }
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class UpdatesViewModel(
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val downloadCache: DownloadCache = Injekt.get(),
-    private val updateChapter: UpdateChapter = Injekt.get(),
-    private val setReadStatus: SetReadStatus = Injekt.get(),
-    private val getUpdates: GetUpdates = Injekt.get(),
-    private val clearUpdatesCache: ClearUpdatesCache = Injekt.get(),
-    private val getManga: GetManga = Injekt.get(),
-    private val getChapter: GetChapter = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val libraryPreferences: LibraryPreferences = Injekt.get(),
-    private val updatesPreferences: UpdatesPreferences = Injekt.get(),
-    val snackbarHostState: SnackbarHostState = SnackbarHostState(),
-) : StateViewModel<UpdatesViewModel.State>(
-    State(groupByNovel = Injekt.get<LibraryPreferences>().updatesGroupByNovel.get()),
-) {
+    @AppCoroutineScope private val appScope: CoroutineScope,
+    private val context: Context,
+    private val sourceManager: SourceManager,
+    private val downloadManager: DownloadManager,
+    private val downloadCache: DownloadCache,
+    private val updateChapter: UpdateChapter,
+    private val setReadStatus: SetReadStatus,
+    private val getUpdates: GetUpdates,
+    private val clearUpdatesCache: ClearUpdatesCache,
+    private val getManga: GetManga,
+    private val getChapter: GetChapter,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val getLibraryManga: GetLibraryManga,
+    private val libraryPreferences: LibraryPreferences,
+    private val updatesPreferences: UpdatesPreferences,
+) : ViewModel() {
+
+    val snackbarHostState: SnackbarHostState = SnackbarHostState()
+
+    val state: StateFlow<UpdatesViewModel.State>
+        field = MutableStateFlow<UpdatesViewModel.State>(
+            State(groupByNovel = libraryPreferences.updatesGroupByNovel.get()),
+        )
 
     companion object {
         private const val GROUPED_NOVEL_TARGET = 30
@@ -138,7 +155,7 @@ class UpdatesViewModel(
     private val currentLimit = MutableStateFlow(GetUpdates.PAGE_SIZE)
 
     init {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             // Set date limit for recent chapters
             val dateThreshold = Clock.System.now().minus(3, DateTimeUnit.MONTH, TimeZone.currentSystemDefault())
 
@@ -169,7 +186,7 @@ class UpdatesViewModel(
                 },
             ) { updates, _, _, clearedAt, itemPreferences ->
                 val filteredUpdates = if (clearedAt > 0L) {
-                    updates.filter { it.dateFetch > clearedAt }
+                    updates.filter { it.dateFetch.toEpochMilliseconds() > clearedAt }
                 } else {
                     updates
                 }
@@ -193,12 +210,12 @@ class UpdatesViewModel(
                             updateItems.groupBy { it.update.mangaId }.size < GROUPED_NOVEL_TARGET
 
                     if (shouldPrefetchForGroupedView) {
-                        mutableState.update { it.copy(isLoadingMore = true) }
+                        state.update { it.copy(isLoadingMore = true) }
                         currentLimit.value += GetUpdates.PAGE_SIZE
                         return@collectLatest
                     }
 
-                    mutableState.update {
+                    state.update {
                         it.copy(
                             isLoading = false,
                             isLoadingMore = false,
@@ -209,7 +226,7 @@ class UpdatesViewModel(
                 }
         }
 
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             merge(downloadManager.statusFlow(), downloadManager.progressFlow())
                 .catch { logcat(LogPriority.ERROR, it) }
                 .collect(this@UpdatesViewModel::updateDownloadState)
@@ -223,11 +240,17 @@ class UpdatesViewModel(
                     prefs.filterStarted,
                     prefs.filterBookmarked,
                 )
-                    .any { it != TriState.DISABLED }
+                    .any { it != TriState.DISABLED } ||
+                    prefs.filterExcludedScanlators ||
+                    listOf(
+                        prefs.filterIncludedCategories,
+                        prefs.filterExcludedCategories,
+                    )
+                        .any { it.isNotEmpty() }
             }
             .distinctUntilChanged()
             .onEach {
-                mutableState.update { state ->
+                state.update { state ->
                     state.copy(hasActiveFilters = it)
                 }
             }
@@ -250,13 +273,14 @@ class UpdatesViewModel(
         }
     }
 
-    private fun List<UpdatesWithRelations>.toUpdateItems(): List<UpdatesItem> {
+    private suspend fun List<UpdatesWithRelations>.toUpdateItems(): List<UpdatesItem> {
         val filter = state.value.filter
         // Cache source lookups to avoid repeated getOrStub + isNovelSource calls
         val novelSourceCache = mutableMapOf<Long, Boolean>()
-        fun isNovel(sourceId: Long): Boolean = novelSourceCache.getOrPut(sourceId) {
-            sourceManager.getOrStub(sourceId).isNovelSource()
+        for (sourceId in mapTo(HashSet()) { it.sourceId }) {
+            novelSourceCache[sourceId] = sourceManager.getOrStub(sourceId).isNovelSource()
         }
+        fun isNovel(sourceId: Long): Boolean = novelSourceCache[sourceId] ?: false
 
         return this
             .filter { update ->
@@ -290,11 +314,9 @@ class UpdatesViewModel(
             }
     }
 
-    fun updateLibrary(): Boolean {
-        val started = LibraryUpdateJob.startNow(Injekt.get<Application>())
-        viewModelScope.launch {
-            _events.send(Event.LibraryUpdateTriggered(started))
-        }
+    suspend fun updateLibrary(): Boolean {
+        val started = LibraryUpdateWorker.startNow(context.workManager)
+        _events.send(Event.LibraryUpdateTriggered(started))
         return started
     }
 
@@ -304,7 +326,7 @@ class UpdatesViewModel(
      * @param download download object containing progress.
      */
     private fun updateDownloadState(download: Download) {
-        mutableState.update { state ->
+        state.update { state ->
             val modifiedIndex = state.items.indexOfFirst { it.update.chapterId == download.chapterId }
             if (modifiedIndex < 0) return@update state
             val newItems = state.items.toMutableList()
@@ -342,11 +364,11 @@ class UpdatesViewModel(
         }
     }
 
-    private fun startDownloadingNow(chapterId: Long) {
+    private suspend fun startDownloadingNow(chapterId: Long) {
         downloadManager.startDownloadNow(chapterId)
     }
 
-    private fun cancelDownload(chapterId: Long) {
+    private suspend fun cancelDownload(chapterId: Long) {
         val activeDownload = downloadManager.getQueuedDownloadOrNull(chapterId) ?: return
         downloadManager.cancelQueuedDownloads(listOf(activeDownload))
         updateDownloadState(activeDownload.apply { status = Download.State.NOT_DOWNLOADED })
@@ -358,7 +380,7 @@ class UpdatesViewModel(
      * @param read whether to mark chapters as read or unread.
      */
     fun markUpdatesRead(updates: List<UpdatesItem>, read: Boolean) {
-        viewModelScope.launchIO {
+        appScope.launch(Dispatchers.IO) {
             val chapterIds = updates.map { it.update.chapterId }
             val chapters = getChapter.awaitAll(chapterIds)
             setReadStatus.await(
@@ -388,10 +410,10 @@ class UpdatesViewModel(
      * @param updates the list of chapters to bookmark.
      */
     fun bookmarkUpdates(updates: List<UpdatesItem>, bookmark: Boolean) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             updates
                 .filterNot { it.update.bookmark == bookmark }
-                .map { ChapterUpdate(id = it.update.chapterId, bookmark = bookmark) }
+                .map { ChapterUpdate(it.update.chapterId) { this.bookmark = bookmark } }
                 .let { updateChapter.awaitAll(it) }
         }
         toggleAllSelection(false)
@@ -402,7 +424,7 @@ class UpdatesViewModel(
      * @param updatesItem the list of chapters to download.
      */
     private fun downloadChapters(updatesItem: List<UpdatesItem>) {
-        viewModelScope.launchNonCancellable {
+        appScope.launch {
             val groupedUpdates = updatesItem.groupBy { it.update.mangaId }.values
             for (updates in groupedUpdates) {
                 val mangaId = updates.first().update.mangaId
@@ -422,7 +444,7 @@ class UpdatesViewModel(
      * @param updatesItem list of chapters
      */
     fun deleteChapters(updatesItem: List<UpdatesItem>) {
-        viewModelScope.launchNonCancellable {
+        appScope.launch {
             updatesItem
                 .groupBy { it.update.mangaId }
                 .entries
@@ -446,7 +468,7 @@ class UpdatesViewModel(
         selected: Boolean,
         fromLongPress: Boolean = false,
     ) {
-        mutableState.update { state ->
+        state.update { state ->
             val newItems = state.items.toMutableList().apply {
                 val selectedIndex = indexOfFirst { it.update.chapterId == item.update.chapterId }
                 if (selectedIndex < 0) return@apply
@@ -505,7 +527,7 @@ class UpdatesViewModel(
     }
 
     fun toggleAllSelection(selected: Boolean) {
-        mutableState.update { state ->
+        state.update { state ->
             val newItems = state.items.map {
                 selectedChapterIds.addOrRemove(it.update.chapterId, selected)
                 it.copy(selected = selected)
@@ -518,7 +540,7 @@ class UpdatesViewModel(
     }
 
     fun invertSelection() {
-        mutableState.update { state ->
+        state.update { state ->
             val newItems = state.items.map {
                 selectedChapterIds.addOrRemove(it.update.chapterId, !it.selected)
                 it.copy(selected = !it.selected)
@@ -530,7 +552,7 @@ class UpdatesViewModel(
     }
 
     fun setDialog(dialog: Dialog?) {
-        mutableState.update { it.copy(dialog = dialog) }
+        state.update { it.copy(dialog = dialog) }
     }
 
     fun resetNewUpdatesCount() {
@@ -539,12 +561,12 @@ class UpdatesViewModel(
 
     fun toggleGroupByNovel() {
         val newValue = !state.value.groupByNovel
-        mutableState.update { it.copy(groupByNovel = newValue) }
+        state.update { it.copy(groupByNovel = newValue) }
         libraryPreferences.updatesGroupByNovel.set(newValue)
     }
 
     fun clearUpdatesCacheAll() {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             clearUpdatesCache.clearAll()
             snackbarHostState.showSnackbar("Updates cache cleared")
         }
@@ -556,7 +578,7 @@ class UpdatesViewModel(
      */
     fun loadMore() {
         if (!state.value.hasMorePages || state.value.isLoadingMore) return
-        mutableState.update { it.copy(isLoadingMore = true) }
+        state.update { it.copy(isLoadingMore = true) }
         currentLimit.value += GetUpdates.PAGE_SIZE
     }
 
@@ -584,7 +606,7 @@ class UpdatesViewModel(
     }
 
     fun showFilterDialog() {
-        mutableState.update { it.copy(dialog = Dialog.FilterSheet) }
+        state.update { it.copy(dialog = Dialog.FilterSheet) }
     }
 
     @Immutable
@@ -650,10 +672,8 @@ class UpdatesViewModel(
     }
 
     fun setFilter(filter: UpdatesFilter) {
-        mutableState.update { it.copy(filter = filter) }
-        mutableState.update {
-            it.copy(items = latestUpdates.toUpdateItems().toList())
-        }
+        state.update { it.copy(filter = filter) }
+        refreshItemsFromLatest()
         // Reset pagination when filter changes
         currentLimit.value = GetUpdates.PAGE_SIZE
     }
@@ -661,11 +681,16 @@ class UpdatesViewModel(
     fun syncFilterWithHideManga(hideMangaUi: Boolean) {
         if (!hideMangaUi || state.value.filter == UpdatesFilter.ALL) return
 
-        mutableState.update { it.copy(filter = UpdatesFilter.ALL) }
-        mutableState.update {
-            it.copy(items = latestUpdates.toUpdateItems().toList())
-        }
+        state.update { it.copy(filter = UpdatesFilter.ALL) }
+        refreshItemsFromLatest()
         currentLimit.value = GetUpdates.PAGE_SIZE
+    }
+
+    private fun refreshItemsFromLatest() {
+        viewModelScope.launch {
+            val items = latestUpdates.toUpdateItems()
+            state.update { it.copy(items = items) }
+        }
     }
 
     sealed interface Dialog {

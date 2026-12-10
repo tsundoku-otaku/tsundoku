@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.data.translation
 
 import android.content.Context
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.translation.engine.CustomHttpTranslateEngine
 import eu.kanade.tachiyomi.data.translation.engine.DeepLTranslateEngine
 import eu.kanade.tachiyomi.data.translation.engine.DeepSeekTranslateEngine
@@ -13,36 +16,38 @@ import eu.kanade.tachiyomi.data.translation.engine.NvidiaNimTranslateEngine
 import eu.kanade.tachiyomi.data.translation.engine.OllamaTranslateEngine
 import eu.kanade.tachiyomi.data.translation.engine.OpenAITranslateEngine
 import eu.kanade.tachiyomi.data.translation.engine.SystranTranslateEngine
+import eu.kanade.tachiyomi.network.NetworkHelper
 import tachiyomi.domain.translation.model.TranslationEngine
 import tachiyomi.domain.translation.service.TranslationPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Manager for translation engines.
  * Provides access to available engines and manages the selected engine.
  */
+@Inject
+@SingleIn(AppScope::class)
 class TranslationEngineManager(
-    private val context: Context = Injekt.get(),
-    private val preferences: TranslationPreferences = Injekt.get(),
+    private val context: Context,
+    private val preferences: TranslationPreferences,
+    private val networkHelper: NetworkHelper,
 ) {
     /**
      * List of all available translation engines.
      */
     val engines: List<TranslationEngine> by lazy {
         listOf(
-            LibreTranslateEngine(), // Free, open-source
-            OpenAITranslateEngine(), // Paid, high quality
-            NvidiaNimTranslateEngine(), // OpenAI-compatible NIM endpoint
-            DeepSeekTranslateEngine(), // Paid, affordable
-            OllamaTranslateEngine(), // Local AI, free
-            HuggingFaceTranslateEngine(), // Free, limited languages
-            SystranTranslateEngine(), // Paid, enterprise quality
-            DeepLTranslateEngine(), // Paid, high quality
-            GoogleTranslateEngine(), // Paid, comprehensive
-            GeminiTranslateEngine(), // Paid, Google AI
-            GoogleTranslateScraperEngine(), // Free, scraper
-            CustomHttpTranslateEngine(), // Custom HTTP endpoint
+            LibreTranslateEngine(networkHelper, preferences), // Free, open-source
+            OpenAITranslateEngine(networkHelper, preferences), // Paid, high quality
+            NvidiaNimTranslateEngine(networkHelper, preferences), // OpenAI-compatible NIM endpoint
+            DeepSeekTranslateEngine(networkHelper, preferences), // Paid, affordable
+            OllamaTranslateEngine(preferences), // Local AI, free
+            HuggingFaceTranslateEngine(networkHelper), // Free, limited languages
+            SystranTranslateEngine(networkHelper, preferences), // Paid, enterprise quality
+            DeepLTranslateEngine(networkHelper, preferences), // Paid, high quality
+            GoogleTranslateEngine(networkHelper, preferences), // Paid, comprehensive
+            GeminiTranslateEngine(networkHelper, preferences), // Paid, Google AI
+            GoogleTranslateScraperEngine(networkHelper), // Free, scraper
+            CustomHttpTranslateEngine(networkHelper, preferences), // Custom HTTP endpoint
         )
     }
 

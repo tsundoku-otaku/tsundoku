@@ -8,20 +8,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.util.fastMap
-import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.category.visualName
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.widget.TriStateListDialog
-import tachiyomi.domain.category.interactor.GetCategories
+import mihon.app.di.appGraph
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsDownloadScreen : SearchableSettings {
 
@@ -29,7 +27,8 @@ object SettingsDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
-        val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
+        val context = LocalContext.current
+        val downloadPreferences = remember { context.appGraph.downloadPreferences }
         return listOf(
             downloadPreferences.parallelSourceLimit,
             downloadPreferences.parallelPageLimit,
@@ -42,14 +41,13 @@ object SettingsDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val getCategories = remember { Injekt.get<GetCategories>() }
+        val context = LocalContext.current
+        val getCategories = remember { context.appGraph.getCategories }
         val allCategories by getCategories.subscribe().collectAsState(initial = emptyList())
 
-        val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
-        val basePreferences = remember { Injekt.get<BasePreferences>() }
+        val downloadPreferences = remember { context.appGraph.downloadPreferences }
+        val basePreferences = remember { context.appGraph.basePreferences }
         val hideMangaUi by basePreferences.hideMangaUi.collectAsState()
-        val parallelSourceLimit by downloadPreferences.parallelSourceLimit.collectAsState()
-        val parallelPageLimit by downloadPreferences.parallelPageLimit.collectAsState()
         return listOf(
             Preference.PreferenceItem.SwitchPreference(
                 preference = downloadPreferences.downloadOnlyOverWifi,
@@ -60,23 +58,16 @@ object SettingsDownloadScreen : SearchableSettings {
                     preference = downloadPreferences.saveChaptersAsCBZ,
                     title = stringResource(MR.strings.save_chapter_as_cbz),
                 ).takeUnless { hideMangaUi },
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = downloadPreferences.splitTallImages,
-                    title = stringResource(MR.strings.split_tall_images),
-                    subtitle = stringResource(MR.strings.split_tall_images_summary),
-                ).takeUnless { hideMangaUi },
                 Preference.PreferenceItem.SliderPreference(
-                    value = parallelSourceLimit,
+                    preference = downloadPreferences.parallelSourceLimit,
                     valueRange = 1..15,
                     title = stringResource(MR.strings.pref_download_concurrent_sources),
-                    onValueChanged = { downloadPreferences.parallelSourceLimit.set(it) },
                 ).takeUnless { hideMangaUi },
                 Preference.PreferenceItem.SliderPreference(
-                    value = parallelPageLimit,
+                    preference = downloadPreferences.parallelPageLimit,
                     valueRange = 1..15,
                     title = stringResource(MR.strings.pref_download_concurrent_pages),
                     subtitle = stringResource(MR.strings.pref_download_concurrent_pages_summary),
-                    onValueChanged = { downloadPreferences.parallelPageLimit.set(it) },
                 ).takeUnless { hideMangaUi },
             ).toTypedArray(),
             getDeleteChaptersGroup(
@@ -182,7 +173,7 @@ object SettingsDownloadScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = downloadNewUnreadChaptersOnlyPref,
                     title = stringResource(MR.strings.pref_download_new_unread_chapters_only),
-                    enabled = downloadNewChapters,
+                    visible = downloadNewChapters,
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.categories),
@@ -191,7 +182,7 @@ object SettingsDownloadScreen : SearchableSettings {
                         included = included,
                         excluded = excluded,
                     ),
-                    enabled = downloadNewChapters,
+                    visible = downloadNewChapters,
                     onClick = { showDialog = true },
                 ),
             ),

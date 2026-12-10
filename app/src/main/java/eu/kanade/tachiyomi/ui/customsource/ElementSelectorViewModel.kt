@@ -3,10 +3,15 @@ package eu.kanade.tachiyomi.ui.customsource
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.tachiyomi.source.custom.ChapterSelectors
 import eu.kanade.tachiyomi.source.custom.ContentSelectors
 import eu.kanade.tachiyomi.source.custom.CustomSourceConfig
@@ -16,35 +21,31 @@ import eu.kanade.tachiyomi.source.custom.MangaListSelectors
 import eu.kanade.tachiyomi.source.custom.SourceSelectors
 import eu.kanade.tachiyomi.source.custom.SourceTestResult
 import eu.kanade.tachiyomi.source.custom.SourceTestSection
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mihon.core.viewmodel.StateViewModel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * ViewModel for managing Element Selector state and converting
  * user selections into a custom source configuration.
  */
+@AssistedInject
 class ElementSelectorViewModel(
-    private val initialUrl: String,
-    private val initialSourceName: String = "",
-    private val customSourceManager: CustomSourceManager = Injekt.get(),
-) : StateViewModel<ElementSelectorViewModel.State>(State()) {
+    @Assisted private val initialUrl: String,
+    @Assisted private val initialSourceName: String,
+    private val customSourceManager: CustomSourceManager,
+) : ViewModel() {
 
-    companion object {
-        val INITIAL_URL_KEY = CreationExtras.Key<String>()
-        val INITIAL_SOURCE_NAME_KEY = CreationExtras.Key<String>()
-
-        val Factory = viewModelFactory {
-            initializer {
-                ElementSelectorViewModel(
-                    initialUrl = get(INITIAL_URL_KEY)!!,
-                    initialSourceName = get(INITIAL_SOURCE_NAME_KEY) ?: "",
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(initialUrl: String, initialSourceName: String): ElementSelectorViewModel
     }
+
+    val state: StateFlow<ElementSelectorViewModel.State>
+        field = MutableStateFlow<ElementSelectorViewModel.State>(State())
 
     // ---- Wizard UI state, held here (not in the composable) so it survives Activity recreation
     // on rotation — the same reason the rest of the app keeps screen state in ViewModels. The
@@ -71,11 +72,11 @@ class ElementSelectorViewModel(
             try {
                 val sourceConfig = convertToCustomSourceConfig(config, features, language)
                 customSourceManager.createSource(sourceConfig).fold(
-                    onSuccess = { mutableState.update { it.copy(savedSuccessfully = true) } },
-                    onFailure = { e -> mutableState.update { it.copy(error = e.message) } },
+                    onSuccess = { state.update { it.copy(savedSuccessfully = true) } },
+                    onFailure = { e -> state.update { it.copy(error = e.message) } },
                 )
             } catch (e: Exception) {
-                mutableState.update { it.copy(error = e.message) }
+                state.update { it.copy(error = e.message) }
             }
         }
     }
@@ -280,7 +281,7 @@ class ElementSelectorViewModel(
     }
 
     fun clearError() {
-        mutableState.update { it.copy(error = null) }
+        state.update { it.copy(error = null) }
     }
 }
 

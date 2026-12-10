@@ -96,7 +96,10 @@ class ChapterTextSearchTest {
 
     @Test
     fun `plain text decodes entities and collapses whitespace`() {
-        assertEquals("Tom & Jerry said <hi>…", ChapterTextSearch.toPlainText("<p>Tom &amp; Jerry\n\n said &lt;hi&gt;&hellip;</p>"))
+        assertEquals(
+            "Tom & Jerry said <hi>…",
+            ChapterTextSearch.toPlainText("<p>Tom &amp; Jerry\n\n said &lt;hi&gt;&hellip;</p>"),
+        )
         assertEquals("one two", ChapterTextSearch.toPlainText("one<br/>two"))
         assertEquals("wo rd", ChapterTextSearch.toPlainText("<p>wo</p><p>rd</p>"))
         assertEquals("word", ChapterTextSearch.toPlainText("<p>wo<b>rd</b></p>"))

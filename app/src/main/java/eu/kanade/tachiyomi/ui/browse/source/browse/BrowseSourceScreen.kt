@@ -14,9 +14,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -46,11 +46,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import eu.kanade.core.util.ifSourcesLoaded
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.browse.BrowseSourceContent
 import eu.kanade.presentation.browse.MissingSourceScreen
@@ -71,14 +69,20 @@ import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.util.source.resolveRelativeUrl
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import mihon.feature.migration.dialog.MigrateMangaDialog
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.FilterList
+import mihon.icons.materialsymbols.rounded.Verified
+import mihon.icons.materialsymbols.roundedfilled.Favorite
 import mihon.presentation.core.util.collectAsLazyPagingItems
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
@@ -89,8 +93,6 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.LocalNovelSource
 import tachiyomi.source.local.LocalSource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 data class BrowseSourceScreen(
     val sourceId: Long,
@@ -103,25 +105,18 @@ data class BrowseSourceScreen(
 
     @Composable
     override fun Content() {
-        if (!ifSourcesLoaded()) {
-            LoadingScreen()
-            return
-        }
-
-        val viewModel = viewModel<BrowseSourceViewModel>(
-            factory = BrowseSourceViewModel.Factory,
-            extras = CreationExtras {
-                set(BrowseSourceViewModel.SOURCE_ID_KEY, sourceId)
-                set(BrowseSourceViewModel.LISTING_QUERY_KEY, listingQuery)
-            },
-        )
+        val viewModel =
+            assistedMetroViewModel<BrowseSourceViewModel, BrowseSourceViewModel.Factory> {
+                create(sourceId = sourceId, listingQuery = listingQuery)
+            }
         val state by viewModel.state.collectAsState()
-        val source = viewModel.source
+        val source = state.source
 
         val navigator = LocalNavigator.currentOrThrow
 
         // Back confirmation state
-        val sourcePreferences = remember { Injekt.get<SourcePreferences>() }
+        val appContext = LocalContext.current
+        val sourcePreferences: SourcePreferences = remember { appContext.appGraph.sourcePreferences }
         val confirmBackAfterPages by sourcePreferences.confirmBackAfterPages.changes().collectAsState(initial = 0)
         val showPageNumber by sourcePreferences.showPageNumber.changes().collectAsState(initial = false)
         val skipCoverLoading by sourcePreferences.skipCoverLoading.changes().collectAsState(initial = false)
@@ -132,7 +127,7 @@ data class BrowseSourceScreen(
             when {
                 !state.isUserQuery && state.toolbarQuery != null -> viewModel.setToolbarQuery(null)
                 // Check if we should show confirmation before going back
-                source.isNovelSource() && confirmBackAfterPages > 0 && currentPage > confirmBackAfterPages -> {
+                source?.isNovelSource() == true && confirmBackAfterPages > 0 && currentPage > confirmBackAfterPages -> {
                     showBackConfirmDialog = true
                 }
                 else -> navigator.pop()
@@ -142,6 +137,11 @@ data class BrowseSourceScreen(
         // Intercept system back button with the same threshold logic
         BackHandler(enabled = true) {
             navigateUp()
+        }
+
+        if (source == null) {
+            LoadingScreen()
+            return
         }
 
         if (source is StubSource) {
@@ -209,7 +209,7 @@ data class BrowseSourceScreen(
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 runCatching { context.startActivity(intent) }.onFailure {
-                    scope.launchIO {
+                    scope.launch(Dispatchers.IO) {
                         snackbarHostState.showSnackbar(
                             context.stringResource(TDMR.strings.local_novel_source_open_folder_error),
                         )
@@ -224,7 +224,7 @@ data class BrowseSourceScreen(
 
             when (source) {
                 is HttpSource -> {
-                    url = source.baseUrl
+                    url = source.getHomeUrl()
                     name = source.name
                     id = source.id
                 }
@@ -287,7 +287,7 @@ data class BrowseSourceScreen(
                             title = stringResource(TDMR.strings.local_novel_source_refresh_covers),
                             onClick = {
                                 viewModel.refreshLocalNovelCovers(state.selection) { count ->
-                                    scope.launchIO {
+                                    scope.launch(Dispatchers.IO) {
                                         snackbarHostState.showSnackbar(
                                             context.stringResource(
                                                 TDMR.strings.local_novel_source_covers_refreshed,
@@ -327,7 +327,7 @@ data class BrowseSourceScreen(
                     BrowseSourceToolbar(
                         searchQuery = state.toolbarQuery,
                         onSearchQueryChange = viewModel::setToolbarQuery,
-                        source = viewModel.source,
+                        source = source,
                         displayMode = viewModel.displayMode,
                         onDisplayModeChange = { viewModel.displayMode = it },
                         navigateUp = navigateUp,
@@ -336,7 +336,7 @@ data class BrowseSourceScreen(
                         currentPage = currentPage,
                         onPageJump = { targetPage ->
                             viewModel.jumpToPage(targetPage)
-                            scope.launchIO {
+                            scope.launch(Dispatchers.IO) {
                                 snackbarHostState.showSnackbar(
                                     message = "Jumping to page $targetPage...",
                                     duration = SnackbarDuration.Short,
@@ -345,7 +345,7 @@ data class BrowseSourceScreen(
                         },
                         onPageRangeLoad = { startPage, endPage ->
                             viewModel.loadPageRange(startPage, endPage)
-                            scope.launchIO {
+                            scope.launch(Dispatchers.IO) {
                                 snackbarHostState.showSnackbar(
                                     message = "Loading pages $startPage to $endPage...",
                                     duration = SnackbarDuration.Short,
@@ -372,7 +372,7 @@ data class BrowseSourceScreen(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Outlined.Favorite,
+                                    imageVector = MaterialSymbols.RoundedFilled.Favorite,
                                     contentDescription = null,
                                     modifier = Modifier
                                         .size(FilterChipDefaults.IconSize),
@@ -382,7 +382,7 @@ data class BrowseSourceScreen(
                                 Text(text = stringResource(MR.strings.popular))
                             },
                         )
-                        if (viewModel.source.supportsLatest) {
+                        if (source.supportsLatest) {
                             FilterChip(
                                 selected = state.listing == Listing.Latest,
                                 onClick = {
@@ -391,7 +391,7 @@ data class BrowseSourceScreen(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.NewReleases,
+                                        imageVector = MaterialSymbols.Rounded.Verified,
                                         contentDescription = null,
                                         modifier = Modifier
                                             .size(FilterChipDefaults.IconSize),
@@ -408,7 +408,7 @@ data class BrowseSourceScreen(
                                 onClick = viewModel::openFilterSheet,
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.FilterList,
+                                        imageVector = MaterialSymbols.Rounded.FilterList,
                                         contentDescription = null,
                                         modifier = Modifier
                                             .size(FilterChipDefaults.IconSize),
@@ -444,7 +444,7 @@ data class BrowseSourceScreen(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { paddingValues ->
             BrowseSourceContent(
-                source = viewModel.source,
+                source = source,
                 mangaList = mangaList,
                 columns = viewModel.getColumnsPreference(LocalConfiguration.current.orientation),
                 displayMode = viewModel.displayMode,
@@ -472,7 +472,7 @@ data class BrowseSourceScreen(
                     if (state.selectionMode) {
                         viewModel.toggleSelection(manga)
                     } else {
-                        scope.launchIO {
+                        scope.launch(Dispatchers.IO) {
                             val duplicates = viewModel.getDuplicateLibraryManga(manga)
                             when {
                                 manga.favorite -> viewModel.setDialog(
@@ -575,7 +575,7 @@ data class BrowseSourceScreen(
                             onClick = {
                                 viewModel.deleteLocalNovels(dialog.targets) { _, failed ->
                                     if (failed > 0) {
-                                        scope.launchIO {
+                                        scope.launch(Dispatchers.IO) {
                                             snackbarHostState.showSnackbar(
                                                 context.stringResource(
                                                     TDMR.strings.local_novel_source_delete_failed,
@@ -615,7 +615,7 @@ data class BrowseSourceScreen(
             // Prefill dialog with selected novels' URLs (one per line)
             val selected = viewModel.state.value.selection
             val initialText = selected.joinToString("\n") { manga ->
-                when (val resolvedSource = viewModel.source) {
+                when (val resolvedSource = source) {
                     is eu.kanade.tachiyomi.jsplugin.source.JsSource -> resolveRelativeUrl(
                         resolvedSource.baseUrl,
                         manga.url,
@@ -631,8 +631,8 @@ data class BrowseSourceScreen(
                     viewModel.clearSelection()
                 },
                 initialText = initialText,
-                isNovelMode = viewModel.source.isNovelSource(),
-                preferredSourceId = viewModel.source.id,
+                isNovelMode = source.isNovelSource(),
+                preferredSourceId = source.id,
             )
         }
 

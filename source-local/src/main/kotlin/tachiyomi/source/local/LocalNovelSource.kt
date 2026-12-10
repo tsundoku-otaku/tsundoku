@@ -2,6 +2,9 @@ package tachiyomi.source.local
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.UnmeteredSource
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -17,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
@@ -33,7 +37,6 @@ import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.extension
 import tachiyomi.core.common.storage.nameWithoutExtension
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.comicinfo.COMIC_INFO_FILE
 import tachiyomi.core.metadata.comicinfo.ComicInfo
@@ -62,11 +65,14 @@ import java.util.concurrent.TimeoutException
 import kotlin.time.Duration.Companion.days
 import tachiyomi.domain.source.model.Source as DomainSource
 
-class LocalNovelSource : CatalogueSource, UnmeteredSource {
+@Inject
+@SingleIn(AppScope::class)
+class LocalNovelSource(
+    private val context: Context,
+    private val fileSystem: LocalNovelSourceFileSystem,
+    private val coverManager: LocalNovelCoverManager,
+) : CatalogueSource, UnmeteredSource {
 
-    private val context: Context by injectLazy()
-    private val fileSystem: LocalNovelSourceFileSystem by injectLazy()
-    private val coverManager: LocalNovelCoverManager by injectLazy()
     private val json: Json by injectLazy()
     private val xml: XML by injectLazy()
 
@@ -93,7 +99,9 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     override suspend fun getLatestUpdates(page: Int) = getSearchManga(page, "", LatestFilters)
 
-    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage = withIOContext {
+    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage = withContext(
+        Dispatchers.IO,
+    ) {
         val lastModifiedLimit = if (filters === LatestFilters) {
             System.currentTimeMillis() - LATEST_THRESHOLD
         } else {
@@ -172,7 +180,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     // Novel details related
     @Suppress("OVERRIDE_DEPRECATION")
-    override suspend fun getMangaDetails(manga: SManga): SManga = withIOContext {
+    override suspend fun getMangaDetails(manga: SManga): SManga = withContext(Dispatchers.IO) {
         coverManager.find(manga.url)?.let {
             manga.thumbnail_url = it.uri.toString()
         }
@@ -221,7 +229,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
             logcat(LogPriority.ERROR, e) { "Error setting novel details from local metadata for ${manga.title}" }
         }
 
-        return@withIOContext manga
+        return@withContext manga
     }
 
     private fun parseComicInfo(stream: InputStream): ComicInfo {
@@ -244,11 +252,11 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
 
     // Chapters
     @Suppress("OVERRIDE_DEPRECATION")
-    override suspend fun getChapterList(manga: SManga): List<SChapter> = withIOContext {
+    override suspend fun getChapterList(manga: SManga): List<SChapter> = withContext(Dispatchers.IO) {
         val allChapters = mutableListOf<SChapter>()
 
         val novelEntry = resolveNovelEntry(manga.url)
-            ?: return@withIOContext emptyList()
+            ?: return@withContext emptyList()
 
         val chapterFiles = if (novelEntry.isDirectory) {
             fileSystem.getFilesInNovelDirectory(manga.url)
@@ -337,17 +345,17 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         }
     }
 
-    suspend fun refreshCover(manga: SManga): String? = withIOContext {
-        val novelEntry = resolveNovelEntry(manga.url) ?: return@withIOContext null
+    suspend fun refreshCover(manga: SManga): String? = withContext(Dispatchers.IO) {
+        val novelEntry = resolveNovelEntry(manga.url) ?: return@withContext null
         val epubFile = when {
             novelEntry.isDirectory -> fileSystem.getFilesInNovelDirectory(manga.url)
                 .firstOrNull { it.extension.equals("epub", true) }
             novelEntry.extension.equals("epub", true) -> novelEntry
             else -> null
-        } ?: return@withIOContext null
+        } ?: return@withContext null
 
         if (!extractCoverFromEpub(epubFile, manga, force = true)) {
-            return@withIOContext null
+            return@withContext null
         }
 
         coverManager.find(manga.url)?.uri?.toString()
@@ -424,7 +432,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
     }
 
     // Novel source - fetch page text
-    override suspend fun fetchPageText(page: Page): String = withIOContext {
+    override suspend fun fetchPageText(page: Page): String = withContext(Dispatchers.IO) {
         try {
             val (filePath, chapterFragment) = splitChapterUrl(page.url)
             val chapterFile = resolveChapterFile(filePath)
@@ -454,7 +462,7 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         private var closed = false
 
         /** The text of the chapter at [chapterUrl]; throws like [fetchPageText] when it cannot be read. */
-        suspend fun read(chapterUrl: String): String = withIOContext {
+        suspend fun read(chapterUrl: String): String = withContext(Dispatchers.IO) {
             try {
                 val (filePath, chapterFragment) = splitChapterUrl(chapterUrl)
                 val chapterFile = resolve(filePath)
@@ -588,12 +596,14 @@ class LocalNovelSource : CatalogueSource, UnmeteredSource {
         }
     }
 
-    suspend fun getChapterImage(chapter: SChapter, imagePath: String): java.io.InputStream? = withIOContext {
+    suspend fun getChapterImage(chapter: SChapter, imagePath: String): java.io.InputStream? = withContext(
+        Dispatchers.IO,
+    ) {
         try {
             val urlParts = chapter.url.split("#", limit = 2)
             val filePath = urlParts[0]
             val chapterFile = resolveChapterFile(filePath)
-                ?: return@withIOContext null
+                ?: return@withContext null
 
             when {
                 chapterFile.isDirectory -> {

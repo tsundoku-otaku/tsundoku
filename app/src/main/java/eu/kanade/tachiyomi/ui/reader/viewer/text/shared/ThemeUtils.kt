@@ -53,7 +53,7 @@ object ThemeUtils {
         val accent = resolveColorAttribute(
             activity.theme,
             android.util.TypedValue(),
-            com.google.android.material.R.attr.colorPrimary,
+            androidx.appcompat.R.attr.colorPrimary,
             text.toLong(),
         )
         return if (contrastRatio(accent, background) >= MIN_READABLE_CONTRAST) accent else text
@@ -80,7 +80,10 @@ object ThemeUtils {
     internal fun colorToCss(color: Int): String {
         val alpha = (color ushr 24) and 0xFF
         if (alpha == 0xFF) return colorToHex(color)
-        return "rgba(${(color shr 16) and 0xFF},${(color shr 8) and 0xFF},${color and 0xFF},${"%.3f".format(java.util.Locale.ROOT, alpha / 255.0)})"
+        return "rgba(${(color shr 16) and 0xFF},${(color shr 8) and 0xFF},${color and 0xFF},${"%.3f".format(
+            java.util.Locale.ROOT,
+            alpha / 255.0,
+        )})"
     }
 
     fun getThemeColors(activity: Activity, preferences: ReaderPreferences, theme: String): Pair<Int, Int> {
@@ -135,7 +138,7 @@ object ThemeUtils {
         val appTheme = activity.theme
 
         val mdSysColorPrimary =
-            resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorPrimary, 0xFF006A6A)
+            resolveColorAttribute(appTheme, typedValue, androidx.appcompat.R.attr.colorPrimary, 0xFF006A6A)
         val mdSysColorOnPrimary =
             resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorOnPrimary, 0xFFFFFFFF)
         val mdSysColorPrimaryContainer =
@@ -189,7 +192,7 @@ object ThemeUtils {
                 0xFF002020,
             )
         val mdSysColorError =
-            resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorError, 0xFFB3261E)
+            resolveColorAttribute(appTheme, typedValue, androidx.appcompat.R.attr.colorError, 0xFFB3261E)
         val mdSysColorOnError =
             resolveColorAttribute(appTheme, typedValue, com.google.android.material.R.attr.colorOnError, 0xFFFFFFFF)
         val mdSysColorErrorContainer =

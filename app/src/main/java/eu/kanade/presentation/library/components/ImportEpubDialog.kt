@@ -44,13 +44,11 @@ import eu.kanade.presentation.category.visualName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import tachiyomi.domain.category.interactor.GetCategories
+import mihon.app.di.appGraph
 import tachiyomi.domain.category.model.Category
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 data class EpubFileInfo(
     val uri: Uri,
@@ -98,8 +96,8 @@ fun ImportEpubDialog(
     var importProgress by remember { mutableStateOf<ImportProgress?>(null) }
     var importResult by remember { mutableStateOf<ImportResult?>(null) }
 
-    val getCategories = remember { Injekt.get<GetCategories>() }
-    val importEpub = remember { ImportEpub() }
+    val getCategories = remember { context.appGraph.getCategories }
+    val importEpub = remember { context.appGraph.importEpub }
     val parseEpubPreview = remember { ParseEpubPreview() }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {

@@ -19,8 +19,8 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.PAGED_TRANSITION_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.PLAIN_TEXT_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.STYLE_ID_CUSTOM
-import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.VISIBLE_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.htmlAttributeEscape
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
@@ -41,7 +41,7 @@ internal object NovelWebViewDocumentBuilder {
         val chapterModel = input.chapter?.chapter
         val chapterId = chapterModel?.id ?: -1L
         val chapterName = chapterModel?.name.orEmpty()
-        val chapterNumber = chapterModel?.chapter_number ?: -1f
+        val chapterNumber = chapterModel?.chapterNumber ?: -1.0
         val chapterPath = chapterModel?.url.orEmpty()
 
         val chapterDivider = buildChapterDivider(chapterId, chapterName, chapterNumber, chapterPath, input)
@@ -238,7 +238,7 @@ internal object NovelWebViewDocumentBuilder {
     private fun buildChapterDivider(
         chapterId: Long,
         chapterName: String,
-        chapterNumber: Float,
+        chapterNumber: Double,
         chapterPath: String,
         input: DocumentInput,
     ): String {
@@ -259,7 +259,7 @@ internal object NovelWebViewDocumentBuilder {
     private fun buildChapterWrapper(
         chapterId: Long,
         chapterName: String,
-        chapterNumber: Float,
+        chapterNumber: Double,
         chapterPath: String,
         input: DocumentInput,
     ): Pair<String, String> {
@@ -290,5 +290,4 @@ internal object NovelWebViewDocumentBuilder {
 
     internal fun String.escapeForStyleTag(): String =
         replace(Regex("</style>", RegexOption.IGNORE_CASE)) { "<\\/" + it.value.substring(2) }
-
 }

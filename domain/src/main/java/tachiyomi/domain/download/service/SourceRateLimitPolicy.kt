@@ -1,5 +1,9 @@
 package tachiyomi.domain.download.service
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.network.interceptor.RateLimitSpec
 import eu.kanade.tachiyomi.network.interceptor.RequestRateLimitPolicy
 import eu.kanade.tachiyomi.network.interceptor.normalizedRateLimitHost
@@ -15,6 +19,9 @@ import tachiyomi.domain.source.service.SourceManager
  * actual spec, floored by whatever minimum delay that source declares via
  * [eu.kanade.tachiyomi.source.RateLimited].
  */
+@Inject
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class SourceRateLimitPolicy(
     private val sourceManager: SourceManager,
     private val resolver: RateLimitResolver,
@@ -85,11 +92,9 @@ class SourceRateLimitPolicy(
      * set only actually changes when an extension is installed/uninstalled, so a short cache is
      * safe: at worst a just-installed source goes unthrottled for up to [CACHE_TTL_NANOS].
      *
-     * [SourceManager.isInitialized] guards against a narrower race: this interceptor is wired up
-     * very early in app startup, before the source manager has necessarily finished loading
-     * extensions. Caching whatever (possibly empty) list it returns before then for the full TTL
-     * would leave a real source's requests unthrottled for that whole window - so until the
-     * source manager reports itself initialized, every call recomputes instead of caching.
+     * This interceptor is wired up before the source manager has loaded, and the candidate list is
+     * empty until then. Caching that for the full TTL would leave a real source's requests
+     * unthrottled, so an empty list is never cached.
      */
     private fun indexes(): Pair<Map<String, RateLimitCandidate>, Map<String, RateLimitCandidate>> {
         val now = System.nanoTime()
@@ -101,7 +106,8 @@ class SourceRateLimitPolicy(
                 if (recheckNow - cachedAt < CACHE_TTL_NANOS) return cachedByHost to cachedByDomain
             }
 
-            val hosts = sourceManager.getRateLimitCandidates()
+            val candidates = sourceManager.getRateLimitCandidates()
+            val hosts = candidates
                 .mapNotNull { candidate ->
                     val host = candidate.baseUrl.toHttpUrlOrNull()?.host?.normalizedRateLimitHost()
                         ?: return@mapNotNull null
@@ -114,7 +120,7 @@ class SourceRateLimitPolicy(
                 .mapNotNull { (host, candidate) -> host.topPrivateDomainOrNull()?.let { it to candidate } }
                 .groupBy({ it.first }, { it.second })
                 .mapValues { (_, candidates) -> candidates.mostRestrictive() }
-            cachedAtNanos = if (sourceManager.isInitialized.value) recheckNow else null
+            cachedAtNanos = if (candidates.isNotEmpty()) recheckNow else null
             return cachedByHost to cachedByDomain
         }
     }

@@ -5,8 +5,8 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import mihon.core.archive.ArchiveReader
-import mihon.core.archive.archiveFingerprint
 import mihon.core.archive.EpubWriter
+import mihon.core.archive.archiveFingerprint
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -25,8 +25,10 @@ fun interface NarrationAudioSource {
     fun release() {}
 }
 
-/** Extracts audio entries of a local EPUB into the cache dir before the first play. */
-/** [expectedFingerprint] is the EPUB version the overlay was read from, so audio of a later replacement is refused. */
+/**
+ * Extracts audio entries of a local EPUB into the cache dir before the first play.
+ * [expectedFingerprint] is the EPUB version the overlay was read from, so audio of a later replacement is refused.
+ */
 class EpubNarrationAudioSource(
     private val context: Context,
     private val epubUri: Uri,
@@ -37,7 +39,9 @@ class EpubNarrationAudioSource(
     private var identityFingerprint = expectedFingerprint
 
     private val cacheDir: File by lazy {
-        val version = DocumentFile.fromSingleUri(context, epubUri)?.let { "${it.length()}:${it.lastModified()}" }.orEmpty()
+        val version = DocumentFile.fromSingleUri(context, epubUri)?.let {
+            "${it.length()}:${it.lastModified()}"
+        }.orEmpty()
         if (identityFingerprint.isEmpty()) identityFingerprint = fingerprint()
         val identity = identityFingerprint.takeIf { it.isNotEmpty() }?.let { "$epubUri|$version|$it" }
             ?: UUID.randomUUID().toString()

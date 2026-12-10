@@ -2,10 +2,15 @@ package tachiyomi.data
 
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // Every SqlDriver call here must be followed by .await(), or it's a silent no-op.
+@Inject
+@SingleIn(AppScope::class)
 class DatabaseMaintenance(
     private val driver: SqlDriver,
 ) {
@@ -93,14 +98,13 @@ class DatabaseMaintenance(
 
             val tableCounts = mutableMapOf<String, Long>()
             listOf(
-                "chapters",
-                "mangas",
+                "chapter",
+                "manga",
                 "history",
-                "library_cache",
-                "categories",
-                "mangas_categories",
-                "manga_sync",
-                "excluded_scanlators",
+                "category",
+                "manga_category",
+                "manga_track",
+                "excluded_scanlator",
             ).forEach { table ->
                 try {
                     driver.executeQuery(null, "SELECT count(*) FROM $table", { cursor ->
@@ -148,11 +152,12 @@ class DatabaseMaintenance(
                 QueryResult.Unit
             }, 0, null).await()
 
-            val chapterCount = tableCounts["chapters"] ?: 0L
+            val chapterCount = tableCounts["chapter"] ?: 0L
             if (chapterCount > 0) {
                 driver.executeQuery(
                     null,
-                    "SELECT AVG(length(url) + length(name) + coalesce(length(scanlator), 0)) FROM chapters LIMIT 1000",
+                    "SELECT AVG(length(remote_url) + length(remote_name) + coalesce(length(remote_scanlator), 0)) " +
+                        "FROM chapter LIMIT 1000",
                     { cursor ->
                         if (cursor.next().value) result["avg_chapter_text_bytes"] = cursor.getDouble(0) ?: 0.0
                         QueryResult.Unit
@@ -162,11 +167,11 @@ class DatabaseMaintenance(
                 ).await()
             }
 
-            val mangaCount = tableCounts["mangas"] ?: 0L
+            val mangaCount = tableCounts["manga"] ?: 0L
             if (mangaCount > 0) {
                 driver.executeQuery(
                     null,
-                    "SELECT AVG(coalesce(length(description), 0)) FROM mangas",
+                    "SELECT AVG(coalesce(length(remote_description), 0)) FROM manga",
                     { cursor ->
                         if (cursor.next().value) result["avg_manga_description_bytes"] = cursor.getDouble(0) ?: 0.0
                         QueryResult.Unit

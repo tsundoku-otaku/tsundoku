@@ -15,7 +15,7 @@ private class FakeDeeplinkResolver(private val supported: Boolean) : DeeplinkRes
     var callCount = 0
         private set
 
-    override fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean {
+    override suspend fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean {
         callCount++
         return supported
     }
@@ -79,7 +79,7 @@ class MassImportJobDeeplinkTest {
     }
 
     @Test
-    fun `source with no installed package falls back to non-deeplink path`() {
+    fun `source with no installed package falls back to non-deeplink path`() = runBlocking {
         val resolver = PackageManagerDeeplinkResolver(
             lookupPkgName = { null },
             queryHostSupported = { _, _ -> throw AssertionError("should never query without a package") },
@@ -90,11 +90,14 @@ class MassImportJobDeeplinkTest {
     }
 
     @Test
-    fun `same url is only queried once per batch`() {
+    fun `same url is only queried once per batch`() = runBlocking {
         var queries = 0
         val resolver = PackageManagerDeeplinkResolver(
             lookupPkgName = { "com.example.extension" },
-            queryHostSupported = { _, _ -> queries++; true },
+            queryHostSupported = { _, _ ->
+                queries++
+                true
+            },
         )
         val source = FakeSource()
 
@@ -104,11 +107,14 @@ class MassImportJobDeeplinkTest {
     }
 
     @Test
-    fun `same host but different paths are queried independently`() {
+    fun `same host but different paths are queried independently`() = runBlocking {
         var queries = 0
         val resolver = PackageManagerDeeplinkResolver(
             lookupPkgName = { "com.example.extension" },
-            queryHostSupported = { _, url -> queries++; url.endsWith("/supported-path") },
+            queryHostSupported = { _, url ->
+                queries++
+                url.endsWith("/supported-path")
+            },
         )
         val source = FakeSource()
 
@@ -133,11 +139,14 @@ class MassImportJobDeeplinkTest {
     }
 
     @Test
-    fun `different hosts for the same mirror-aware source resolve independently`() {
+    fun `different hosts for the same mirror-aware source resolve independently`() = runBlocking {
         var queries = 0
         val resolver = PackageManagerDeeplinkResolver(
             lookupPkgName = { "com.example.extension" },
-            queryHostSupported = { _, url -> queries++; url.contains("mirror-a") || url.contains("mirror-b") },
+            queryHostSupported = { _, url ->
+                queries++
+                url.contains("mirror-a") || url.contains("mirror-b")
+            },
         )
         val source = FakeSource()
 

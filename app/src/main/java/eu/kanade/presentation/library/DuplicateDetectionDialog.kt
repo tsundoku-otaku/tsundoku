@@ -18,7 +18,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -27,15 +30,15 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import eu.kanade.domain.manga.model.toSManga
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.library.LibraryViewModel
 import eu.kanade.tachiyomi.util.system.toast
-import tachiyomi.domain.category.interactor.GetCategories
+import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 @Composable
 fun DuplicateDetectionDialog(
@@ -46,8 +49,8 @@ fun DuplicateDetectionDialog(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    val sourceManager = remember { Injekt.get<SourceManager>() }
-    val getCategories = remember { Injekt.get<GetCategories>() }
+    val sourceManager = remember { context.appGraph.sourceManager }
+    val scope = rememberCoroutineScope()
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
@@ -60,24 +63,26 @@ fun DuplicateDetectionDialog(
                 Text("Potential Duplicates")
                 if (duplicates.isNotEmpty()) {
                     IconButton(onClick = {
-                        // Copy all URLs from duplicates
-                        val urls = duplicates.flatMap { group ->
-                            group.items.map { item ->
-                                val manga = item.libraryManga.manga
-                                val source = sourceManager.getOrStub(manga.source)
-                                if (source is HttpSource) {
-                                    try {
-                                        source.getMangaUrl(manga.toSManga())
-                                    } catch (_: Exception) {
+                        scope.launch {
+                            // Copy all URLs from duplicates
+                            val urls = duplicates.flatMap { group ->
+                                group.items.map { item ->
+                                    val manga = item.libraryManga.manga
+                                    val source = sourceManager.getOrStub(manga.source)
+                                    if (source is HttpSource) {
+                                        try {
+                                            source.getMangaUrl(manga.toSManga())
+                                        } catch (_: Exception) {
+                                            manga.url
+                                        }
+                                    } else {
                                         manga.url
                                     }
-                                } else {
-                                    manga.url
                                 }
-                            }
-                        }.joinToString("\n")
-                        clipboardManager.setText(AnnotatedString(urls))
-                        context.toast("Copied ${duplicates.sumOf { it.items.size }} URLs")
+                            }.joinToString("\n")
+                            clipboardManager.setText(AnnotatedString(urls))
+                            context.toast("Copied ${duplicates.sumOf { it.items.size }} URLs")
+                        }
                     }) {
                         Icon(
                             imageVector = Icons.Outlined.ContentCopy,
@@ -132,6 +137,12 @@ fun DuplicateDetectionDialog(
 private fun DuplicateGroupItem(group: LibraryViewModel.DuplicateGroup, sourceManager: SourceManager) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val sources by produceState<Map<Long, Source>>(initialValue = emptyMap(), group) {
+        value = group.items
+            .map { it.libraryManga.manga.source }
+            .distinct()
+            .associateWith { sourceManager.getOrStub(it) }
+    }
 
     Column(
         modifier = Modifier
@@ -140,7 +151,7 @@ private fun DuplicateGroupItem(group: LibraryViewModel.DuplicateGroup, sourceMan
     ) {
         group.items.forEachIndexed { index, item ->
             val manga = item.libraryManga.manga
-            val source = sourceManager.getOrStub(manga.source)
+            val source = sources[manga.source]
             val chapterCount = item.libraryManga.totalChapters
             val altTitles = manga.alternativeTitles.takeIf { it.isNotEmpty() }?.joinToString(", ")
 
@@ -179,7 +190,7 @@ private fun DuplicateGroupItem(group: LibraryViewModel.DuplicateGroup, sourceMan
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = source.name,
+                        text = source?.name ?: manga.source.toString(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

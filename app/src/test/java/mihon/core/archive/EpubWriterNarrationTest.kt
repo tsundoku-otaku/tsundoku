@@ -44,7 +44,11 @@ class EpubWriterNarrationTest {
         val narration = EpubWriter.Narration(
             activeClass = "hl",
             playbackActiveClass = "playing",
-            pars = listOf(par("p1", "src/a.mp3", 0, 2000), par("p2", "src/a.mp3", 2000, 4000), par("p3", "src/b.mp3", 0, 1500)),
+            pars = listOf(
+                par("p1", "src/a.mp3", 0, 2000),
+                par("p2", "src/a.mp3", 2000, 4000),
+                par("p3", "src/b.mp3", 0, 1500),
+            ),
             audio = mapOf("src/a.mp3" to a, "src/b.mp3" to b),
         )
 
@@ -85,14 +89,30 @@ class EpubWriterNarrationTest {
         assertEquals(listOf(0L, 2000L, 0L), overlay.pars.map { it.clipBeginMs })
         assertEquals(listOf(2000L, 4000L, 1500L), overlay.pars.map { it.clipEndMs })
         assertEquals("OEBPS/chapter0000.xhtml", overlay.pars[0].textHref)
-        assertEquals(listOf("OEBPS/audio/a0.mp3", "OEBPS/audio/a0.mp3", "OEBPS/audio/a1.mp3"), overlay.pars.map { it.audioHref })
+        assertEquals(
+            listOf("OEBPS/audio/a0.mp3", "OEBPS/audio/a0.mp3", "OEBPS/audio/a1.mp3"),
+            overlay.pars.map {
+                it.audioHref
+            },
+        )
 
         assertArrayEquals(byteArrayOf(1, 2, 3), entries["OEBPS/audio/a0.mp3"])
         assertArrayEquals(byteArrayOf(4, 5), entries["OEBPS/audio/a1.mp3"])
         val manifestHrefs = opf.select("manifest > item").map { it.attr("href") }
         overlay.pars.map { it.audioHref.removePrefix("OEBPS/") }.distinct().forEach { assertTrue(it in manifestHrefs) }
-        assertTrue(opf.select("manifest > item").any { it.attr("href") == "audio/a0.mp3" && it.attr("media-type") == "audio/mpeg" })
-        assertEquals("0:00:05.500", opf.getElementsByTag("meta").first { it.attr("property") == "media:duration" && !it.hasAttr("refines") }.text())
+        assertTrue(
+            opf.select("manifest > item").any {
+                it.attr("href") == "audio/a0.mp3" &&
+                    it.attr("media-type") == "audio/mpeg"
+            },
+        )
+        assertEquals(
+            "0:00:05.500",
+            opf.getElementsByTag("meta").first {
+                it.attr("property") == "media:duration" &&
+                    !it.hasAttr("refines")
+            }.text(),
+        )
     }
 
     @Test
@@ -108,7 +128,12 @@ class EpubWriterNarrationTest {
         val entries = write(listOf(EpubWriter.Chapter("C", """<p id="kept">a</p>""", narration = narration)))
 
         val pars = xml(entries.getValue("OEBPS/smil/chapter0000.smil")).select("par")
-        assertEquals(listOf("chapter0000.xhtml#kept"), pars.map { it.selectFirst("text")!!.attr("src").substringAfterLast('/') })
+        assertEquals(
+            listOf("chapter0000.xhtml#kept"),
+            pars.map {
+                it.selectFirst("text")!!.attr("src").substringAfterLast('/')
+            },
+        )
     }
 
     @Test
@@ -159,9 +184,13 @@ class EpubWriterNarrationTest {
             audioDurationsMs = mapOf("x" to 3000L),
         )
 
-        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p1">a</p><p id="p2">b</p>""", narration = narration)))
+        val entries =
+            write(listOf(EpubWriter.Chapter("C", """<p id="p1">a</p><p id="p2">b</p>""", narration = narration)))
 
-        assertTrue("""<meta property="media:duration">0:00:05.000</meta>""" in entries.getValue("OEBPS/content.opf").decodeToString())
+        assertTrue(
+            """<meta property="media:duration">0:00:05.000</meta>""" in
+                entries.getValue("OEBPS/content.opf").decodeToString(),
+        )
         val pars = xml(entries.getValue("OEBPS/smil/chapter0000.smil")).select("par")
         assertEquals(
             listOf("../chapter0000.xhtml#p1", "../chapter0000.xhtml#p2"),
@@ -235,14 +264,21 @@ class EpubWriterNarrationTest {
         val opf = entries.getValue("OEBPS/content.opf").decodeToString()
         assertTrue("""<meta property="media:duration">0:00:02.000</meta>""" in opf)
         assertTrue("""clipEnd="0:00:03.000"""" in entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString())
-        val mediaTypes = xml(entries.getValue("OEBPS/content.opf")).select("manifest > item").map { it.attr("media-type") }
+        val mediaTypes = xml(entries.getValue("OEBPS/content.opf")).select("manifest > item").map {
+            it.attr("media-type")
+        }
         assertTrue("audio/ogg; codecs=opus" in mediaTypes)
     }
 
     @Test
     fun `document wide pars repeat within a chapter but not in later chapters`() {
         val a = audioFile("one.mp3", byteArrayOf(1))
-        val narration = EpubWriter.Narration("hl", null, listOf(par("", "x", 0, 1000), par("", "x", 0, 1000)), mapOf("x" to a))
+        val narration = EpubWriter.Narration(
+            "hl",
+            null,
+            listOf(par("", "x", 0, 1000), par("", "x", 0, 1000)),
+            mapOf("x" to a),
+        )
 
         val entries = write(
             listOf(
@@ -302,12 +338,16 @@ class EpubWriterNarrationTest {
             mapOf("x" to a),
         )
 
-        val entries = write(listOf(EpubWriter.Chapter("C", """<p id="p1">a</p><p id="p2">b</p>""", narration = narration)))
+        val entries =
+            write(listOf(EpubWriter.Chapter("C", """<p id="p1">a</p><p id="p2">b</p>""", narration = narration)))
 
         val smil = entries.getValue("OEBPS/smil/chapter0000.smil").decodeToString()
         assertTrue("#p1" in smil)
         assertFalse("#p2" in smil)
-        assertTrue("""<meta property="media:duration">0:00:01.000</meta>""" in entries.getValue("OEBPS/content.opf").decodeToString())
+        assertTrue(
+            """<meta property="media:duration">0:00:01.000</meta>""" in
+                entries.getValue("OEBPS/content.opf").decodeToString(),
+        )
     }
 
     @Test

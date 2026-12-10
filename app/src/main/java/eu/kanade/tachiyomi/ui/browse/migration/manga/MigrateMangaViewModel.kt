@@ -2,20 +2,29 @@ package eu.kanade.tachiyomi.ui.browse.migration.manga
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.WorkInfo
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
+import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
+import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.filterEnabledLanguages
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.nameWithTypeTag
 import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -28,34 +37,30 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.core.common.utils.mutate
-import mihon.core.viewmodel.StateViewModel
 import mihon.domain.migration.QuickMigrateJob
 import mihon.domain.migration.quickMigrateTargets
-import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
+@AssistedInject
 class MigrateMangaViewModel(
-    private val sourceId: Long,
-    private val context: Context = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val getFavorites: GetFavorites = Injekt.get(),
-) : StateViewModel<MigrateMangaViewModel.State>(State()) {
+    @Assisted private val sourceId: Long,
+    private val context: Context,
+    private val sourceManager: SourceManager,
+    private val getFavorites: GetFavorites,
+    private val sourcePreferences: SourcePreferences,
+) : ViewModel() {
 
-    companion object {
-        val SOURCE_ID_KEY = CreationExtras.Key<Long>()
+    val state: StateFlow<MigrateMangaViewModel.State>
+        field = MutableStateFlow<MigrateMangaViewModel.State>(State())
 
-        val Factory = viewModelFactory {
-            initializer {
-                MigrateMangaViewModel(
-                    sourceId = get(SOURCE_ID_KEY)!!,
-                )
-            }
-        }
+    @AssistedFactory
+    @ManualViewModelAssistedFactoryKey
+    @ContributesIntoMap(AppScope::class)
+    interface Factory : ManualViewModelAssistedFactory {
+        fun create(sourceId: Long): MigrateMangaViewModel
     }
 
     private val _events: Channel<MigrationMangaEvent> = Channel()
@@ -63,27 +68,33 @@ class MigrateMangaViewModel(
 
     private var quickMigrateJob: Job? = null
 
+    // Snapshot of the catalogue sources, loaded before the screen leaves its loading state so the
+    // quick migrate source picker can read it synchronously.
+    private var catalogueSources: List<CatalogueSource> = emptyList()
+
     val isSourceNovel: Boolean
-        get() = sourceManager.get(sourceId)?.isNovelSource() == true
+        get() = state.value.source?.isNovelSource() == true
 
     fun getAvailableSources(filterNovel: Boolean): List<CatalogueSource> {
-        return sourceManager.getAll().filterIsInstance<CatalogueSource>()
-            .filterEnabledLanguages()
+        return catalogueSources
+            .filterEnabledLanguages(sourcePreferences)
             .filter { it.id != sourceId && it.isNovelSource() == filterNovel }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.nameWithTypeTag() })
     }
 
     init {
         viewModelScope.launch {
-            mutableState.update { state ->
-                state.copy(source = sourceManager.getOrStub(sourceId))
+            catalogueSources = sourceManager.getAll().filterIsInstance<CatalogueSource>()
+            val source = sourceManager.getOrStub(sourceId)
+            state.update { state ->
+                state.copy(source = source)
             }
 
             getFavorites.subscribe(sourceId)
                 .catch {
                     logcat(LogPriority.ERROR, it)
                     _events.send(MigrationMangaEvent.FailedFetchingFavorites)
-                    mutableState.update { state ->
+                    state.update { state ->
                         state.copy(titleList = listOf())
                     }
                 }
@@ -92,14 +103,14 @@ class MigrateMangaViewModel(
                         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
                 }
                 .collectLatest { list ->
-                    mutableState.update { it.copy(titleList = list.toList()) }
+                    state.update { it.copy(titleList = list.toList()) }
                 }
         }
 
         // isRunningFor() does a blocking WorkManager query; keep it off the main dispatcher.
         // Scoped to this screen's sourceId - a bare isRunning() would also reattach to a quick
         // migrate started from a different, unrelated source screen.
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             if (QuickMigrateJob.isRunningFor(context, sourceId)) {
                 observeQuickMigrateJob(estimatedTotal = 0)
             }
@@ -107,7 +118,7 @@ class MigrateMangaViewModel(
     }
 
     fun toggleSelection(item: Manga) {
-        mutableState.update { state ->
+        state.update { state ->
             val selection = state.selection.mutate { list ->
                 if (!list.remove(item.id)) list.add(item.id)
             }
@@ -116,25 +127,25 @@ class MigrateMangaViewModel(
     }
 
     fun selectAll() {
-        mutableState.update { state ->
+        state.update { state ->
             state.copy(selection = state.titles.map { it.id }.toSet())
         }
     }
 
     fun clearSelection() {
-        mutableState.update { it.copy(selection = emptySet()) }
+        state.update { it.copy(selection = emptySet()) }
     }
 
     fun showQuickMigrateDialog() {
-        mutableState.update { it.copy(dialog = Dialog.QuickMigrateSourcePicker) }
+        state.update { it.copy(dialog = Dialog.QuickMigrateSourcePicker) }
     }
 
     fun dismissDialog() {
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     fun checkQuickMigrate(targetSourceId: Long) {
-        viewModelScope.launchIO {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 val selectedManga = state.value.titles.filter { it.id in state.value.selection }
                 val targetSource = sourceManager.getOrStub(targetSourceId)
@@ -142,7 +153,7 @@ class MigrateMangaViewModel(
                     .mapTo(mutableSetOf()) { it.url }
                 val skipCount = selectedManga.size -
                     quickMigrateTargets(selectedManga, targetFavoriteUrls, targetSource).size
-                mutableState.update {
+                state.update {
                     it.copy(
                         dialog = Dialog.QuickMigrateConfirm(
                             targetSourceId = targetSourceId,
@@ -179,29 +190,29 @@ class MigrateMangaViewModel(
 
         val mangaIds = state.value.titles.filter { it.id in state.value.selection }.map { it.id }
         if (mangaIds.isEmpty()) {
-            mutableState.update { it.copy(dialog = null, selection = emptySet()) }
+            state.update { it.copy(dialog = null, selection = emptySet()) }
             return
         }
 
-        mutableState.update { it.copy(dialog = Dialog.QuickMigrateProgress(0f)) }
-        viewModelScope.launchIO {
+        state.update { it.copy(dialog = Dialog.QuickMigrateProgress(0f)) }
+        viewModelScope.launch(Dispatchers.IO) {
             if (QuickMigrateJob.isRunning(context)) {
-                mutableState.update { it.copy(dialog = null) }
+                state.update { it.copy(dialog = null) }
                 _events.send(MigrationMangaEvent.QuickMigrateAlreadyRunning)
-                return@launchIO
+                return@launch
             }
             val started = try {
                 QuickMigrateJob.start(context, sourceId, targetSourceId, mangaIds, categoryName, removeSkipped)
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to start quick migrate" }
-                mutableState.update { it.copy(dialog = null) }
+                state.update { it.copy(dialog = null) }
                 _events.send(MigrationMangaEvent.FailedFetchingFavorites)
-                return@launchIO
+                return@launch
             }
             if (!started) {
-                mutableState.update { it.copy(dialog = null) }
+                state.update { it.copy(dialog = null) }
                 _events.send(MigrationMangaEvent.QuickMigrateAlreadyRunning)
-                return@launchIO
+                return@launch
             }
             observeQuickMigrateJob(estimatedTotal = mangaIds.size)
         }
@@ -211,7 +222,7 @@ class MigrateMangaViewModel(
     // in a previous process was still running - the WorkManager job survives process death, but
     // nothing was resubscribing to it, so the screen showed idle state instead of progress.
     private fun observeQuickMigrateJob(estimatedTotal: Int) {
-        mutableState.update { it.copy(dialog = Dialog.QuickMigrateProgress(0f)) }
+        state.update { it.copy(dialog = Dialog.QuickMigrateProgress(0f)) }
         quickMigrateJob = context.workManager.getWorkInfosForUniqueWorkFlow(QuickMigrateJob.TAG)
             .mapNotNull { it.firstOrNull() }
             .onEach { workInfo ->
@@ -220,24 +231,24 @@ class MigrateMangaViewModel(
                         val current = workInfo.progress.getInt(QuickMigrateJob.KEY_PROGRESS_CURRENT, 0)
                         val total = workInfo.progress.getInt(QuickMigrateJob.KEY_PROGRESS_TOTAL, estimatedTotal)
                         val fraction = if (total > 0) current.toFloat() / total else 0f
-                        mutableState.update {
+                        state.update {
                             it.copy(dialog = Dialog.QuickMigrateProgress(fraction.coerceIn(0f, 1f)))
                         }
                     }
                     WorkInfo.State.SUCCEEDED -> {
                         val migrated = workInfo.outputData.getInt(QuickMigrateJob.KEY_RESULT_MIGRATED, 0)
                         val removed = workInfo.outputData.getInt(QuickMigrateJob.KEY_RESULT_REMOVED, 0)
-                        mutableState.update { it.copy(dialog = null, selection = emptySet()) }
+                        state.update { it.copy(dialog = null, selection = emptySet()) }
                         quickMigrateJob = null
                         _events.send(MigrationMangaEvent.QuickMigrateComplete(migrated, removed))
                     }
                     WorkInfo.State.FAILED -> {
-                        mutableState.update { it.copy(dialog = null) }
+                        state.update { it.copy(dialog = null) }
                         quickMigrateJob = null
                         _events.send(MigrationMangaEvent.FailedFetchingFavorites)
                     }
                     WorkInfo.State.CANCELLED -> {
-                        mutableState.update { it.copy(dialog = null) }
+                        state.update { it.copy(dialog = null) }
                         quickMigrateJob = null
                     }
                     else -> {}
@@ -245,7 +256,7 @@ class MigrateMangaViewModel(
             }
             .catch {
                 logcat(LogPriority.ERROR, it) { "Quick migrate progress tracking failed" }
-                mutableState.update { it.copy(dialog = null) }
+                state.update { it.copy(dialog = null) }
                 quickMigrateJob = null
                 _events.send(MigrationMangaEvent.FailedFetchingFavorites)
             }
@@ -256,7 +267,7 @@ class MigrateMangaViewModel(
         QuickMigrateJob.stop(context)
         quickMigrateJob?.cancel()
         quickMigrateJob = null
-        mutableState.update { it.copy(dialog = null) }
+        state.update { it.copy(dialog = null) }
     }
 
     @Immutable

@@ -63,20 +63,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.tachiyomi.data.font.FontDownloadState
 import eu.kanade.tachiyomi.data.font.FontInfo
 import eu.kanade.tachiyomi.data.font.FontManager
 import eu.kanade.tachiyomi.data.font.GoogleFontInfo
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mihon.core.viewmodel.StateViewModel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class FontManagerScreen : Screen {
 
@@ -86,7 +91,7 @@ class FontManagerScreen : Screen {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
-        val screenModel = viewModel<FontManagerViewModel>()
+        val screenModel = metroViewModel<FontManagerViewModel>()
         val state by screenModel.state.collectAsState()
 
         val snackbarHostState = remember { SnackbarHostState() }
@@ -514,10 +519,16 @@ private fun GoogleFontsDialog(
     )
 }
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class FontManagerViewModel(
-    private val fontManager: FontManager = Injekt.get(),
-    private val readerPreferences: ReaderPreferences = Injekt.get(),
-) : StateViewModel<FontManagerViewModel.State>(State()) {
+    private val fontManager: FontManager,
+    private val readerPreferences: ReaderPreferences,
+) : ViewModel() {
+
+    val state: StateFlow<FontManagerViewModel.State>
+        field = MutableStateFlow<FontManagerViewModel.State>(State())
 
     data class State(
         val isLoading: Boolean = true,
@@ -536,14 +547,14 @@ class FontManagerViewModel(
     }
 
     private fun loadFonts() {
-        mutableState.update { it.copy(isLoading = true) }
+        state.update { it.copy(isLoading = true) }
 
         kotlinx.coroutines.MainScope().launch {
             val systemFonts = fontManager.getSystemFonts()
             val customFonts = fontManager.getInstalledFonts()
             val currentFont = readerPreferences.novelFontFamily.get()
 
-            mutableState.update {
+            state.update {
                 it.copy(
                     isLoading = false,
                     systemFonts = systemFonts,
@@ -556,7 +567,7 @@ class FontManagerViewModel(
 
     fun selectFont(font: FontInfo) {
         readerPreferences.novelFontFamily.set(font.path)
-        mutableState.update { it.copy(selectedFontPath = font.path) }
+        state.update { it.copy(selectedFontPath = font.path) }
     }
 
     fun importFont(uri: android.net.Uri) {
@@ -565,10 +576,10 @@ class FontManagerViewModel(
             result.fold(
                 onSuccess = { font ->
                     loadFonts()
-                    mutableState.update { it.copy(message = "Font \"${font.name}\" imported successfully") }
+                    state.update { it.copy(message = "Font \"${font.name}\" imported successfully") }
                 },
                 onFailure = { error ->
-                    mutableState.update { it.copy(message = "Failed to import font: ${error.message}") }
+                    state.update { it.copy(message = "Failed to import font: ${error.message}") }
                 },
             )
         }
@@ -582,21 +593,21 @@ class FontManagerViewModel(
                 // Reset to default font if deleted font was selected
                 if (font.path == state.value.selectedFontPath) {
                     readerPreferences.novelFontFamily.set("sans-serif")
-                    mutableState.update { it.copy(selectedFontPath = "sans-serif") }
+                    state.update { it.copy(selectedFontPath = "sans-serif") }
                 }
-                mutableState.update { it.copy(message = "Font \"${font.name}\" deleted") }
+                state.update { it.copy(message = "Font \"${font.name}\" deleted") }
             } else {
-                mutableState.update { it.copy(message = "Failed to delete font") }
+                state.update { it.copy(message = "Failed to delete font") }
             }
         }
     }
 
     fun searchGoogleFonts(query: String) {
-        mutableState.update { it.copy(isSearchingGoogleFonts = true) }
+        state.update { it.copy(isSearchingGoogleFonts = true) }
 
         kotlinx.coroutines.MainScope().launch {
             val fonts = fontManager.searchGoogleFonts(query)
-            mutableState.update {
+            state.update {
                 it.copy(
                     isSearchingGoogleFonts = false,
                     googleFonts = fonts,
@@ -614,16 +625,16 @@ class FontManagerViewModel(
             fontManager.downloadGoogleFont(fontFamily).collect { downloadState ->
                 when (downloadState) {
                     is FontDownloadState.Downloading -> {
-                        mutableState.update { it.copy(downloadProgress = downloadState.progress) }
+                        state.update { it.copy(downloadProgress = downloadState.progress) }
                     }
                     is FontDownloadState.Success -> {
-                        mutableState.update {
+                        state.update {
                             it.copy(downloadProgress = null, message = "Font \"${fontFamily}\" downloaded")
                         }
                         loadFonts()
                     }
                     is FontDownloadState.Error -> {
-                        mutableState.update {
+                        state.update {
                             it.copy(downloadProgress = null, message = "Download failed: ${downloadState.message}")
                         }
                     }
@@ -633,6 +644,6 @@ class FontManagerViewModel(
     }
 
     fun clearMessage() {
-        mutableState.update { it.copy(message = null) }
+        state.update { it.copy(message = null) }
     }
 }

@@ -7,11 +7,11 @@ import android.webkit.CookieManager
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
-import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -54,7 +54,7 @@ class JSLibraryProvider(
     // Experimental: parse plugin HTML with bundled real cheerio (native JS) instead of the
     // Jsoup-backed wrapper. Read once per runtime.
     private val useNativeCheerio: Boolean = runCatching {
-        Injekt.get<BasePreferences>().jsPluginNativeCheerio.get()
+        context.appGraph.basePreferences.jsPluginNativeCheerio.get()
     }.getOrDefault(false)
 
     // Persistent storage per plugin via SharedPreferences

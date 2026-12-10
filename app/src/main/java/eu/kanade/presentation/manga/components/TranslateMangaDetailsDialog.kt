@@ -23,16 +23,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.translation.TranslationEngineManager
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.translation.model.TranslationResult
 import tachiyomi.domain.translation.service.TranslationPreferences
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * Data class to hold all translation results
@@ -52,8 +52,9 @@ fun TranslateMangaDetailsDialog(
     onDismissRequest: () -> Unit,
     onConfirm: (details: TranslatedMangaDetails) -> Unit,
 ) {
-    val translationEngineManager: TranslationEngineManager = remember { Injekt.get() }
-    val translationPreferences: TranslationPreferences = remember { Injekt.get() }
+    val context = LocalContext.current
+    val translationEngineManager: TranslationEngineManager = remember { context.appGraph.translationEngineManager }
+    val translationPreferences: TranslationPreferences = remember { context.appGraph.translationPreferences }
 
     var isTranslating by remember { mutableStateOf(false) }
     var translatedTitle by remember { mutableStateOf<String?>(null) }
