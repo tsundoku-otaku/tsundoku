@@ -135,6 +135,34 @@ class LlmRequestBodyTest {
     }
 
     @Test
+    fun `gemini model list follows pages and keeps generate models`() = runTest {
+        prefs.geminiApiKey().set("key")
+        val pages = ArrayDeque(
+            listOf(
+                """{"models":[{"name":"models/b","supportedGenerationMethods":["generateContent"]}],"nextPageToken":"p2"}""",
+                """{"models":[{"name":"models/a","supportedGenerationMethods":["generateContent"]},{"name":"models/e","supportedGenerationMethods":["embedContent"]}]}""",
+            ),
+        )
+        val paged = mockk<NetworkHelper> {
+            every { client } returns OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    requests += chain.request()
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(pages.removeFirst().toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+                .build()
+        }
+
+        assertEquals(listOf("a", "b"), GeminiTranslateEngine(paged, prefs).listModels())
+        assertEquals("p2", requests.last().url.queryParameter("pageToken"))
+    }
+
+    @Test
     fun `deepseek api errors are readable`() = runTest {
         responseBody = """{"error":{"message":"Model Not Exist","type":"invalid_request_error"}}"""
         val failing = mockk<NetworkHelper> {

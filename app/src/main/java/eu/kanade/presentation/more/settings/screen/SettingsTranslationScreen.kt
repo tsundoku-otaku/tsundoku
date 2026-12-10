@@ -314,32 +314,24 @@ object SettingsTranslationScreen : SearchableSettings {
                 }
             }
 
-        val modelLists = remember { mutableStateMapOf<Long, List<String>>() }
-        val modelListErrors = remember { mutableStateMapOf<Long, String>() }
+        val modelLists = remember { mutableStateMapOf<Long, Pair<String, List<String>>>() }
+        val modelListErrors = remember { mutableStateMapOf<Long, Pair<String, String>>() }
         var loadingModelsEngineId by remember { mutableStateOf<Long?>(null) }
 
         fun modelPicker(
             engine: tachiyomi.domain.translation.model.TranslationEngine,
             modelPref: tachiyomi.core.common.preference.Preference<String>,
             currentModel: String,
-        ): Preference.PreferenceItem<out Any, out Any> {
+            configKey: String,
+        ): List<Preference.PreferenceItem<out Any, out Any>> {
             val engineId = engine.id
-            val models = modelLists[engineId]
-            if (!models.isNullOrEmpty()) {
-                val entries = (models + currentModel).filter { it.isNotBlank() }.distinct().associateWith { it }
-                return Preference.PreferenceItem.BasicListPreference(
-                    value = currentModel,
-                    entries = entries,
-                    title = chooseModelStr,
-                    subtitle = modelsFoundFormat.format(models.size),
-                    onValueChanged = { modelPref.set(it) },
-                )
-            }
-            return Preference.PreferenceItem.TextPreference(
+            val models = modelLists[engineId]?.takeIf { it.first == configKey }?.second.orEmpty()
+            val error = modelListErrors[engineId]?.takeIf { it.first == configKey }?.second
+            val loadItem = Preference.PreferenceItem.TextPreference(
                 title = loadModelsStr,
                 subtitle = when {
                     loadingModelsEngineId == engineId -> loadingModelsStr
-                    modelListErrors.containsKey(engineId) -> modelListErrors[engineId]
+                    error != null -> error
                     else -> loadModelsSummaryStr
                 },
                 enabled = loadingModelsEngineId == null,
@@ -350,17 +342,29 @@ object SettingsTranslationScreen : SearchableSettings {
                         try {
                             val loaded = engine.listModels()
                             if (loaded.isEmpty()) {
-                                modelListErrors[engineId] = "✗ $noModelsStr"
+                                modelListErrors[engineId] = configKey to "✗ $noModelsStr"
                             } else {
-                                modelLists[engineId] = loaded
+                                modelLists[engineId] = configKey to loaded
                             }
                         } catch (e: Exception) {
-                            modelListErrors[engineId] = "✗ ${e.message ?: e.javaClass.simpleName}"
+                            modelListErrors[engineId] = configKey to "✗ ${e.message ?: e.javaClass.simpleName}"
                         } finally {
                             loadingModelsEngineId = null
                         }
                     }
                 },
+            )
+            if (models.isEmpty()) return listOf(loadItem)
+            val entries = (models + currentModel).filter { it.isNotBlank() }.distinct().associateWith { it }
+            return listOf(
+                Preference.PreferenceItem.BasicListPreference(
+                    value = currentModel,
+                    entries = entries,
+                    title = chooseModelStr,
+                    subtitle = modelsFoundFormat.format(models.size),
+                    onValueChanged = { modelPref.set(it) },
+                ),
+                loadItem,
             )
         }
 
@@ -419,11 +423,12 @@ object SettingsTranslationScreen : SearchableSettings {
                         title = modelTitle,
                         subtitle = openAiModel.ifBlank { stringResource(TDMR.strings.not_set) },
                     ),
-                    modelPicker(
+                    *modelPicker(
                         engineManager.getEngineById(TranslationEngineManager.ENGINE_OPENAI)!!,
                         prefs.openAiModel(),
                         openAiModel,
-                    ),
+                        openAiKey,
+                    ).toTypedArray(),
                     Preference.PreferenceItem.ListPreference(
                         preference = prefs.openAiReasoningEffort(),
                         title = stringResource(TDMR.strings.pref_translation_reasoning_effort),
@@ -475,11 +480,12 @@ object SettingsTranslationScreen : SearchableSettings {
                         title = modelTitle,
                         subtitle = nvidiaNimModel.ifBlank { stringResource(TDMR.strings.not_set) },
                     ),
-                    modelPicker(
+                    *modelPicker(
                         engineManager.getEngineById(TranslationEngineManager.ENGINE_NVIDIA_NIM)!!,
                         prefs.nvidiaNimModel(),
                         nvidiaNimModel,
-                    ),
+                        "$nvidiaNimBaseUrl|$nvidiaNimApiKey",
+                    ).toTypedArray(),
                     Preference.PreferenceItem.PromptPreference(
                         preference = prefs.nvidiaNimSystemPrompt(),
                         title = stringResource(MR.strings.pref_translation_system_prompt),
@@ -509,11 +515,12 @@ object SettingsTranslationScreen : SearchableSettings {
                         title = modelTitle,
                         subtitle = deepSeekModel.ifBlank { stringResource(TDMR.strings.not_set) },
                     ),
-                    modelPicker(
+                    *modelPicker(
                         engineManager.getEngineById(TranslationEngineManager.ENGINE_DEEPSEEK)!!,
                         prefs.deepSeekModel(),
                         deepSeekModel,
-                    ),
+                        deepSeekKey,
+                    ).toTypedArray(),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = prefs.deepSeekThinking(),
                         title = stringResource(TDMR.strings.pref_translation_thinking),
@@ -591,11 +598,12 @@ object SettingsTranslationScreen : SearchableSettings {
                         title = modelTitle,
                         subtitle = geminiModel.ifBlank { stringResource(TDMR.strings.not_set) },
                     ),
-                    modelPicker(
+                    *modelPicker(
                         engineManager.getEngineById(TranslationEngineManager.ENGINE_GEMINI)!!,
                         prefs.geminiModel(),
                         geminiModel,
-                    ),
+                        geminiKey,
+                    ).toTypedArray(),
                     Preference.PreferenceItem.ListPreference(
                         preference = prefs.geminiThinkingLevel(),
                         title = stringResource(TDMR.strings.pref_translation_thinking_level),
@@ -647,11 +655,12 @@ object SettingsTranslationScreen : SearchableSettings {
                         title = stringResource(TDMR.strings.pref_translation_ollama_model),
                         subtitle = ollamaModel,
                     ),
-                    modelPicker(
+                    *modelPicker(
                         engineManager.getEngineById(TranslationEngineManager.ENGINE_OLLAMA)!!,
                         prefs.ollamaModel(),
                         ollamaModel,
-                    ),
+                        ollamaUrl,
+                    ).toTypedArray(),
                     Preference.PreferenceItem.ListPreference(
                         preference = prefs.ollamaThinking(),
                         title = stringResource(TDMR.strings.pref_translation_thinking),

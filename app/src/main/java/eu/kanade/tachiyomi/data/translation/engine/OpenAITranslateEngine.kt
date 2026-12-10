@@ -208,7 +208,6 @@ class OpenAITranslateEngine(
             "realtime",
             "transcribe",
             "moderation",
-            "search",
         )
 
         const val ENGINE_ID = 2L

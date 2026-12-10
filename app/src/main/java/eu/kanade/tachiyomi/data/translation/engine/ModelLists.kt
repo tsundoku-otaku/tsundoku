@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.translation.engine
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -17,7 +18,10 @@ internal object ModelLists {
     private data class OpenAiModel(val id: String)
 
     @Serializable
-    private data class GeminiModels(val models: List<GeminiModel> = emptyList())
+    private data class GeminiModels(
+        val models: List<GeminiModel> = emptyList(),
+        val nextPageToken: String? = null,
+    )
 
     @Serializable
     private data class GeminiModel(
@@ -39,12 +43,19 @@ internal object ModelLists {
     }
 
     fun gemini(client: OkHttpClient, apiKey: String): List<String> {
-        val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")
-            .header("x-goog-api-key", apiKey)
-            .get()
-            .build()
-        return json.decodeFromString(GeminiModels.serializer(), fetch(client, request)).models
+        val models = mutableListOf<GeminiModel>()
+        var pageToken: String? = null
+        do {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models".toHttpUrl().newBuilder()
+                .addQueryParameter("pageSize", "1000")
+                .apply { pageToken?.let { addQueryParameter("pageToken", it) } }
+                .build()
+            val request = Request.Builder().url(url).header("x-goog-api-key", apiKey).get().build()
+            val page = json.decodeFromString(GeminiModels.serializer(), fetch(client, request))
+            models += page.models
+            pageToken = page.nextPageToken?.takeIf { it.isNotBlank() }
+        } while (pageToken != null)
+        return models
             .filter { "generateContent" in it.supportedGenerationMethods }
             .map { it.name.removePrefix("models/") }
             .sorted()

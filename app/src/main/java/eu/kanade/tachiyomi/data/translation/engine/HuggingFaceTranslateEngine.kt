@@ -175,6 +175,6 @@ class HuggingFaceTranslateEngine(
     ) : Exception(message)
 
     companion object {
-        const val ENGINE_ID = 5L
+        const val ENGINE_ID = 12L
     }
 }
