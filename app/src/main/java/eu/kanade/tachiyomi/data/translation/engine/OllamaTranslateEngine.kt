@@ -53,6 +53,7 @@ class OllamaTranslateEngine(
         val model: String,
         val prompt: String,
         val stream: Boolean,
+        val think: Boolean? = null,
     )
 
     @Serializable
@@ -132,6 +133,11 @@ class OllamaTranslateEngine(
             model = model,
             prompt = prompt,
             stream = false,
+            think = when (preferences.ollamaThinking().get()) {
+                "on" -> true
+                "off" -> false
+                else -> null
+            },
         )
 
         val requestBody = json.encodeToString(GenerateRequest.serializer(), request)

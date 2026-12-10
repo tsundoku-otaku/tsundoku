@@ -694,6 +694,10 @@
     <string name="pref_translation_no_models">The server returned no models</string>
     <string name="pref_translation_choose_model">Choose a model</string>
     <string name="pref_translation_models_found">%d models available</string>
+    <string name="pref_translation_thinking">Thinking mode</string>
+    <string name="pref_translation_thinking_summary">Slower and costs more, rarely improves translations</string>
+    <string name="pref_translation_reasoning_effort">Reasoning effort</string>
+    <string name="pref_translation_thinking_level">Thinking level</string>
     <string name="not_set">Not set</string>
     <string name="no_limit">No limit</string>
     <string name="no_downloaded_chapters">No downloaded chapters found</string>

@@ -301,6 +301,19 @@ object SettingsTranslationScreen : SearchableSettings {
         val chooseModelStr = stringResource(TDMR.strings.pref_translation_choose_model)
         val modelsFoundFormat = stringResource(TDMR.strings.pref_translation_models_found)
 
+        val defaultStr = stringResource(MR.strings.label_default)
+        val offStr = stringResource(MR.strings.off)
+        val onStr = stringResource(MR.strings.on)
+
+        fun thinkingEntries(values: List<String>): Map<String, String> =
+            mapOf("" to defaultStr) + values.associateWith {
+                when (it) {
+                    "off" -> offStr
+                    "on" -> onStr
+                    else -> it
+                }
+            }
+
         val modelLists = remember { mutableStateMapOf<Long, List<String>>() }
         val modelListErrors = remember { mutableStateMapOf<Long, String>() }
         var loadingModelsEngineId by remember { mutableStateOf<Long?>(null) }
@@ -411,6 +424,11 @@ object SettingsTranslationScreen : SearchableSettings {
                         prefs.openAiModel(),
                         openAiModel,
                     ),
+                    Preference.PreferenceItem.ListPreference(
+                        preference = prefs.openAiReasoningEffort(),
+                        title = stringResource(TDMR.strings.pref_translation_reasoning_effort),
+                        entries = thinkingEntries(listOf("none", "minimal", "low", "medium", "high")),
+                    ),
                     Preference.PreferenceItem.PromptPreference(
                         preference = prefs.openAiSystemPrompt(),
                         title = stringResource(MR.strings.pref_translation_system_prompt),
@@ -496,6 +514,11 @@ object SettingsTranslationScreen : SearchableSettings {
                         prefs.deepSeekModel(),
                         deepSeekModel,
                     ),
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = prefs.deepSeekThinking(),
+                        title = stringResource(TDMR.strings.pref_translation_thinking),
+                        subtitle = stringResource(TDMR.strings.pref_translation_thinking_summary),
+                    ),
                     Preference.PreferenceItem.PromptPreference(
                         preference = prefs.deepSeekSystemPrompt(),
                         title = stringResource(MR.strings.pref_translation_system_prompt),
@@ -573,6 +596,11 @@ object SettingsTranslationScreen : SearchableSettings {
                         prefs.geminiModel(),
                         geminiModel,
                     ),
+                    Preference.PreferenceItem.ListPreference(
+                        preference = prefs.geminiThinkingLevel(),
+                        title = stringResource(TDMR.strings.pref_translation_thinking_level),
+                        entries = thinkingEntries(listOf("minimal", "low", "medium", "high")),
+                    ),
                     Preference.PreferenceItem.PromptPreference(
                         preference = prefs.geminiPrompt(),
                         title = stringResource(MR.strings.pref_translation_custom_prompt),
@@ -623,6 +651,11 @@ object SettingsTranslationScreen : SearchableSettings {
                         engineManager.getEngineById(TranslationEngineManager.ENGINE_OLLAMA)!!,
                         prefs.ollamaModel(),
                         ollamaModel,
+                    ),
+                    Preference.PreferenceItem.ListPreference(
+                        preference = prefs.ollamaThinking(),
+                        title = stringResource(TDMR.strings.pref_translation_thinking),
+                        entries = thinkingEntries(listOf("off", "on")),
                     ),
                     Preference.PreferenceItem.PromptPreference(
                         preference = prefs.ollamaPrompt(),

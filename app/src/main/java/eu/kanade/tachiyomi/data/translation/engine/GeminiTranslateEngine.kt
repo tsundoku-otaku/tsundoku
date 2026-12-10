@@ -48,7 +48,16 @@ class GeminiTranslateEngine(
     private data class Content(val parts: List<Part>)
 
     @Serializable
-    private data class GenerateRequest(val contents: List<Content>)
+    private data class GenerateRequest(
+        val contents: List<Content>,
+        val generationConfig: GenerationConfig? = null,
+    )
+
+    @Serializable
+    private data class GenerationConfig(val thinkingConfig: ThinkingConfig)
+
+    @Serializable
+    private data class ThinkingConfig(val thinkingLevel: String)
 
     @Serializable
     private data class Candidate(val content: Content? = null)
@@ -115,8 +124,10 @@ class GeminiTranslateEngine(
             .ifBlank { TranslationPromptDefaults.DEFAULT_COMBINED_PROMPT }
         val prompt = TranslationPromptDefaults.apply(template, sourceLangDisplay, targetLangName, text)
 
+        val thinkingLevel = preferences.geminiThinkingLevel().get()
         val request = GenerateRequest(
             contents = listOf(Content(parts = listOf(Part(prompt)))),
+            generationConfig = thinkingLevel.ifBlank { null }?.let { GenerationConfig(ThinkingConfig(it)) },
         )
 
         val requestBody = json.encodeToString(GenerateRequest.serializer(), request)

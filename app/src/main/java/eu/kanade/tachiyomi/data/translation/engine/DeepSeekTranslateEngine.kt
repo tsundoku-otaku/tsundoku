@@ -149,7 +149,7 @@ class DeepSeekTranslateEngine(
 
         val request = ChatRequest(
             model = model,
-            thinking = Thinking("disabled"),
+            thinking = Thinking(if (preferences.deepSeekThinking().get()) "enabled" else "disabled"),
             messages = listOf(
                 Message(role = "system", content = systemPrompt),
                 Message(role = "user", content = userPrompt),

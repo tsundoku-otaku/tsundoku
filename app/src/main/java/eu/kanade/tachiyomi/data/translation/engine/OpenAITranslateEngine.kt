@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -45,6 +46,8 @@ class OpenAITranslateEngine(
     private data class ChatRequest(
         val model: String,
         val messages: List<Message>,
+        @SerialName("reasoning_effort")
+        val reasoningEffort: String? = null,
     )
 
     @Serializable
@@ -146,6 +149,7 @@ class OpenAITranslateEngine(
 
         val request = ChatRequest(
             model = model,
+            reasoningEffort = preferences.openAiReasoningEffort().get().ifBlank { null },
             messages = listOf(
                 Message(role = "system", content = systemPrompt),
                 Message(role = "user", content = userPrompt),
