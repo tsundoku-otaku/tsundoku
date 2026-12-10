@@ -908,7 +908,8 @@ class BrowseSourceViewModel(
     fun invertSelection(mangaList: List<Manga>) {
         mutableState.update { state ->
             val candidates = if (source is LocalNovelSource) mangaList else mangaList.filter { !it.favorite }
-            state.copy(selection = candidates.toSet() - state.selection)
+            val inverted = candidates.toSet() - state.selection
+            state.copy(selection = state.selection.filterNot { it in candidates }.toSet() + inverted)
         }
     }
 
