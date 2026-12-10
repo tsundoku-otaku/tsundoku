@@ -180,6 +180,8 @@ class Downloader(
     suspend fun pause() = lock.withLock {
         pauseLocked()
         stopLocked()
+        // stopLocked clears the flag, but resumeNovelGroup must not restart a queue the user paused
+        isPaused = true
     }
 
     /**
