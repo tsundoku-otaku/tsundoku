@@ -50,17 +50,19 @@ class ManageFilterPresets(
         filters: FilterList,
         setAsDefault: Boolean = false,
         searchQuery: String? = null,
+        favorite: Boolean = false,
     ): Result<Unit> {
         return runCatching {
             val filterState = serializeFilters(filters)
             val currentPresets = preferences.filterPresets(sourceId).get()
 
             val newPreset = FilterPreset(
-                id = System.currentTimeMillis(),
+                id = maxOf(System.currentTimeMillis(), (currentPresets.presets.maxOfOrNull { it.id } ?: 0L) + 1),
                 sourceId = sourceId,
                 name = name,
                 filterState = filterState,
                 isDefault = setAsDefault,
+                isFavorite = favorite,
             )
 
             val updatedPresets = if (setAsDefault) {
@@ -84,6 +86,14 @@ class ManageFilterPresets(
         }.onFailure { error ->
             logcat(LogPriority.ERROR) { "FilterPresets: Failed to save preset: ${error.message}" }
         }
+    }
+
+    /** A preset with the same name, or with the same filters and search text. */
+    fun findDuplicate(sourceId: Long, name: String, filters: FilterList, searchQuery: String?): FilterPreset? {
+        val presets = getPresets(sourceId).presets
+        presets.find { it.name.trim().equals(name.trim(), ignoreCase = true) }?.let { return it }
+        val filterState = serializeFilters(filters)
+        return presets.find { it.filterState == filterState && it.searchQuery == searchQuery }
     }
 
     fun getPreset(sourceId: Long, presetId: Long): FilterPreset? {
@@ -121,13 +131,21 @@ class ManageFilterPresets(
         return preferences.filterPresets(sourceId).get().presets.find { it.isDefault }?.filterState
     }
 
-    fun getAutoApplyEnabled(): Boolean {
-        return preferences.autoApplyFilterPresets.get()
+    fun setFavorite(sourceId: Long, presetId: Long, favorite: Boolean) {
+        val currentPresets = preferences.filterPresets(sourceId).get()
+        preferences.filterPresets(sourceId).set(
+            FilterPresetList(
+                currentPresets.presets.map { if (it.id == presetId) it.copy(isFavorite = favorite) else it },
+            ),
+        )
     }
 
-    fun setAutoApplyEnabled(enabled: Boolean) {
-        preferences.autoApplyFilterPresets.set(enabled)
-        logcat(LogPriority.INFO) { "FilterPresets: Auto-apply presets set to $enabled" }
+    fun movePreset(sourceId: Long, presetId: Long, toIndex: Int) {
+        val presets = preferences.filterPresets(sourceId).get().presets.toMutableList()
+        val fromIndex = presets.indexOfFirst { it.id == presetId }
+        if (fromIndex < 0) return
+        presets.add(toIndex.coerceIn(0, presets.lastIndex), presets.removeAt(fromIndex))
+        preferences.filterPresets(sourceId).set(FilterPresetList(presets))
     }
 
     companion object {

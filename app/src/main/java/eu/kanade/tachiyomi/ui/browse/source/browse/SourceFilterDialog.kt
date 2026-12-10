@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,19 +20,21 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.CollapsibleBox
 import tachiyomi.presentation.core.components.HeadingItem
@@ -50,9 +52,12 @@ fun SourceFilterDialog(
     onReset: () -> Unit,
     onFilter: () -> Unit,
     onUpdate: (FilterList) -> Unit,
-    onOpenPresets: () -> Unit,
-    currentSearchQuery: String?,
-    onSavePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> Unit,
+    onOpenPresets: (() -> Unit)? = null,
+    currentSearchQuery: String? = null,
+    findDuplicatePreset: (name: String, setAsDefault: Boolean, includeSearchText: Boolean) -> FilterPreset? =
+        { _, _, _ -> null },
+    onSavePreset: ((name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) -> Unit)? =
+        null,
 ) {
     val updateFilters = { onUpdate(filters) }
     var showSaveDialog by remember { mutableStateOf(false) }
@@ -75,20 +80,21 @@ fun SourceFilterDialog(
                         )
                     }
 
-                    // Save icon
-                    IconButton(onClick = { showSaveDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Save,
-                            contentDescription = "Save preset",
-                        )
+                    if (onSavePreset != null) {
+                        IconButton(onClick = { showSaveDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Save,
+                                contentDescription = stringResource(TDMR.strings.filter_preset_save_title),
+                            )
+                        }
                     }
-
-                    // Open presets modal instead of dropdown
-                    IconButton(onClick = onOpenPresets) {
-                        Icon(
-                            imageVector = Icons.Outlined.BookmarkBorder,
-                            contentDescription = "Presets",
-                        )
+                    if (onOpenPresets != null) {
+                        IconButton(onClick = onOpenPresets) {
+                            Icon(
+                                imageVector = Icons.Outlined.BookmarkBorder,
+                                contentDescription = stringResource(TDMR.strings.filter_presets_title),
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
@@ -109,12 +115,13 @@ fun SourceFilterDialog(
         }
     }
 
-    if (showSaveDialog) {
+    if (showSaveDialog && onSavePreset != null) {
         SavePresetDialog(
             hasSearchText = !currentSearchQuery.isNullOrBlank(),
+            findDuplicate = findDuplicatePreset,
             onDismiss = { showSaveDialog = false },
-            onSave = { name, setAsDefault, includeSearchText ->
-                onSavePreset(name, setAsDefault, includeSearchText)
+            onSave = { name, setAsDefault, includeSearchText, favorite ->
+                onSavePreset(name, setAsDefault, includeSearchText, favorite)
                 showSaveDialog = false
             },
         )

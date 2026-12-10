@@ -167,9 +167,8 @@ class BrowseSourceViewModel(
         _targetEndPage.value = null
     }
 
-    // Filter Preset Management - declared before init to avoid NPE
-    private val _filterPresets = MutableStateFlow<List<FilterPreset>>(emptyList())
-    val filterPresets: StateFlow<List<FilterPreset>> = _filterPresets.asStateFlow()
+    val filterPresets: StateFlow<List<FilterPreset>> = manageFilterPresets.getPresetsFlow(sourceId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, manageFilterPresets.getPresets(sourceId).presets)
 
     // Cached categories for fast access - loaded once and kept in memory
     private val cachedCategories = MutableStateFlow<List<Category>>(emptyList())
@@ -177,15 +176,7 @@ class BrowseSourceViewModel(
     // Remember last selected category IDs for re-use
     private var lastSelectedCategoryIds: List<Long> = emptyList()
 
-    // Auto-apply filter presets as a StateFlow that updates when preference changes
-    val autoApplyFilterPresets: StateFlow<Boolean> = sourcePreferences.autoApplyFilterPresets
-        .changes()
-        .stateIn(viewModelScope, SharingStarted.Lazily, sourcePreferences.autoApplyFilterPresets.get())
-
     init {
-        // Load filter presets from storage
-        refreshFilterPresets()
-
         // Preload categories in background for fast access when adding favorites
         viewModelScope.launch {
             cachedCategories.value = getCategories.subscribe()
@@ -203,16 +194,9 @@ class BrowseSourceViewModel(
 
         if (source is CatalogueSource) {
             // Get initial filters from source
-            var initialFilters = source.getFilterList()
-
-            // Apply default preset synchronously if enabled
-            if (manageFilterPresets.getAutoApplyEnabled()) {
-                val presetState = manageFilterPresets.getDefaultPresetState(sourceId)
-                if (presetState != null) {
-                    ManageFilterPresets.applyPresetState(initialFilters, presetState)
-                    logcat(LogPriority.INFO) { "BrowseSource: Default preset applied on init" }
-                }
-            }
+            val initialFilters = source.getFilterList()
+            val defaultPreset = filterPresets.value.find { it.isDefault }
+            defaultPreset?.let { ManageFilterPresets.applyPresetState(initialFilters, it.filterState) }
 
             mutableState.update {
                 var query: String? = null
@@ -228,6 +212,7 @@ class BrowseSourceViewModel(
                     filters = initialFilters,
                     pendingFilters = initialFilters, // Initialize pending with same filters
                     toolbarQuery = query,
+                    activePresetId = defaultPreset?.id?.takeIf { listing is Listing.Search && query == null },
                 )
             }
         }
@@ -301,16 +286,7 @@ class BrowseSourceViewModel(
         // Get fresh filter list from source
         val freshFilters = source.getFilterList()
 
-        // Apply default preset if auto-apply is enabled
-        if (manageFilterPresets.getAutoApplyEnabled()) {
-            val presetState = manageFilterPresets.getDefaultPresetState(sourceId)
-            if (presetState != null) {
-                ManageFilterPresets.applyPresetState(freshFilters, presetState)
-                logcat(LogPriority.INFO) { "resetFilters: Applied default preset" }
-            }
-        }
-
-        // Reset pendingFilters to the potentially preset-applied filters; a loaded preset's
+        // Reset pendingFilters to the source's own defaults. A loaded preset's
         // search text goes with the rest of it, and so does search text an applied preset set
         mutableState.update {
             val previous = it.pendingPreset
@@ -320,6 +296,7 @@ class BrowseSourceViewModel(
                     pendingFilters = freshFilters,
                     toolbarQuery = null,
                     pendingPreset = PendingPreset(
+                        presetId = null,
                         query = null,
                         previousToolbarQuery = previousToolbarQuery,
                         previousFilters = previous?.previousFilters ?: it.pendingFilters,
@@ -341,7 +318,13 @@ class BrowseSourceViewModel(
         _initialPage.value = 1L
         _targetEndPage.value = null
         mutableState.update {
-            it.copy(listing = listing, toolbarQuery = null, pendingPreset = null, appliedPresetQuery = null)
+            it.copy(
+                listing = listing,
+                toolbarQuery = null,
+                pendingPreset = null,
+                appliedPresetQuery = null,
+                activePresetId = null,
+            )
         }
     }
 
@@ -353,7 +336,7 @@ class BrowseSourceViewModel(
 
         // Update only pendingFilters - this doesn't trigger search
         mutableState.update {
-            it.copy(pendingFilters = filters)
+            it.copy(pendingFilters = filters, pendingPreset = it.pendingPreset?.copy(presetId = null))
         }
     }
 
@@ -400,16 +383,47 @@ class BrowseSourceViewModel(
                 pendingPreset = null,
                 // Submitted text, even the same text, is the user's; only a filter-only apply keeps the preset's
                 appliedPresetQuery = it.appliedPresetQuery.takeIf { _ -> query == null },
+                activePresetId = null,
             )
         }
+    }
+
+    private fun filterState(filter: Any?): Any? = when (filter) {
+        is SourceModelFilter.Group<*> -> filter.state.map(::filterState)
+        is SourceModelFilter.Sort -> filter.state?.let { it.index to it.ascending }
+        is SourceModelFilter<*> -> filter.state
+        else -> null
     }
 
     fun applyFilters() {
         // Unsubmitted toolbar text is ignored like a plain filter apply, except a loaded preset's query
         val preset = state.value.pendingPreset
         val query = preset?.query ?: "".takeIf { preset?.dropsQuery == true }
+        val unchangedPresetId = state.value.activePresetId.takeIf {
+            preset == null && state.value.pendingFilters.map(::filterState) == state.value.filters.map(::filterState)
+        }
         search(query = query, filters = state.value.pendingFilters)
-        if (preset != null) mutableState.update { it.copy(appliedPresetQuery = preset.query) }
+        if (preset != null) {
+            mutableState.update { it.copy(appliedPresetQuery = preset.query, activePresetId = preset.presetId) }
+        } else if (unchangedPresetId != null) {
+            mutableState.update { it.copy(activePresetId = unchangedPresetId) }
+        }
+    }
+
+    fun applyFilterPreset(presetId: Long) {
+        if (source !is CatalogueSource) return
+        val preset = manageFilterPresets.getPreset(sourceId, presetId) ?: return
+        val filters = source.getFilterList()
+        ManageFilterPresets.applyPresetState(filters, preset.filterState)
+        search(query = preset.searchQuery.orEmpty(), filters = filters)
+        mutableState.update {
+            it.copy(
+                pendingFilters = filters,
+                toolbarQuery = preset.searchQuery,
+                appliedPresetQuery = preset.searchQuery,
+                activePresetId = presetId,
+            )
+        }
     }
 
     fun dismissFilterDialog() {
@@ -468,6 +482,7 @@ class BrowseSourceViewModel(
                 listing = listing,
                 toolbarQuery = listing.query,
                 pendingPreset = null,
+                activePresetId = null,
             )
         }
     }
@@ -602,8 +617,6 @@ class BrowseSourceViewModel(
     }
 
     fun openPresetSheet() {
-        // Refresh presets from storage when opening sheet
-        refreshFilterPresets()
         setDialog(Dialog.FilterPresets)
     }
 
@@ -613,29 +626,35 @@ class BrowseSourceViewModel(
         setDialog(Dialog.Filter)
     }
 
-    private fun refreshFilterPresets() {
-        _filterPresets.value = manageFilterPresets.getPresets(sourceId).presets
-    }
-
-    fun saveFilterPreset(name: String, setAsDefault: Boolean, includeSearchText: Boolean) {
+    fun saveFilterPreset(name: String, setAsDefault: Boolean, includeSearchText: Boolean, favorite: Boolean) {
         if (source !is CatalogueSource) return
 
         logcat(LogPriority.DEBUG) {
             "BrowseSource: saveFilterPreset name=$name, setAsDefault=$setAsDefault, " +
                 "includeSearchText=$includeSearchText, sourceId=$sourceId"
         }
-        val currentQuery = state.value.pendingQuery?.takeIf { it.isNotBlank() }
         manageFilterPresets.savePreset(
             sourceId = sourceId,
             name = name,
             filters = state.value.pendingFilters, // Save pendingFilters (what user is editing)
             setAsDefault = setAsDefault,
-            searchQuery = if (includeSearchText && !setAsDefault) currentQuery else null,
+            searchQuery = presetQuery(setAsDefault, includeSearchText),
+            favorite = favorite,
         )
-        // Immediately refresh the presets list
-        refreshFilterPresets()
         logcat(LogPriority.INFO) { "BrowseSource: Preset '$name' saved" }
     }
+
+    fun findDuplicateFilterPreset(name: String, setAsDefault: Boolean, includeSearchText: Boolean): FilterPreset? {
+        return manageFilterPresets.findDuplicate(
+            sourceId = sourceId,
+            name = name,
+            filters = state.value.pendingFilters,
+            searchQuery = presetQuery(setAsDefault, includeSearchText),
+        )
+    }
+
+    private fun presetQuery(setAsDefault: Boolean, includeSearchText: Boolean): String? =
+        state.value.pendingQuery?.takeIf { includeSearchText && !setAsDefault && it.isNotBlank() }
 
     fun loadFilterPreset(presetId: Long) {
         if (source !is CatalogueSource) return
@@ -658,6 +677,7 @@ class BrowseSourceViewModel(
                     pendingFilters = filters,
                     toolbarQuery = preset.searchQuery ?: previousToolbarQuery.takeIf { !dropsQuery },
                     pendingPreset = PendingPreset(
+                        presetId = preset.id,
                         query = preset.searchQuery,
                         previousToolbarQuery = previousToolbarQuery,
                         previousFilters = previous?.previousFilters ?: it.pendingFilters,
@@ -675,26 +695,22 @@ class BrowseSourceViewModel(
     fun deleteFilterPreset(presetId: Long) {
         logcat(LogPriority.DEBUG) { "BrowseSource: deleteFilterPreset presetId=$presetId" }
         manageFilterPresets.deletePreset(sourceId, presetId)
-        // Immediately refresh the presets list
-        refreshFilterPresets()
+        mutableState.update { if (it.activePresetId == presetId) it.copy(activePresetId = null) else it }
         logcat(LogPriority.INFO) { "BrowseSource: Preset deleted" }
     }
 
     fun setDefaultFilterPreset(presetId: Long?) {
         logcat(LogPriority.DEBUG) { "BrowseSource: setDefaultFilterPreset presetId=$presetId" }
         manageFilterPresets.setDefaultPreset(sourceId, presetId)
-        // Immediately refresh the presets list
-        refreshFilterPresets()
         logcat(LogPriority.INFO) { "BrowseSource: Default preset set" }
     }
 
-    fun getAutoApplyPresets(): Boolean {
-        return manageFilterPresets.getAutoApplyEnabled()
+    fun setFavoriteFilterPreset(presetId: Long, favorite: Boolean) {
+        manageFilterPresets.setFavorite(sourceId, presetId, favorite)
     }
 
-    fun setAutoApplyPresets(enabled: Boolean) {
-        logcat(LogPriority.DEBUG) { "BrowseSource: setAutoApplyPresets=$enabled" }
-        manageFilterPresets.setAutoApplyEnabled(enabled)
+    fun moveFilterPreset(presetId: Long, toIndex: Int) {
+        manageFilterPresets.movePreset(sourceId, presetId, toIndex)
     }
 
     fun setDialog(dialog: Dialog?) {
@@ -901,6 +917,14 @@ class BrowseSourceViewModel(
         }
     }
 
+    fun invertSelection(mangaList: List<Manga>) {
+        mutableState.update { state ->
+            val candidates = if (source is LocalNovelSource) mangaList else mangaList.filter { !it.favorite }
+            val inverted = candidates.toSet() - state.selection
+            state.copy(selection = state.selection.filterNot { it in candidates }.toSet() + inverted)
+        }
+    }
+
     fun clearSelection() {
         mutableState.update { it.copy(selection = emptySet()) }
     }
@@ -1027,6 +1051,7 @@ class BrowseSourceViewModel(
         val pendingPreset: PendingPreset? = null,
         // Search text the last applied preset set; a later preset without text or a reset clears it.
         val appliedPresetQuery: String? = null,
+        val activePresetId: Long? = null,
         val dialog: Dialog? = null,
         val selectionMode: Boolean = false,
         val selection: Set<Manga> = emptySet(),
@@ -1048,6 +1073,7 @@ class BrowseSourceViewModel(
     /** A preset loaded into the filter sheet but not applied yet, with what dismissing it puts back. */
     @Immutable
     data class PendingPreset(
+        val presetId: Long?,
         val query: String?,
         val previousToolbarQuery: String?,
         val previousFilters: FilterList,

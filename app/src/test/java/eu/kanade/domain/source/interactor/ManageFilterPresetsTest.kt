@@ -1,5 +1,6 @@
 package eu.kanade.domain.source.interactor
 
+import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.domain.source.model.FilterPresetList
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.model.Filter
@@ -111,6 +112,47 @@ class ManageFilterPresetsTest {
     private class Tags(items: List<Flag>) : Filter.Group<Flag>("Tags", items)
 
     private class Query(name: String) : Filter.Text(name)
+
+    private fun preset(id: Long) = FilterPreset(id = id, sourceId = 1L, name = "p$id", filterState = "[]")
+
+    @Test
+    fun `favorite flag is saved and toggled`() {
+        manage.savePreset(1L, "p", filters(true), favorite = true)
+        val id = manage.getPresets(1L).presets.single().id
+        assertTrue(manage.getPresets(1L).presets.single().isFavorite)
+
+        manage.setFavorite(1L, id, false)
+
+        assertFalse(manage.getPresets(1L).presets.single().isFavorite)
+    }
+
+    @Test
+    fun `findDuplicate matches the name or the same filters and search text`() {
+        manage.savePreset(1L, "Mine", filters(true), searchQuery = "q")
+
+        assertEquals("Mine", manage.findDuplicate(1L, " mine ", filters(false), null)?.name)
+        assertEquals("Mine", manage.findDuplicate(1L, "other", filters(true), "q")?.name)
+        assertNull(manage.findDuplicate(1L, "other", filters(true), null))
+        assertNull(manage.findDuplicate(1L, "other", filters(false), "q"))
+    }
+
+    @Test
+    fun `presets saved back to back get distinct ids`() {
+        repeat(3) { manage.savePreset(1L, "p$it", filters(true)) }
+
+        assertEquals(3, manage.getPresets(1L).presets.map { it.id }.distinct().size)
+    }
+
+    @Test
+    fun `movePreset reorders the stored list`() {
+        stored = FilterPresetList(listOf(preset(1), preset(2), preset(3)))
+
+        manage.movePreset(1L, 3L, 0)
+        assertEquals(listOf(3L, 1L, 2L), manage.getPresets(1L).presets.map { it.id })
+
+        manage.movePreset(1L, 3L, 99)
+        assertEquals(listOf(1L, 2L, 3L), manage.getPresets(1L).presets.map { it.id })
+    }
 
     private fun restore(saved: FilterList, target: FilterList) {
         ManageFilterPresets.applyPresetState(target, ManageFilterPresets.serializeFilters(saved))

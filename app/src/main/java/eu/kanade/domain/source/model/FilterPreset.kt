@@ -10,6 +10,7 @@ data class FilterPreset(
     val name: String,
     val filterState: String, // JSON-encoded filter state
     val isDefault: Boolean = false,
+    val isFavorite: Boolean = false,
     // Stored under its own preference key, see SourcePreferences.filterPresetQueries.
     @Transient val searchQuery: String? = null,
 )
