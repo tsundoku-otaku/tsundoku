@@ -137,6 +137,13 @@ class ManageFilterPresetsTest {
     }
 
     @Test
+    fun `presets saved back to back get distinct ids`() {
+        repeat(3) { manage.savePreset(1L, "p$it", filters(true)) }
+
+        assertEquals(3, manage.getPresets(1L).presets.map { it.id }.distinct().size)
+    }
+
+    @Test
     fun `movePreset reorders the stored list`() {
         stored = FilterPresetList(listOf(preset(1), preset(2), preset(3)))
 

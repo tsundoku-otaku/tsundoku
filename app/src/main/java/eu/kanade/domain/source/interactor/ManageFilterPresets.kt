@@ -57,7 +57,7 @@ class ManageFilterPresets(
             val currentPresets = preferences.filterPresets(sourceId).get()
 
             val newPreset = FilterPreset(
-                id = System.currentTimeMillis(),
+                id = maxOf(System.currentTimeMillis(), (currentPresets.presets.maxOfOrNull { it.id } ?: 0L) + 1),
                 sourceId = sourceId,
                 name = name,
                 filterState = filterState,
