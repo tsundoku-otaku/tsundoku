@@ -841,6 +841,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 if (ttsController.ttsInitialized) ttsController.applySettings()
                 narration.onSpeedPreferenceChanged()
             },
+            onTtsImageModeChanged = ::restartTtsForImageModeChange,
         ).observe()
     }
 
@@ -1048,6 +1049,36 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private fun ttsSpokenForPlayback(): TtsImageAnnouncement.SpokenText? =
         ttsSpoken?.takeIf { ttsSpokenChapterId == ttsController.ttsPlaybackChapterId }
+
+    /**
+     * The image-announcement mode changed mid-playback: rebuild the spoken text and restart from
+     * the current paragraph. Paragraph indexes are newline-based and announcements are inline, so
+     * the index carries over between modes. No-op when nothing is playing or the chapter has no
+     * images (a restart would otherwise jump back to the paragraph start for no audible change).
+     */
+    private fun restartTtsForImageModeChange() {
+        if (narration.sessionActive) return
+        if (ttsController.ttsChunks.isEmpty()) return
+        if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
+        val chapterId = ttsController.ttsPlaybackChapterId ?: return
+        val target = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId }
+            ?: loadedChapters.getOrNull(ttsController.ttsPlaybackChapterIndex)
+            ?: return
+        if (!target.isLoaded || !target.isTextSet) return
+        val text = target.block.fullText?.takeIf { it.isNotEmpty() } ?: return
+        if (!text.contains(TtsImageAnnouncement.IMAGE_CHAR)) return
+        val wasPaused = ttsController.isPaused()
+        val paragraphIndex = ttsController.getParagraphProgress().first
+        val spokenText = spokenTtsText(target, text)
+        ttsController.ttsViewportParagraphIndex = paragraphIndex
+        ttsController.hasViewportStartOverride = true
+        ttsController.speak(
+            spokenText,
+            chapterIndex = loadedChapters.indexOf(target),
+            chapterId = chapterId,
+            stayPaused = wasPaused,
+        )
+    }
 
     /** Must be called on the UI thread. */
     private fun clearTtsSpansInLoadedChapters() {

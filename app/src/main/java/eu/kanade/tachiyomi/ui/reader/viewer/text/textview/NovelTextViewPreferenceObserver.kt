@@ -16,6 +16,7 @@ internal class NovelTextViewPreferenceObserver(
     private val onContentReloadRequested: () -> Unit,
     private val onSeparatorVisibilityChanged: () -> Unit,
     private val onTtsSettingsChanged: () -> Unit,
+    private val onTtsImageModeChanged: () -> Unit,
 ) {
 
     @OptIn(FlowPreview::class)
@@ -71,6 +72,14 @@ internal class NovelTextViewPreferenceObserver(
             )
                 .drop(TTS_PREF_COUNT)
                 .collectLatest { onTtsSettingsChanged() }
+        }
+
+        scope.launch {
+            // Changing what is spoken for images rebuilds the spoken text, so a running session
+            // restarts from its current paragraph instead of finishing with the old announcements.
+            preferences.novelTtsReadImages.changes()
+                .drop(1)
+                .collectLatest { onTtsImageModeChanged() }
         }
 
         scope.launch {

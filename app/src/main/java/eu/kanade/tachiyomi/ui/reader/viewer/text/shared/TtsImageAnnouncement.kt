@@ -21,19 +21,24 @@ object TtsImageAnnouncement {
     const val DEFAULT_PLACEHOLDER = "Image"
 
     /**
-     * The announcement spoken for one image: the alt text in [MODE_ALT] (falling back to
-     * [DEFAULT_PLACEHOLDER] when it is blank), [DEFAULT_PLACEHOLDER] in [MODE_IMAGE], and null
-     * (nothing spoken) in [MODE_OFF]. Sentence punctuation is added so the engine pauses after.
+     * The announcement spoken for one image: [MODE_ALT] leads with "Image." so any alt text is
+     * still identifiable as an image, [MODE_IMAGE] is "Image.", and [MODE_OFF] speaks nothing
+     * (null). Sentence punctuation is added so the engine pauses after.
      */
     fun placeholderFor(mode: String, alt: String?): String? {
-        val raw = when (mode) {
-            MODE_IMAGE -> DEFAULT_PLACEHOLDER
-            MODE_ALT -> alt?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
-                ?: DEFAULT_PLACEHOLDER
-            else -> return null
+        return when (mode) {
+            MODE_IMAGE -> "$DEFAULT_PLACEHOLDER."
+            MODE_ALT -> {
+                val cleaned = alt?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
+                    ?: return "$DEFAULT_PLACEHOLDER."
+                "$DEFAULT_PLACEHOLDER. ${punctuate(cleaned)}"
+            }
+            else -> null
         }
-        return if (raw.last() in listOf('.', '!', '?', '…')) raw else "$raw."
     }
+
+    private fun punctuate(text: String) =
+        if (text.last() in listOf('.', '!', '?', '…')) text else "$text."
 
     /**
      * The chapter text with every image character replaced by its announcement, plus offset maps

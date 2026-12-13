@@ -22,9 +22,9 @@ class TtsImageAnnouncementTest {
     }
 
     @Test
-    fun `placeholderFor alt mode uses alt text and falls back when blank`() {
+    fun `placeholderFor alt mode leads with Image and falls back when blank`() {
         assertEquals(
-            "A sunset over the sea.",
+            "Image. A sunset over the sea.",
             TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "  A sunset over the sea.  "),
         )
         assertEquals("Image.", TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "   "))
@@ -34,10 +34,10 @@ class TtsImageAnnouncementTest {
     @Test
     fun `placeholderFor collapses whitespace in alt text and keeps existing punctuation`() {
         assertEquals(
-            "Line one. Line two!",
+            "Image. Line one. Line two!",
             TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "Line one.\n  Line two!"),
         )
-        assertEquals("Really?", TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "Really?"))
+        assertEquals("Image. Really?", TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "Really?"))
     }
 
     // ── build ────────────────────────────────────────────────────────────────
@@ -61,7 +61,7 @@ class TtsImageAnnouncementTest {
         val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_ALT) { i ->
             listOf("First picture", null)[i]
         }!!
-        assertEquals("First picture. mid Image.", spoken.text)
+        assertEquals("Image. First picture. mid Image.", spoken.text)
     }
 
     @Test
@@ -97,14 +97,14 @@ class TtsImageAnnouncementTest {
     fun `spoken range of a suffix chunk maps to the right source range`() {
         val text = "Hello${img}world"
         val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_ALT) { "A diagram" }!!
-        assertEquals("Hello A diagram. world", spoken.text)
+        assertEquals("Hello Image. A diagram. world", spoken.text)
 
-        // Chunk speaking "A diagram. world" starting at the announcement.
+        // Chunk speaking "Image. A diagram. world" starting at the announcement.
         val chunkStart = spoken.toSpokenOffset(5) // at the first char of the announcement
         val chunk = spoken.text.substring(chunkStart)
         val sourceStart = spoken.toSourceOffset(chunkStart)
         val sourceEnd = spoken.toSourceOffset(chunkStart + chunk.length)
-        assertEquals("A diagram. world", spoken.text.substring(chunkStart))
+        assertEquals("Image. A diagram. world", spoken.text.substring(chunkStart))
         assertEquals(5, sourceStart)
         assertEquals(text.length, sourceEnd)
         assertTrue(text.substring(sourceStart, sourceEnd).endsWith("world"))

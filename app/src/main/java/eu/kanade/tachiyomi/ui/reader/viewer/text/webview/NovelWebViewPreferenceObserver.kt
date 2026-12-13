@@ -16,6 +16,7 @@ internal class NovelWebViewPreferenceObserver(
     private val onChapterReloadRequested: () -> Unit,
     private val onBlockMediaChanged: (Boolean) -> Unit,
     private val onTtsSettingsChanged: () -> Unit,
+    private val onTtsImageModeChanged: () -> Unit,
     private val onPagedDragCommitPercentChanged: (Int) -> Unit,
 ) {
 
@@ -99,6 +100,14 @@ internal class NovelWebViewPreferenceObserver(
             )
                 .drop(TTS_PREF_COUNT)
                 .collect { onTtsSettingsChanged() }
+        }
+
+        scope.launch {
+            // Changing what is spoken for images rebuilds the spoken text, so a running session
+            // restarts from its current paragraph instead of finishing with the old announcements.
+            preferences.novelTtsReadImages.changes()
+                .drop(1)
+                .collect { onTtsImageModeChanged() }
         }
     }
 

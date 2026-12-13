@@ -176,7 +176,7 @@ class TtsController(
         ttsPlaybackChapterIndex = (ttsPlaybackChapterIndex - removedFromFront).coerceAtLeast(0)
     }
 
-    fun speak(text: String, chapterIndex: Int = 0, chapterId: Long? = null) {
+    fun speak(text: String, chapterIndex: Int = 0, chapterId: Long? = null, stayPaused: Boolean = false) {
         if (!ttsInitialized || tts == null) {
             logcat(LogPriority.WARN) { "TTS not initialized, cannot speak" }
             return
@@ -250,6 +250,14 @@ class TtsController(
         cutChunkIndex = if (firstChunkCut > 0) clampedStart else -1
         cutChunkOffset = firstChunkCut
         ttsCurrentChunkIndex = clampedStart
+        if (stayPaused) {
+            // Chunks are prepared but nothing is queued; resume() picks up from clampedStart.
+            ttsPaused = true
+            ttsResumeChunkIndex = clampedStart
+            spokenRangeChunk = -1
+            pausedSpokenChunk = -1
+            return
+        }
         speakChunksFrom(clampedStart, firstChunkCut)
     }
 

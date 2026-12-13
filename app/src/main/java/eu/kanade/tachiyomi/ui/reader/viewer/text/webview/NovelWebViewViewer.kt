@@ -356,7 +356,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     var mode = $mode;
                     if (mode === '${TtsImageAnnouncement.MODE_ALT}') {
                         var alt = (img.getAttribute('alt') || '').replace(/\s+/g, ' ').trim();
-                        if (alt) return punctuate(alt);
+                        // Lead with "Image." so any alt text is still identifiable as an image.
+                        if (alt) return 'Image. ' + punctuate(alt);
                     }
                     return punctuate('${TtsImageAnnouncement.DEFAULT_PLACEHOLDER}');
                 }
@@ -1689,6 +1690,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 if (ttsController.ttsInitialized) ttsController.applySettings()
                 narration.onSpeedPreferenceChanged()
             },
+            onTtsImageModeChanged = ::restartTtsForImageModeChange,
             onPagedDragCommitPercentChanged = { percent ->
                 val fraction = percent / 100.0
                 evaluateJavascriptSafe(
@@ -4730,7 +4732,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
+    private fun speakFromParagraph(paragraphIndex: Int, generation: Int, stayPaused: Boolean = false) {
         requestedTtsParagraph = paragraphIndex
         val extraction = ttsTextExtractionJs(includeTtsImages, preferences.novelTtsReadImages.get())
             .trim().removeSuffix(";")
@@ -4752,11 +4754,30 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             if (text.isNotBlank() && text != "null") {
                 ttsController.ttsViewportParagraphIndex = paragraphIndex.coerceAtLeast(0)
                 ttsController.hasViewportStartOverride = true
-                ttsController.speak(text, chapterIdx, chapterId)
+                ttsController.speak(text, chapterIdx, chapterId, stayPaused = stayPaused)
                 resolveTtsMidpointChunk(chapterId)
             } else {
                 logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
             }
+        }
+    }
+
+    /**
+     * The image-announcement mode changed mid-playback: re-extract with the new mode and restart
+     * from the current paragraph. No-op when nothing is playing or the document has no images (a
+     * restart would otherwise jump back to the paragraph start for no audible change).
+     */
+    private fun restartTtsForImageModeChange() {
+        if (narration.sessionActive) return
+        if (ttsController.ttsChunks.isEmpty()) return
+        if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
+        val wasPaused = ttsController.isPaused()
+        val paragraphIndex = ttsController.getParagraphProgress().first
+        val generation = ++ttsPointStartGeneration
+        evaluateJavascriptSafe("!!document.querySelector('img');") { result ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            if (unescapeJsResult(result) != "true") return@evaluateJavascriptSafe
+            speakFromParagraph(paragraphIndex, generation, stayPaused = wasPaused)
         }
     }
 
