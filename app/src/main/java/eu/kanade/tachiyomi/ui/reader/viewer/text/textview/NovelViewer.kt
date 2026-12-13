@@ -1067,9 +1067,10 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (ttsController.ttsChunks.isEmpty()) return
         if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
         val chapterId = ttsController.ttsPlaybackChapterId ?: return
-        val target = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId }
-            ?: loadedChapters.getOrNull(ttsController.ttsPlaybackChapterIndex)
-            ?: return
+        // The playback chapter must still be loaded: an index-selected substitute would speak
+        // different content under the retained chapter id (an append's cleanup can remove the
+        // paused playback chapter without stopping TTS).
+        val target = loadedChapters.firstOrNull { it.chapter.chapter.id == chapterId } ?: return
         if (!target.isLoaded || !target.isTextSet) return
         val text = target.block.fullText?.takeIf { it.isNotEmpty() } ?: return
         if (!text.contains(TtsImageAnnouncement.IMAGE_CHAR)) return
@@ -1617,13 +1618,13 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                             // text, so the offset is already a valid rendered-text offset.
                             ttsSpoken == null -> offset
                             // Stale map (built for another chapter or older text): the offset
-                            // cannot be converted, so anchor to the end of the current rendered
-                            // paragraph (or the chapter end when the paragraph is out of bounds)
-                            // so the chapter-end check can legitimately trigger next-chapter
-                            // continuation.
+                            // cannot be converted, so anchor to the start of the current
+                            // rendered paragraph (or the last one when the paragraph is out of
+                            // bounds). Narration reselects that paragraph from this offset, so
+                            // the paragraph's unread remainder is not skipped.
                             else -> {
-                                val paragraphEnd = bounds?.getOrNull(paragraphIndex)?.second
-                                paragraphEnd ?: bounds?.lastOrNull()?.second ?: 0
+                                val paragraphStart = bounds?.getOrNull(paragraphIndex)?.first
+                                paragraphStart ?: bounds?.lastOrNull()?.first ?: 0
                             }
                         }
                         id to location
