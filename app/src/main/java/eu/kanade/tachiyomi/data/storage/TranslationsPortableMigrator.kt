@@ -1,16 +1,13 @@
 package eu.kanade.tachiyomi.data.storage
 
+import android.app.Application
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.chapter.repository.ChapterRepository
-import tachiyomi.domain.manga.repository.MangaRepository
-import tachiyomi.domain.source.service.SourceManager
-import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.translation.model.TranslatedChapter
 import tachiyomi.domain.translation.model.TranslationLocator
-import tachiyomi.domain.translation.repository.TranslatedChapterRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -24,11 +21,12 @@ object TranslationsPortableMigrator {
     private val metaRegex = Regex("^<!-- tsundoku-meta:(.+?):(-?\\d+)(?::[a-f0-9]{64})? -->\\n?")
 
     suspend fun run(): Int = withContext(Dispatchers.IO) {
-        val storageManager = Injekt.get<StorageManager>()
-        val translatedChapterRepository = Injekt.get<TranslatedChapterRepository>()
-        val chapterRepository = Injekt.get<ChapterRepository>()
-        val mangaRepository = Injekt.get<MangaRepository>()
-        val sourceManager = Injekt.get<SourceManager>()
+        val appGraph = Injekt.get<Application>().appGraph
+        val storageManager = appGraph.storageManager
+        val translatedChapterRepository = appGraph.translatedChapterRepository
+        val chapterRepository = appGraph.chapterRepository
+        val mangaRepository = appGraph.mangaRepository
+        val sourceManager = appGraph.sourceManager
 
         val translationsDir = storageManager.getTranslationsDirectory() ?: return@withContext 0
 

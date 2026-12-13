@@ -124,6 +124,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
+import mihon.app.di.appGraph
 import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -132,7 +133,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.injectLazy
 import java.io.File
 import kotlin.math.ceil
 
@@ -405,8 +405,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private val container = FrameLayout(activity)
     private lateinit var webView: WebView
     private var loadingIndicator: ReaderProgressIndicator? = null
-    private val preferences: ReaderPreferences by injectLazy()
-    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by injectLazy()
+    private val preferences: ReaderPreferences by lazy { activity.appGraph.readerPreferences }
+    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by lazy {
+        activity.appGraph.libraryPreferences
+    }
     private val contentPipeline = ContentPipeline(preferences)
 
     private val includeTtsImages: Boolean
@@ -418,7 +420,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         context = activity,
         scope = scope,
         preferences = preferences,
-        localSource = { activity.viewModel.getSource() as? tachiyomi.source.local.LocalNovelSource },
+        localSource = { activity.viewModel.source as? tachiyomi.source.local.LocalNovelSource },
         evaluateJs = { evaluateJavascriptSafe(it, null) },
         onChapterEnded = ::handoffNarrationToNextChapter,
         onSessionChanged = {
@@ -444,12 +446,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         File(activity.cacheDir, NovelWebViewImageCache.DIR_NAME),
         scope,
     )
-    private val networkHelper: NetworkHelper by injectLazy()
+    private val networkHelper: NetworkHelper by lazy { activity.appGraph.networkHelper }
 
     // Images on the source's own site keep its client, rate limit and interceptors. Other hosts are
     // exempt from source throttling, as WebView's own loads were, so they don't use up the source's budget.
     private val sourceImageClient by lazy {
-        val base = (activity.viewModel.getSource() as? HttpSource)?.client ?: networkHelper.client
+        val base = (activity.viewModel.source as? HttpSource)?.client ?: networkHelper.client
         NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
     }
 
@@ -556,7 +558,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private var findRequestGeneration = 0
 
-    private val config = NovelConfig(scope)
+    private val config = NovelConfig(scope, preferences)
     private val navigator get() = config.navigator
 
     private var handoffState: TtsHandoffState<Pair<ReaderChapter, ReaderPage>> = TtsHandoffState.Idle
@@ -1225,7 +1227,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
     // endregion
 
-
     private fun loadNextChapterForTts(_anchorChapterIndex: Int = ttsController.ttsPlaybackChapterIndex) {
         logcat(LogPriority.DEBUG) {
             "TTS (WebView): Auto-loading next chapter ts=${System.currentTimeMillis()} ttsPlaybackChapterIndex=${ttsController.ttsPlaybackChapterIndex} ttsPlaybackChapterId=${ttsController.ttsPlaybackChapterId}"
@@ -1679,7 +1680,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 } finally {
                     // The reload leaves only this chapter queued
                     if (keepPausedTtsOnReload) {
-                        ttsController.shiftPlaybackChapterIndex(ttsController.ttsPlaybackChapterIndex - currentChapterIndex)
+                        ttsController.shiftPlaybackChapterIndex(
+                            ttsController.ttsPlaybackChapterIndex - currentChapterIndex,
+                        )
                     }
                     keepPausedTtsOnReload = false
                 }
@@ -1710,7 +1713,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
         val opensAtLink = pendingLinkAnchor?.chapterId == page.chapter.chapter.id
         val jumpProgress = if (opensAtLink) null else activity.viewModel.takeJumpProgress(page.chapter)
-        val savedProgress = jumpProgress ?: page.chapter.chapter.last_page_read
+        val savedProgress = jumpProgress ?: page.chapter.chapter.lastPageRead
         val isRead = page.chapter.chapter.read
 
         val shouldRestore = if (opensAtLink) {
@@ -1967,7 +1970,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (!preferences.novelMarkShortChapterAsRead.get()) return false
         val chapter = page?.chapter?.chapter ?: return false
         // A search jump sets last_page_read to the match, but a chapter that fits on screen is still read whole.
-        return !chapter.read && (chapter.last_page_read <= 0 || activity.viewModel.isSearchJumpChapter(chapter.id))
+        return !chapter.read && (chapter.lastPageRead <= 0 || activity.viewModel.isSearchJumpChapter(chapter.id))
     }
 
     private fun syncShortChapterProgressIfNeeded() {
@@ -2268,7 +2271,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                                 finalProcessed,
                                 chapterId,
                                 chapter.chapter.name,
-                                chapter.chapter.chapter_number,
+                                chapter.chapter.chapterNumber,
                                 chapter.chapter.url,
                             )
                         } else {
@@ -2277,7 +2280,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                                 finalProcessed,
                                 chapterId,
                                 chapter.chapter.name,
-                                chapter.chapter.chapter_number,
+                                chapter.chapter.chapterNumber,
                                 chapter.chapter.url,
                             )
                         }
@@ -2302,7 +2305,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         processed: ProcessedContent,
         chapterId: Long,
         chapterName: String,
-        chapterNumber: Float,
+        chapterNumber: Double,
         chapterUrl: String?,
     ) {
         val plainTextMode = processed.isPlainText
@@ -2367,7 +2370,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    private fun appendHtmlContent(processed: ProcessedContent, chapterId: Long, chapterName: String, chapterNumber: Float, chapterUrl: String?) {
+    private fun appendHtmlContent(processed: ProcessedContent, chapterId: Long, chapterName: String, chapterNumber: Double, chapterUrl: String?) {
         val plainTextMode = processed.isPlainText
         val escapedContent = quoteForJson(processed.text)
 
@@ -2544,7 +2547,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val sourceHost = sourceBaseUrl()?.toHttpUrlOrNull()?.host
             val onSourceSite = NovelWebViewRemoteImageClient.isSourceHost(httpUrl.host, sourceHost)
             // The source's own headers (user agent, custom keys) go only to its own site.
-            val sourceHeaders = (activity.viewModel.getSource() as? HttpSource)?.headers
+            val sourceHeaders = (activity.viewModel.source as? HttpSource)?.headers
                 ?.takeIf { onSourceSite }
             val call = Request.Builder().url(httpUrl)
                 .apply { sourceHeaders?.let { headers(it) } }
@@ -2589,7 +2592,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         )
 
     // Site url of the current source, so relative asset paths in chapter HTML resolve like a browser.
-    private fun sourceBaseUrl(): String? = when (val source = activity.viewModel.getSource()) {
+    private fun sourceBaseUrl(): String? = when (val source = activity.viewModel.source) {
         is eu.kanade.tachiyomi.jsplugin.source.JsSource -> source.baseUrl.takeIf { it.isNotBlank() }
         is eu.kanade.tachiyomi.source.online.HttpSource -> source.baseUrl.takeIf { it.isNotBlank() }
         else -> null
@@ -2743,19 +2746,21 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         narrationAppendJob = scope.launch {
             val nextLoaded = loadedChapters.indexOfFirst { it.chapter.id == endedId }
                 .let { it >= 0 && it + 1 < loadedChapters.size }
-            if (!nextLoaded) withTimeoutOrNull(30_000L) {
-                appendJob?.join()
-                if (stopGeneration == ttsStopGeneration && loadedChapters.lastOrNull()?.chapter?.id == endedId &&
-                    !isLoadingNext
-                ) {
-                    isLoadingNext = true
-                    narrationOwnsLoadingLatch = true
-                    try {
-                        appendNextChapterIfAvailable()
-                    } finally {
-                        narrationOwnsLoadingLatch = false
-                        isLoadingNext = false
-                        setJsLoadingNext()
+            if (!nextLoaded) {
+                withTimeoutOrNull(30_000L) {
+                    appendJob?.join()
+                    if (stopGeneration == ttsStopGeneration && loadedChapters.lastOrNull()?.chapter?.id == endedId &&
+                        !isLoadingNext
+                    ) {
+                        isLoadingNext = true
+                        narrationOwnsLoadingLatch = true
+                        try {
+                            appendNextChapterIfAvailable()
+                        } finally {
+                            narrationOwnsLoadingLatch = false
+                            isLoadingNext = false
+                            setJsLoadingNext()
+                        }
                     }
                 }
             }
@@ -2788,7 +2793,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private fun canNarrate(): Boolean =
         preferences.novelNarrationPreferred.get() &&
-            activity.viewModel.getSource() is tachiyomi.source.local.LocalNovelSource
+            activity.viewModel.source is tachiyomi.source.local.LocalNovelSource
 
     /** Defers [retry] while the overlay lookup that decides between narration and TTS runs. */
     // An explicit narration Play binds the reading chapter whatever the TTS/narration preference says.
@@ -3747,7 +3752,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         processed,
                         chapterId,
                         chapter.chapter.name,
-                        chapter.chapter.chapter_number,
+                        chapter.chapter.chapterNumber,
                         chapter.chapter.url,
                     )
                 }
@@ -4095,7 +4100,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     } else {
                         (event.x - pagedDragStartX) / viewWidthPx.toFloat()
                     }
-                    evaluateJavascriptSafe("if (window.${JS_PAGED_DRAG_RELEASE}) window.${JS_PAGED_DRAG_RELEASE}($fraction);")
+                    evaluateJavascriptSafe(
+                        "if (window.${JS_PAGED_DRAG_RELEASE}) window.${JS_PAGED_DRAG_RELEASE}($fraction);",
+                    )
                 }
                 pagedDragDetermined = false
                 pagedDragActive = false
@@ -4615,7 +4622,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         } else {
             null
         }
-        val paragraph = if (narration.sessionActive) null else spokenParagraph ?: ttsController.getParagraphProgress().first
+        val paragraph = if (narration.sessionActive) {
+            null
+        } else {
+            spokenParagraph
+                ?: ttsController.getParagraphProgress().first
+        }
         val bound = narration.boundChapterId
         val boundId = bound ?: "null"
         when {
@@ -4631,7 +4643,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 }
             }
             !narration.useNarration && fragmentId != null -> {
-                evaluateJavascriptSafe("($FRAGMENT_TO_PARAGRAPH_JS)(${JSONObject.quote(fragmentId)}, $boundId);") { raw ->
+                evaluateJavascriptSafe(
+                    "($FRAGMENT_TO_PARAGRAPH_JS)(${JSONObject.quote(fragmentId)}, $boundId);",
+                ) { raw ->
                     if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
                     stopTts()
                     readFromPoint(null, null, raw.trim('"').toIntOrNull())
@@ -4772,7 +4786,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val imageMode = preferences.novelTtsReadImages.get()
         val extraction = ttsTextExtractionJs(includeTtsImages, imageMode)
             .trim().removeSuffix(";")
-        val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)}), text: $extraction });"
+        val startParagraph = paragraphIndex.coerceAtLeast(0)
+        val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)($startParagraph), text: $extraction });"
         evaluateJavascriptSafe(script) { raw ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
             requestedTtsParagraph = null
@@ -4886,7 +4901,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
      */
     override fun getCurrentChapterName(): String? {
         val loaded = loadedChapters.getOrNull(currentChapterIndex) ?: return null
-        return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapter_number.toDouble())
+        return activity.chapterTitleOrNumber(loaded.chapter.name, loaded.chapter.chapterNumber)
     }
 
     override fun quoteSelectionText(): String? = pendingSelectedText ?: getSelectedText()

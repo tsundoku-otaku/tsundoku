@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -34,13 +35,11 @@ import eu.kanade.presentation.reader.DefaultStatusBarOrder
 import eu.kanade.presentation.reader.StatusBarItem
 import eu.kanade.presentation.reader.deserializeStatusBarOrder
 import eu.kanade.presentation.reader.serializeStatusBarOrder
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import mihon.app.di.appGraph
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class StatusBarElementsScreen : Screen {
 
@@ -50,7 +49,8 @@ class StatusBarElementsScreen : Screen {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val preferences = remember { Injekt.get<ReaderPreferences>() }
+        val context = LocalContext.current
+        val preferences = remember { context.appGraph.readerPreferences }
 
         // Chapter visibility is the OR of two independent flags (number/title, see
         // ReaderActivity's showChapterSegment), so this row's switch reads and writes both

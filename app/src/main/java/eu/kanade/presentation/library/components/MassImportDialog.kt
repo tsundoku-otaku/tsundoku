@@ -84,14 +84,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import tachiyomi.domain.category.interactor.GetCategories
+import mihon.app.di.appGraph
 import tachiyomi.domain.category.model.Category
-import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.IOException
 
@@ -320,12 +317,12 @@ fun MassImportDialog(
     var fetchDetails by remember { mutableStateOf(true) }
     var syncChapterList by remember { mutableStateOf(false) }
 
-    val massImportNovels = remember { Injekt.get<MassImport>() }
-    val novelDownloadPreferences = remember { Injekt.get<NovelDownloadPreferences>() }
+    val massImportNovels = remember { context.appGraph.massImport }
+    val novelDownloadPreferences = remember { context.appGraph.novelDownloadPreferences }
 
     val queue by MassImportJob.sharedQueue.collectAsState()
 
-    val getCategories = remember { Injekt.get<GetCategories>() }
+    val getCategories = remember { context.appGraph.getCategories }
     val contentType = if (isNovelMode) Category.CONTENT_TYPE_NOVEL else Category.CONTENT_TYPE_MANGA
     val categories by getCategories.subscribeByContentType(contentType).collectAsState(initial = emptyList())
 

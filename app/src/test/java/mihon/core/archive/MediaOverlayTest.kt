@@ -247,7 +247,8 @@ class MediaOverlayTest {
     @Test
     fun `percent encoded manifest hrefs match the decoded spine href`() {
         val encoded = opf.replace("text/ch1.xhtml", "text/Chapter%201.xhtml")
-        val smil = """<smil><body><par><text src="../text/Chapter%201.xhtml#p"/><audio src="../a.mp3"/></par></body></smil>"""
+        val smil = """<smil><body><par><text src="../text/Chapter%201.xhtml#p"/>""" +
+            """<audio src="../a.mp3"/></par></body></smil>"""
 
         val result = overlay(encoded, smil, spineHref = "text/Chapter 1.xhtml")!!
 
@@ -274,7 +275,8 @@ class MediaOverlayTest {
     @Test
     fun `entry paths are not decoded again`() {
         val encoded = opf.replace("text/ch1.xhtml", "text/ch%2520.xhtml")
-        val smil = """<smil><body><par><text src="../text/ch%2520.xhtml#p"/><audio src="../a.mp3"/></par></body></smil>"""
+        val smil = """<smil><body><par><text src="../text/ch%2520.xhtml#p"/>""" +
+            """<audio src="../a.mp3"/></par></body></smil>"""
 
         val result = overlay(encoded, smil, spineHref = "text/ch%20.xhtml")!!
 
@@ -331,7 +333,8 @@ class MediaOverlayTest {
     @Test
     fun `percent encoded chapter paths match a file name with a space`() {
         val spaced = opf.replace("text/ch1.xhtml", "text/Chapter%201.xhtml")
-        val smil = """<smil><body><par><text src="../text/Chapter%201.xhtml#p"/><audio src="../a.mp3"/></par></body></smil>"""
+        val smil = """<smil><body><par><text src="../text/Chapter%201.xhtml#p"/>""" +
+            """<audio src="../a.mp3"/></par></body></smil>"""
 
         val result = overlay(spaced, smil, spineHref = "text/Chapter%201.xhtml")!!
 

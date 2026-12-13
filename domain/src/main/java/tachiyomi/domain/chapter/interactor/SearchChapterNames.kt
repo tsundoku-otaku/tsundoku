@@ -1,11 +1,13 @@
 package tachiyomi.domain.chapter.interactor
 
+import dev.zacsweers.metro.Inject
 import tachiyomi.domain.chapter.repository.ChapterRepository
 
 /**
  * Interactor to find manga IDs that have chapters matching a search query.
  * Used for extended library search functionality.
  */
+@Inject
 class SearchChapterNames(
     private val chapterRepository: ChapterRepository,
 ) {

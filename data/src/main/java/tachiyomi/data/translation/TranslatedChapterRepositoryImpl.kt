@@ -2,6 +2,10 @@ package tachiyomi.data.translation
 
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +35,9 @@ import java.util.concurrent.ConcurrentHashMap
  * NOTE: This implementation uses [UniFile] throughout (same as the download system)
  * to avoid converting SAF URIs to file paths, which crashes on some devices/ROMs.
  */
+@Inject
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
 class TranslatedChapterRepositoryImpl(
     private val context: Context,
     private val storageManager: StorageManager,

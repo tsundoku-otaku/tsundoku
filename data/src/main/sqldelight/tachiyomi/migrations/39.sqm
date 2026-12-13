@@ -1,0 +1,223 @@
+-- Port of mihon 16.sqm blob b488220d50
+
+-- Merge favorite, date_added and favorite_modified_at into favorite_at
+
+DROP VIEW IF EXISTS historyView;
+DROP VIEW IF EXISTS libraryView;
+DROP VIEW IF EXISTS updatesView;
+
+DROP TRIGGER IF EXISTS update_last_favorited_at_mangas;
+DROP INDEX IF EXISTS library_favorite_index;
+DROP INDEX IF EXISTS idx_mangas_library_is_novel;
+
+-- Paged library indexes, built at runtime on favorite. The app rebuilds missing ones.
+DROP INDEX IF EXISTS idx_library_page_title;
+DROP INDEX IF EXISTS idx_library_page_last_read;
+DROP INDEX IF EXISTS idx_library_page_last_update;
+DROP INDEX IF EXISTS idx_library_page_unread_asc;
+DROP INDEX IF EXISTS idx_library_page_unread_desc;
+DROP INDEX IF EXISTS idx_library_page_total;
+DROP INDEX IF EXISTS idx_library_page_latest_upload;
+DROP INDEX IF EXISTS idx_library_page_fetched_at;
+DROP INDEX IF EXISTS idx_library_page_date_added;
+
+DROP TRIGGER IF EXISTS manga_agg_chapter_insert;
+DROP TRIGGER IF EXISTS manga_agg_chapter_update;
+DROP TRIGGER IF EXISTS manga_agg_chapter_delete;
+DROP TRIGGER IF EXISTS manga_agg_history_upsert;
+DROP TRIGGER IF EXISTS manga_agg_history_update;
+
+ALTER TABLE mangas ADD COLUMN favorite_at INTEGER;
+
+-- favorite_modified_at is no fallback for a missing date_added: every manga update rewrote it
+UPDATE mangas
+SET favorite_at = coalesce(date_added, 0)
+WHERE favorite = 1;
+
+ALTER TABLE mangas DROP COLUMN favorite;
+ALTER TABLE mangas DROP COLUMN date_added;
+ALTER TABLE mangas DROP COLUMN favorite_modified_at;
+
+CREATE INDEX library_favorite_at_index ON mangas(favorite_at) WHERE favorite_at IS NOT NULL;
+CREATE INDEX idx_mangas_library_is_novel ON mangas(is_novel) WHERE favorite_at IS NOT NULL;
+
+CREATE VIEW libraryView AS
+SELECT
+    M.*,
+    coalesce(C.total, 0) AS totalCount,
+    coalesce(C.readCount, 0) AS readCount,
+    coalesce(C.latestUpload, 0) AS latestUpload,
+    coalesce(C.fetchedAt, 0) AS chapterFetchedAt,
+    coalesce(C.lastRead, 0) AS lastRead,
+    coalesce(C.bookmarkCount, 0) AS bookmarkCount,
+    coalesce(MC.categories, '0') AS categories
+FROM mangas M
+LEFT JOIN (
+    SELECT
+        chapters.manga_id,
+        count(*) AS total,
+        sum(read) AS readCount,
+        coalesce(max(chapters.date_upload), 0) AS latestUpload,
+        coalesce(max(history.last_read), 0) AS lastRead,
+        coalesce(max(chapters.date_fetch), 0) AS fetchedAt,
+        sum(chapters.bookmark) AS bookmarkCount
+    FROM chapters
+    LEFT JOIN excluded_scanlators
+    ON chapters.manga_id = excluded_scanlators.manga_id
+    AND chapters.scanlator = excluded_scanlators.scanlator
+    LEFT JOIN history
+    ON chapters._id = history.chapter_id
+    WHERE excluded_scanlators.scanlator IS NULL
+    GROUP BY chapters.manga_id
+) AS C
+ON M._id = C.manga_id
+LEFT JOIN (
+    SELECT manga_id, group_concat(category_id) AS categories
+    FROM mangas_categories
+    GROUP BY manga_id
+) AS MC
+ON MC.manga_id = M._id
+WHERE M.favorite_at IS NOT NULL;
+
+CREATE VIEW updatesView AS
+SELECT
+    mangas._id AS mangaId,
+    mangas.title AS mangaTitle,
+    chapters._id AS chapterId,
+    chapters.name AS chapterName,
+    chapters.scanlator,
+    chapters.url AS chapterUrl,
+    chapters.read,
+    chapters.bookmark,
+    chapters.last_page_read,
+    mangas.source,
+    mangas.favorite_at IS NOT NULL AS favorite,
+    mangas.thumbnail_url AS thumbnailUrl,
+    mangas.cover_last_modified AS coverLastModified,
+    chapters.date_upload AS dateUpload,
+    chapters.date_fetch AS datefetch,
+    excluded_scanlators.scanlator AS excludedScanlator
+FROM mangas JOIN chapters
+ON mangas._id = chapters.manga_id
+LEFT JOIN excluded_scanlators
+ON mangas._id = excluded_scanlators.manga_id
+AND chapters.scanlator = excluded_scanlators.scanlator
+WHERE favorite_at IS NOT NULL
+AND date_fetch > favorite_at
+ORDER BY date_fetch DESC;
+
+CREATE VIEW historyView AS
+SELECT
+    history._id AS id,
+    mangas._id AS mangaId,
+    chapters._id AS chapterId,
+    mangas.title,
+    mangas.thumbnail_url AS thumbnailUrl,
+    mangas.source,
+    mangas.favorite_at IS NOT NULL AS favorite,
+    mangas.cover_last_modified,
+    chapters.chapter_number AS chapterNumber,
+    history.last_read AS readAt,
+    history.time_read AS readDuration,
+    max_last_read.last_read AS maxReadAt,
+    max_last_read.chapter_id AS maxReadAtChapterId
+FROM mangas
+JOIN chapters
+ON mangas._id = chapters.manga_id
+JOIN history
+ON chapters._id = history.chapter_id
+JOIN (
+    SELECT chapters.manga_id,chapters._id AS chapter_id, MAX(history.last_read) AS last_read
+    FROM chapters JOIN history
+    ON chapters._id = history.chapter_id
+    GROUP BY chapters.manga_id
+) AS max_last_read
+ON chapters.manga_id = max_last_read.manga_id;
+
+CREATE TRIGGER manga_agg_chapter_insert
+AFTER INSERT ON chapters
+WHEN (SELECT favorite_at FROM mangas WHERE _id = new.manga_id) IS NOT NULL
+AND NOT EXISTS (
+    SELECT 1 FROM excluded_scanlators
+    WHERE manga_id = new.manga_id AND scanlator = new.scanlator
+)
+BEGIN
+    UPDATE mangas SET
+        total_count = total_count + 1,
+        read_count = read_count + new.read,
+        bookmark_count = bookmark_count + new.bookmark,
+        latest_upload = max(latest_upload, new.date_upload),
+        chapter_fetched_at = max(chapter_fetched_at, new.date_fetch)
+    WHERE _id = new.manga_id;
+END;
+
+CREATE TRIGGER manga_agg_chapter_update
+AFTER UPDATE OF read, bookmark ON chapters
+WHEN (SELECT favorite_at FROM mangas WHERE _id = new.manga_id) IS NOT NULL
+AND NOT EXISTS (
+    SELECT 1 FROM excluded_scanlators
+    WHERE manga_id = new.manga_id AND scanlator = new.scanlator
+)
+BEGIN
+    UPDATE mangas SET
+        read_count = read_count + (new.read - old.read),
+        bookmark_count = bookmark_count + (new.bookmark - old.bookmark)
+    WHERE _id = new.manga_id;
+END;
+
+CREATE TRIGGER manga_agg_chapter_delete
+AFTER DELETE ON chapters
+WHEN (SELECT favorite_at FROM mangas WHERE _id = old.manga_id) IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM tsundoku_aggregate_suspension WHERE manga_id = old.manga_id)
+BEGIN
+    UPDATE mangas SET
+        total_count = coalesce((
+            SELECT count(*) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0),
+        read_count = coalesce((
+            SELECT sum(read) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0),
+        bookmark_count = coalesce((
+            SELECT sum(bookmark) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0),
+        latest_upload = coalesce((
+            SELECT max(date_upload) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0),
+        chapter_fetched_at = coalesce((
+            SELECT max(date_fetch) FROM chapters
+            LEFT JOIN excluded_scanlators ON chapters.manga_id = excluded_scanlators.manga_id
+                AND chapters.scanlator = excluded_scanlators.scanlator
+            WHERE chapters.manga_id = old.manga_id AND excluded_scanlators.scanlator IS NULL
+        ), 0)
+    WHERE _id = old.manga_id;
+END;
+
+CREATE TRIGGER manga_agg_history_upsert
+AFTER INSERT ON history
+BEGIN
+    UPDATE mangas SET
+        last_read = max(last_read, ifnull(CAST(new.last_read AS INTEGER), 0))
+    WHERE _id = (SELECT manga_id FROM chapters WHERE _id = new.chapter_id)
+    AND favorite_at IS NOT NULL;
+END;
+
+CREATE TRIGGER manga_agg_history_update
+AFTER UPDATE OF last_read ON history
+BEGIN
+    UPDATE mangas SET
+        last_read = max(last_read, ifnull(CAST(new.last_read AS INTEGER), 0))
+    WHERE _id = (SELECT manga_id FROM chapters WHERE _id = new.chapter_id)
+    AND favorite_at IS NOT NULL;
+END;

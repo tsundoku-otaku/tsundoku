@@ -29,28 +29,28 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.RateLimited
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.filterUserEnabled
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.nameWithTypeTag
-import tachiyomi.domain.download.service.DownloadPreferences
+import mihon.app.di.appGraph
 import tachiyomi.domain.download.service.NovelDownloadPreferences
 import tachiyomi.domain.download.service.NovelDownloadPreferences.Companion.SourceOverride
-import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 object SettingsNovelDownloadScreen : SearchableSettings {
 
@@ -63,7 +63,8 @@ object SettingsNovelDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getAdditionalResetPreferences(): List<tachiyomi.core.common.preference.Preference<*>> {
-        val prefs = remember { Injekt.get<NovelDownloadPreferences>() }
+        val context = LocalContext.current
+        val prefs = remember { context.appGraph.novelDownloadPreferences }
         return listOf(
             prefs.requestDelay(),
             prefs.requestJitter(),
@@ -82,8 +83,9 @@ object SettingsNovelDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val novelDownloadPreferences = remember { Injekt.get<NovelDownloadPreferences>() }
-        val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
+        val context = LocalContext.current
+        val novelDownloadPreferences = remember { context.appGraph.novelDownloadPreferences }
+        val downloadPreferences = remember { context.appGraph.downloadPreferences }
 
         // Dialog state for per-extension overrides
         var showOverridesDialog by remember { mutableStateOf(false) }
@@ -138,8 +140,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     ): Preference.PreferenceGroup {
         val enabled = prefs.enableRequestThrottling().collectAsState().value
         val requestDelay = prefs.requestDelay().collectAsState().value
-        val requestJitter = prefs.requestJitter().collectAsState().value
-        val requestPermits = prefs.requestPermits().collectAsState().value
 
         val lowDelayWarning = if (requestDelay < LOW_DELAY_THRESHOLD_MS && enabled) {
             stringResource(TDMR.strings.pref_novel_low_delay_warning)
@@ -156,33 +156,29 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.pref_novel_request_throttling_summary),
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = requestPermits,
+                    preference = prefs.requestPermits(),
                     valueRange = 1..20,
                     title = stringResource(TDMR.strings.pref_novel_request_permits),
                     subtitle = stringResource(TDMR.strings.pref_novel_request_permits_summary),
-                    valueString = "$requestPermits",
-                    onValueChanged = { prefs.requestPermits().set(it) },
-                    enabled = enabled,
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = requestDelay,
+                    preference = prefs.requestDelay(),
                     valueRange = 0..120000,
                     steps = 1000,
                     title = stringResource(TDMR.strings.pref_novel_request_delay),
                     subtitle = stringResource(TDMR.strings.pref_novel_request_delay_summary) + lowDelayWarning,
-                    valueString = "${requestDelay}ms",
-                    onValueChanged = { prefs.requestDelay().set(it) },
-                    enabled = enabled,
+                    valueText = { "${it}ms" },
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = requestJitter,
+                    preference = prefs.requestJitter(),
                     valueRange = 0..10000,
                     steps = 1000,
                     title = stringResource(TDMR.strings.pref_novel_request_jitter),
                     subtitle = stringResource(TDMR.strings.pref_novel_request_jitter_summary),
-                    valueString = "0-${requestJitter}ms",
-                    onValueChanged = { prefs.requestJitter().set(it) },
-                    enabled = enabled,
+                    valueText = { "0-${it}ms" },
+                    visible = enabled,
                 ),
             ),
         )
@@ -192,19 +188,17 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     private fun getDownloadSettingsGroup(
         prefs: NovelDownloadPreferences,
     ): Preference.PreferenceGroup {
-        val downloadPreferences = Injekt.get<DownloadPreferences>()
-        val parallelDownloads = prefs.parallelNovelDownloads().collectAsState().value
-        val compressionLevel = prefs.zipCompressionLevel().collectAsState().value
+        val context = LocalContext.current
+        val downloadPreferences = remember { context.appGraph.downloadPreferences }
         val epubCompressionLevel = downloadPreferences.epubCompressionLevel.collectAsState().value
 
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_downloads),
             preferenceItems = listOf(
                 Preference.PreferenceItem.SliderPreference(
-                    value = parallelDownloads,
+                    preference = prefs.parallelNovelDownloads(),
                     valueRange = 1..50,
                     title = stringResource(TDMR.strings.pref_novel_parallel_downloads),
-                    onValueChanged = { prefs.parallelNovelDownloads().set(it) },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = prefs.resumeQueueOnNewChapters(),
@@ -212,20 +206,21 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.pref_novel_resume_queue_on_new_summary),
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = compressionLevel,
+                    preference = prefs.zipCompressionLevel(),
                     valueRange = 0..9,
                     title = stringResource(TDMR.strings.pref_novel_compression_level),
                     subtitle = stringResource(TDMR.strings.pref_novel_compression_level_summary),
-                    valueString = if (compressionLevel == 0) {
-                        stringResource(MR.strings.action_save) + " (store)"
-                    } else {
-                        stringResource(TDMR.strings.pref_novel_deflate_level, compressionLevel)
+                    valueText = {
+                        if (it == 0) {
+                            stringResource(MR.strings.action_save) + " (store)"
+                        } else {
+                            stringResource(TDMR.strings.pref_novel_deflate_level, it)
+                        }
                     },
-                    onValueChanged = { prefs.zipCompressionLevel().set(it) },
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = epubCompressionLevel + 1,
-                    valueRange = 0..10,
+                    preference = downloadPreferences.epubCompressionLevel,
+                    valueRange = -1..9,
                     title = stringResource(MR.strings.pref_epub_compression_level),
                     subtitle = when (epubCompressionLevel) {
                         -1 -> stringResource(MR.strings.pref_epub_compression_default)
@@ -235,12 +230,9 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                         in 7..9 -> stringResource(MR.strings.pref_epub_compression_high)
                         else -> stringResource(MR.strings.pref_epub_compression_level_label, epubCompressionLevel)
                     },
-                    valueString = if (epubCompressionLevel == -1) {
-                        stringResource(MR.strings.pref_epub_compression_default_label)
-                    } else {
-                        "$epubCompressionLevel"
+                    valueText = {
+                        if (it == -1) stringResource(MR.strings.pref_epub_compression_default_label) else "$it"
                     },
-                    onValueChanged = { downloadPreferences.epubCompressionLevel.set(it - 1) },
                 ),
             ),
         )
@@ -251,8 +243,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         prefs: NovelDownloadPreferences,
     ): Preference.PreferenceGroup {
         val enabled = prefs.downloadChapterImages().collectAsState().value
-        val maxSizeKb = prefs.maxImageSizeKb().collectAsState().value
-        val compressionQuality = prefs.imageCompressionQuality().collectAsState().value
 
         return Preference.PreferenceGroup(
             title = stringResource(TDMR.strings.pref_category_novel_images),
@@ -263,22 +253,20 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.pref_novel_download_images_summary),
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = maxSizeKb,
+                    preference = prefs.maxImageSizeKb(),
                     valueRange = 0..2000,
                     title = stringResource(TDMR.strings.pref_novel_max_image_size),
                     subtitle = stringResource(TDMR.strings.pref_novel_max_image_size_summary),
-                    valueString = if (maxSizeKb == 0) stringResource(TDMR.strings.no_limit) else "${maxSizeKb}KB",
-                    onValueChanged = { prefs.maxImageSizeKb().set(it) },
-                    enabled = enabled,
+                    valueText = { if (it == 0) stringResource(TDMR.strings.no_limit) else "${it}KB" },
+                    visible = enabled,
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = compressionQuality,
+                    preference = prefs.imageCompressionQuality(),
                     valueRange = 10..100,
                     title = stringResource(TDMR.strings.pref_novel_image_quality),
                     subtitle = stringResource(TDMR.strings.pref_novel_image_quality_summary),
-                    valueString = "$compressionQuality%",
-                    onValueChanged = { prefs.imageCompressionQuality().set(it) },
-                    enabled = enabled,
+                    valueText = { "$it%" },
+                    visible = enabled,
                 ),
             ),
         )
@@ -288,8 +276,6 @@ object SettingsNovelDownloadScreen : SearchableSettings {
     private fun getUpdateSettingsGroup(
         prefs: NovelDownloadPreferences,
     ): Preference.PreferenceGroup {
-        val parallelUpdates = prefs.parallelNovelUpdates().collectAsState().value
-
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_library_update),
             preferenceItems = listOf(
@@ -299,12 +285,10 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                     subtitle = stringResource(TDMR.strings.pref_novel_update_staggersummary),
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = parallelUpdates,
+                    preference = prefs.parallelNovelUpdates(),
                     valueRange = 1..15,
                     title = stringResource(TDMR.strings.pref_novel_parallel_updates),
                     subtitle = stringResource(TDMR.strings.pref_novel_parallel_updates_summary),
-                    valueString = "$parallelUpdates",
-                    onValueChanged = { prefs.parallelNovelUpdates().set(it) },
                 ),
             ),
         )
@@ -318,26 +302,17 @@ object SettingsNovelDownloadScreen : SearchableSettings {
             title = stringResource(TDMR.strings.pref_novel_mass_import_category),
             preferenceItems = listOf(
                 Preference.PreferenceItem.SliderPreference(
-                    value = prefs.parallelMassImport().collectAsState().value,
+                    preference = prefs.parallelMassImport(),
                     valueRange = 1..30,
                     title = stringResource(TDMR.strings.pref_novel_concurrent_imports),
                     subtitle = stringResource(TDMR.strings.pref_novel_concurrent_imports_summary),
-                    valueString = "${prefs.parallelMassImport().collectAsState().value}",
-                    onValueChanged = { prefs.parallelMassImport().set(it) },
                 ),
                 Preference.PreferenceItem.SliderPreference(
-                    value = prefs.skipSourceIfFailedXTimes().collectAsState().value,
+                    preference = prefs.skipSourceIfFailedXTimes(),
                     valueRange = 0..20,
                     title = stringResource(TDMR.strings.skip_source_on_consecutive_errors),
                     subtitle = stringResource(TDMR.strings.skip_source_on_consecutive_errors_description),
-                    valueString = if (prefs.skipSourceIfFailedXTimes().collectAsState().value ==
-                        0
-                    ) {
-                        "Disabled"
-                    } else {
-                        "After ${prefs.skipSourceIfFailedXTimes().collectAsState().value} errors"
-                    },
-                    onValueChanged = { prefs.skipSourceIfFailedXTimes().set(it) },
+                    valueText = { if (it == 0) "Disabled" else "After $it errors" },
                 ),
             ),
         )
@@ -382,8 +357,15 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         onAddNew: () -> Unit,
         onEdit: (SourceOverride) -> Unit,
     ) {
-        val sourceManager = remember { Injekt.get<SourceManager>() }
-        val rows = remember(prefs.sourceOverrides().collectAsState().value) {
+        val context = LocalContext.current
+        val sourceManager = remember { context.appGraph.sourceManager }
+        val sourceOverrides by prefs.sourceOverrides().collectAsState()
+        // SourceManager lookups suspend until extensions are loaded, so rows and the source
+        // names they show are resolved together off the composition.
+        val rowsState by produceState(
+            initialValue = emptyList<OverrideRow>() to emptyMap<Long, Source>(),
+            sourceOverrides,
+        ) {
             val savedOverrides = prefs.getAllSourceOverrides()
             val savedSourceIds = savedOverrides.map { it.sourceId }.toSet()
 
@@ -396,17 +378,20 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                 .filter { it.isNovelSource() && it is RateLimited && it.id !in savedSourceIds }
                 .map { source -> SourceOverride(sourceId = source.id, enabled = true) }
 
-            (
-                savedOverrides.map { OverrideRow(it, isSaved = true) } +
-                    unconfiguredRateLimited.map { OverrideRow(it, isSaved = false) }
-                )
-                .sortedWith(
-                    compareBy(String.CASE_INSENSITIVE_ORDER) { row ->
-                        sourceManager.get(row.override.sourceId)?.nameWithTypeTag()
-                            ?: "zzz_${row.override.sourceId}"
-                    },
-                )
+            val allRows = savedOverrides.map { OverrideRow(it, isSaved = true) } +
+                unconfiguredRateLimited.map { OverrideRow(it, isSaved = false) }
+            val sourcesById = allRows
+                .mapNotNull { row -> sourceManager.get(row.override.sourceId) }
+                .associateBy { it.id }
+
+            value = allRows.sortedWith(
+                compareBy(String.CASE_INSENSITIVE_ORDER) { row ->
+                    sourcesById[row.override.sourceId]?.nameWithTypeTag()
+                        ?: "zzz_${row.override.sourceId}"
+                },
+            ) to sourcesById
         }
+        val (rows, sourcesById) = rowsState
 
         AlertDialog(
             onDismissRequest = onDismissRequest,
@@ -432,7 +417,7 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                         ) {
                             items(rows, key = { it.override.sourceId }) { row ->
                                 val override = row.override
-                                val source = sourceManager.get(override.sourceId)
+                                val source = sourcesById[override.sourceId]
                                 val sourceName = source?.nameWithTypeTag() ?: "Unknown (#${override.sourceId})"
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -514,12 +499,13 @@ object SettingsNovelDownloadScreen : SearchableSettings {
         onDismissRequest: () -> Unit,
         onSaved: () -> Unit,
     ) {
-        val sourceManager = remember { Injekt.get<SourceManager>() }
-        val novelSources = remember {
+        val context = LocalContext.current
+        val sourceManager = remember { context.appGraph.sourceManager }
+        val novelSources by produceState(initialValue = emptyList<CatalogueSource>()) {
             val all = sourceManager.getAll().filterIsInstance<CatalogueSource>().filter { it.isNovelSource() }
             val enabled = all.filterUserEnabled()
             val existingSource = existing?.let { override -> all.find { it.id == override.sourceId } }
-            (if (existingSource != null && existingSource !in enabled) enabled + existingSource else enabled)
+            value = (if (existingSource != null && existingSource !in enabled) enabled + existingSource else enabled)
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.nameWithTypeTag() })
         }
 

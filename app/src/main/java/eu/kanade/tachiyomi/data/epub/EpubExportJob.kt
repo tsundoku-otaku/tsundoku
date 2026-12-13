@@ -35,16 +35,16 @@ import eu.kanade.tachiyomi.util.system.notify
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.core.archive.EpubWriter
 import mihon.core.archive.epubReader
 import mihon.core.archive.narrationAudioFileExtension
 import org.jsoup.Jsoup
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.nameWithoutExtension
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
@@ -62,8 +62,6 @@ import tachiyomi.source.local.groupChaptersByVolume
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URLDecoder
@@ -73,17 +71,17 @@ import java.util.zip.ZipOutputStream
 class EpubExportJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val sourceManager: SourceManager = Injekt.get()
-    private val mangaRepository: MangaRepository = Injekt.get()
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get()
-    private val downloadManager: DownloadManager = Injekt.get()
-    private val downloadProvider: DownloadProvider = Injekt.get()
-    private val networkHelper: NetworkHelper = Injekt.get()
-    private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get()
-    private val downloadPreferences: DownloadPreferences = Injekt.get()
-    private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get()
-    private val localNovelFileSystem: LocalNovelSourceFileSystem = Injekt.get()
-    private val readerPreferences: ReaderPreferences = Injekt.get()
+    private val sourceManager: SourceManager = context.appGraph.sourceManager
+    private val mangaRepository: MangaRepository = context.appGraph.mangaRepository
+    private val getChaptersByMangaId: GetChaptersByMangaId = context.appGraph.getChaptersByMangaId
+    private val downloadManager: DownloadManager = context.appGraph.downloadManager
+    private val downloadProvider: DownloadProvider = context.appGraph.downloadProvider
+    private val networkHelper: NetworkHelper = context.appGraph.networkHelper
+    private val translatedChapterRepository: TranslatedChapterRepository = context.appGraph.translatedChapterRepository
+    private val downloadPreferences: DownloadPreferences = context.appGraph.downloadPreferences
+    private val novelDownloadPreferences: NovelDownloadPreferences = context.appGraph.novelDownloadPreferences
+    private val localNovelFileSystem: LocalNovelSourceFileSystem = context.appGraph.localNovelSourceFileSystem
+    private val readerPreferences: ReaderPreferences = context.appGraph.readerPreferences
 
     private val notificationBuilder = context.notificationBuilder(Notifications.CHANNEL_EPUB_EXPORT) {
         setSmallIcon(android.R.drawable.ic_menu_save)
@@ -122,7 +120,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
             logcat(LogPriority.ERROR, e) { "Failed to set foreground service" }
         }
 
-        return withIOContext {
+        return withContext(Dispatchers.IO) {
             try {
                 performExport(
                     mangaIds = mangaIds,
@@ -675,12 +673,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
     }
 
     private suspend fun resolveExportSource(manga: Manga): Source? {
-        sourceManager.get(manga.source)?.let { return it }
-
-        withTimeoutOrNull(10_000) {
-            sourceManager.isInitialized.first { it }
-        }
-
+        // SourceManager.get waits for extensions to finish loading.
         sourceManager.get(manga.source)?.let { return it }
 
         if (manga.isLocalNovel()) {
@@ -1192,7 +1185,7 @@ class EpubExportJob(private val context: Context, workerParams: WorkerParameters
         return filenameBuilder.toString()
     }
 
-    private fun readOriginalImages(
+    private suspend fun readOriginalImages(
         manga: Manga,
         chapter: Chapter,
         source: eu.kanade.tachiyomi.source.Source,

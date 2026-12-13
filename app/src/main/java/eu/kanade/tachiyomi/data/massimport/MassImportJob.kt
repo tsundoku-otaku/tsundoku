@@ -30,6 +30,7 @@ import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -47,12 +48,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.domain.manga.model.toDomainManga
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.download.service.NovelDownloadPreferences
@@ -63,14 +65,13 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Clock
 
 // Back off fetches once heap usage crosses this fraction of the actual VM heap limit.
 private const val MEMORY_PRESSURE_THRESHOLD = 0.75
@@ -122,15 +123,19 @@ private const val MAX_DOMAIN_FILES = 300
 class MassImportJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val massImportInteractor: eu.kanade.domain.manga.interactor.MassImport by lazy { Injekt.get() }
-    private val sourceManager: SourceManager by lazy { Injekt.get() }
-    private val networkToLocalManga: NetworkToLocalManga by lazy { Injekt.get() }
-    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId by lazy { Injekt.get() }
-    private val novelDownloadPreferences: NovelDownloadPreferences by lazy { Injekt.get() }
-    private val mangaRepository: MangaRepository by lazy { Injekt.get() }
-    private val setMangaCategories: SetMangaCategories by lazy { Injekt.get() }
-    private val syncChaptersWithSource: SyncChaptersWithSource by lazy { Injekt.get() }
-    private val getLibraryManga: tachiyomi.domain.manga.interactor.GetLibraryManga by lazy { Injekt.get() }
+    private val massImportInteractor: eu.kanade.domain.manga.interactor.MassImport by lazy {
+        context.appGraph.massImport
+    }
+    private val sourceManager: SourceManager by lazy { context.appGraph.sourceManager }
+    private val networkToLocalManga: NetworkToLocalManga by lazy { context.appGraph.networkToLocalManga }
+    private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId by lazy { context.appGraph.getMangaByUrlAndSourceId }
+    private val novelDownloadPreferences: NovelDownloadPreferences by lazy { context.appGraph.novelDownloadPreferences }
+    private val mangaRepository: MangaRepository by lazy { context.appGraph.mangaRepository }
+    private val setMangaCategories: SetMangaCategories by lazy { context.appGraph.setMangaCategories }
+    private val syncChaptersWithSource: SyncChaptersWithSource by lazy { context.appGraph.syncChaptersWithSource }
+    private val getLibraryManga: tachiyomi.domain.manga.interactor.GetLibraryManga by lazy {
+        context.appGraph.getLibraryManga
+    }
     private var lastNotificationTime = 0L
     private var lastNotifiedProgress = -1
     private var lastNotificationStatus: String? = null
@@ -222,7 +227,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
             val fetchDetails = inputData.getBoolean(KEY_FETCH_DETAILS, true)
             val fetchChapters = inputData.getBoolean(KEY_FETCH_CHAPTERS, false)
 
-            return withIOContext {
+            return withContext(Dispatchers.IO) {
                 try {
                     // Streaming count for the progress denominator; materializing would OOM.
                     // Same tokenizer as the flow below so the denominator matches what is walked.
@@ -276,7 +281,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         val fetchChapters = inputData.getBoolean(KEY_FETCH_CHAPTERS, false)
         val batchId = inputData.getString(KEY_BATCH_ID) ?: ""
 
-        return withIOContext {
+        return withContext(Dispatchers.IO) {
             try {
                 performImport(
                     urls.asFlow(),
@@ -1004,11 +1009,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 val manga = networkToLocalManga(placeholderManga.toDomainManga(source.id, source.isNovelSource()))
                 if (addToLibrary) {
                     mangaRepository.update(
-                        MangaUpdate(
-                            id = manga.id,
-                            favorite = true,
-                            dateAdded = System.currentTimeMillis(),
-                        ),
+                        MangaUpdate(manga.id) {
+                            favoriteAt = Clock.System.now()
+                        },
                     )
                     pendingAddIds.add(manga.id)
                     if (pendingAddIds.size >= flushBatchSize) {
@@ -1020,11 +1023,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                 }
             } else if (addToLibrary && !existingManga.favorite) {
                 mangaRepository.update(
-                    MangaUpdate(
-                        id = existingManga.id,
-                        favorite = true,
-                        dateAdded = System.currentTimeMillis(),
-                    ),
+                    MangaUpdate(existingManga.id) {
+                        favoriteAt = Clock.System.now()
+                    },
                 )
                 pendingAddIds.add(existingManga.id)
                 if (pendingAddIds.size >= flushBatchSize) {
@@ -1045,11 +1046,9 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
 
         if (addToLibrary) {
             mangaRepository.update(
-                MangaUpdate(
-                    id = manga.id,
-                    favorite = true,
-                    dateAdded = System.currentTimeMillis(),
-                ),
+                MangaUpdate(manga.id) {
+                    favoriteAt = Clock.System.now()
+                },
             )
             pendingAddIds.add(manga.id)
             if (pendingAddIds.size >= flushBatchSize) {
@@ -1070,7 +1069,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
                             fetchChapters = true,
                         ).chapters
                     } ?: throw java.io.IOException("Timed out fetching chapters for $url")
-                    syncChaptersWithSource.await(sChapters, manga.copy(favorite = true), source)
+                    syncChaptersWithSource.await(sChapters, manga.copy(favoriteAt = Clock.System.now()), source)
                 } catch (e: Exception) {
                     logcat(LogPriority.WARN, e) { "Failed to sync chapters for $url" }
                 }
@@ -1211,7 +1210,7 @@ class MassImportJob(private val context: Context, workerParams: WorkerParameters
         }
     }
 
-    private fun getImportSources(): List<CatalogueSource> {
+    private suspend fun getImportSources(): List<CatalogueSource> {
         return sourceManager.getAll().filterIsInstance<CatalogueSource>()
             .filter { it is HttpSource || it is JsSource }
     }

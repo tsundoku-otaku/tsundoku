@@ -1,5 +1,6 @@
 package eu.kanade.domain.source.interactor
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.source.model.FilterPreset
 import eu.kanade.domain.source.model.FilterPresetList
 import eu.kanade.domain.source.service.SourcePreferences
@@ -23,6 +24,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import logcat.LogPriority
 import logcat.logcat
 
+@Inject
 class ManageFilterPresets(
     private val preferences: SourcePreferences,
 ) {

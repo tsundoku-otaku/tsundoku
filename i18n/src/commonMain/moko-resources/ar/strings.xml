@@ -731,20 +731,45 @@
     <string name="show_chapter_number">رقم الفصل</string>
     <string name="sort_by_source">حسب المصدر</string>
     <string name="sort_by_number">حسب رقم الفصل</string>
+    <string name="download_unread">غير مقروء</string>
+    <string name="title">العنوان</string>
+    <string name="dialog_with_checkbox_remove_description">سيؤدي هذا إلى إزالة تاريخ قراءة هذا الفصل. هل أنت متأكد؟</string>
+    <string name="dialog_with_checkbox_reset">إعادة تعيين جميع الفصول لهذا الإدخال</string>
+    <string name="picture_saved">تم حفظ الصورة</string>
+    <string name="chapter_progress">الصفحة: %1$d</string>
+    <string name="no_next_chapter">لم يتم العثور على الفصل التالي</string>
+    <string name="notification_cover_update_failed">فشل تحديث الغلاف</string>
+    <string name="file_select_cover">اختر صورة الغلاف</string>
+    <string name="information_empty_library">مكتبتك فارغة</string>
+    <string name="download_notifier_title_error">خطأ</string>
+    <string name="channel_common">عام</string>
+    <string name="track_status">الحالة</string>
+    <string name="track_type">النوع</string>
+    <string name="copy">نسخ</string>
+    <string name="transition_current">الحالي:</string>
+    <string name="channel_new_chapters">تحديثات الفصول</string>
+    <string name="information_webview_outdated">يرجى تحديث تطبيق WebView لتوافق أفضل</string>
+    <string name="notification_chapters_multiple">الفصول %1$s</string>
+    <string name="notification_chapters_single">الفصل %1$s</string>
+    <string name="recent_manga_time">الفصل %1$s - %2$s</string>
     <string name="sort_by_upload_date">حسب تاريخ الرفع</string>
     <string name="manga_download">تحميل</string>
-    <string name="download_unread">غير مقروء</string>
     <string name="download_bookmarked">موسوم</string>
     <string name="custom_cover">غلاف مخصص</string>
     <string name="manga_cover">الغلاف</string>
     <string name="cover_saved">تم حفظ الغلاف</string>
+    <string name="channel_errors">أخطاء</string>
+    <string name="set_chapter_settings_as_default">تعيين كافتراضي</string>
+    <string name="chapter_settings">إعدادات الفصل</string>
+    <string name="pref_clear_history">مسح السجل</string>
+    <string name="spen_next_page">الصفحة التالية</string>
+    <string name="spen_previous_page">الصفحة السابقة</string>
+    <string name="source_unsupported">المصدر غير مدعوم</string>
     <string name="error_saving_cover">خطأ في حفظ الغلاف</string>
     <string name="error_sharing_cover">خطأ في مشاركة الغلاف</string>
     <string name="confirm_delete_chapters">هل أنت متأكد من رغبتك في حذف الفصول المحددة؟</string>
-    <string name="chapter_settings">إعدادات الفصل</string>
     <string name="confirm_set_chapter_settings">هل أنت متأكد من رغبتك في حفظ هذه الإعدادات كافتراضية؟</string>
     <string name="also_set_chapter_settings_for_library">تطبيق أيضاً على جميع الإدخالات في مكتبتي</string>
-    <string name="set_chapter_settings_as_default">تعيين كافتراضي</string>
     <string name="no_chapters_error">لم يتم العثور على فصول</string>
     <string name="are_you_sure">هل أنت متأكد؟</string>
     <string name="exclude_scanlators">استبعاد المترجمين</string>
@@ -769,19 +794,19 @@
     <string name="on_hold_list">قائمة المعلق</string>
     <string name="unfinished_list">قائمة غير المكتمل</string>
     <string name="score">النتيجة</string>
-    <string name="title">العنوان</string>
     <string name="status">الحالة</string>
-    <string name="track_status">الحالة</string>
     <string name="track_started_reading_date">تاريخ البدء</string>
     <string name="track_finished_reading_date">تاريخ الانتهاء</string>
     <string name="tracked_privately">متابعة خاصة</string>
     <string name="action_toggle_private_on">متابعة خاصة</string>
     <string name="action_toggle_private_off">متابعة عامة</string>
-    <string name="track_type">النوع</string>
     <string name="myanimelist_relogin">يرجى تسجيل الدخول إلى MAL مرة أخرى</string>
-    <string name="source_unsupported">المصدر غير مدعوم</string>
     <string name="error_no_match">لم يتم العثور على تطابق</string>
     <string name="track_error">خطأ %1$s: %2$s</string>
+    <string name="getting_started_guide">دليل البدء</string>
+    <string name="learn_more">اضغط لمعرفة المزيد</string>
+    <string name="not_installed">غير مثبت</string>
+    <string name="updates_last_update_info">آخر تحديث للمكتبة: %s</string>
     <string name="track_remove_date_conf_title">إزالة التاريخ؟</string>
     <string name="track_remove_start_date_conf_text">سيؤدي هذا إلى إزالة تاريخ البدء المحدد سابقاً من %s</string>
     <string name="track_remove_finish_date_conf_text">سيؤدي هذا إلى إزالة تاريخ الانتهاء المحدد سابقاً من %s</string>
@@ -792,24 +817,18 @@
     <string name="error_category_exists">يوجد بالفعل تصنيف بهذا الاسم!</string>
     <string name="snack_categories_deleted">تم حذف التصنيفات</string>
 
-    <string name="dialog_with_checkbox_remove_description">سيؤدي هذا إلى إزالة تاريخ قراءة هذا الفصل. هل أنت متأكد؟</string>
-    <string name="dialog_with_checkbox_reset">إعادة تعيين جميع الفصول لهذا الإدخال</string>
 
-    <string name="picture_saved">تم حفظ الصورة</string>
     <string name="error_saving_picture">خطأ في حفظ الصورة</string>
 
     <string name="custom_filter">فلتر مخصص</string>
     <string name="set_as_cover">تعيين كغلاف</string>
     <string name="cover_updated">تم تحديث الغلاف</string>
     <string name="share_page_info">%1$s: %2$s، الصفحة %3$d</string>
-    <string name="chapter_progress">الصفحة: %1$d</string>
-    <string name="no_next_chapter">لم يتم العثور على الفصل التالي</string>
     <string name="decode_image_error">تعذر تحميل الصورة</string>
     <string name="confirm_set_image_as_cover">استخدام هذه الصورة كفن الغلاف؟</string>
     <string name="pref_category_for_this_series">لهذه السلسلة</string>
     <string name="viewer">نمط القراءة</string>
     <string name="transition_finished">منتهي:</string>
-    <string name="transition_current">الحالي:</string>
     <string name="transition_next">التالي:</string>
     <string name="transition_previous">السابق:</string>
     <string name="transition_no_next">لا يوجد فصل تالٍ</string>
@@ -822,7 +841,6 @@
     <string name="updating_library">جاري تحديث المكتبة</string>
     <string name="update_already_running">هناك تحديث قيد التشغيل بالفعل</string>
     <string name="cant_open_last_read_chapter">تعذر فتح آخر فصل مقروء</string>
-    <string name="updates_last_update_info">آخر تحديث للمكتبة: %s</string>
     <string name="updates_last_update_info_just_now">الآن</string>
     <string name="relative_time_span_never">أبداً</string>
     <string name="action_view_upcoming">عرض التحديثات القادمة</string>
@@ -832,8 +850,6 @@
     <string name="upcoming_calendar_next">الشهر القادم</string>
     <string name="upcoming_calendar_prev">الشهر السابق</string>
 
-    <string name="recent_manga_time">الفصل %1$s - %2$s</string>
-    <string name="pref_clear_history">مسح السجل</string>
     <string name="clear_history_completed">تم حذف السجل</string>
     <string name="clear_history_confirmation">هل أنت متأكد؟ سيتم فقدان جميع السجلات.</string>
 
@@ -850,9 +866,7 @@
     <string name="quick_migrate_confirm_message">تحديث المصدر إلى \"%1$s\" لـ %2$d إدخالاً؟</string>
     <string name="quick_migrate_skip_message">سيتم تخطي %1$d إدخالاً (موجود بالفعل في الهدف)</string>
     <string name="quick_migrate_complete">تم الترحيل السريع لـ %1$d إدخالاً</string>
-    <string name="copy">نسخ</string>
     <string name="empty_screen">حسناً، هذا محرج</string>
-    <string name="not_installed">غير مثبت</string>
 
     <string name="duplicate_find_duplicates">البحث عن مكررات</string>
     <string name="duplicate_n_selected">%d محدد</string>
@@ -876,7 +890,6 @@
     <string name="duplicate_invert_selection">عكس التحديد</string>
     <string name="duplicate_match_exact">مطابق</string>
     <string name="duplicate_match_contains">يحتوي</string>
-    <string name="duplicate_match_url">نفس الرابط</string>
     <string name="action_clear_category">مسح التصنيف…</string>
     <string name="duplicate_listing_mode">عرض الكل</string>
     <string name="duplicate_listing_truncated">عرض %1$d من أصل %2$d نتيجة مطابقة. ضيّق باستخدام تصفيات التصنيف، أو استخدم \"تحديد الكل\" للتعامل مع كل %2$d.</string>
@@ -959,11 +972,7 @@
     <string name="notification_updating_progress">جاري تحديث المكتبة… (%s)</string>
     <string name="notification_size_warning">تضر التحديثات الكبيرة بالمصادر وقد تؤدي إلى تحديثات أبطأ واستهلاك متزايد للبطارية. اضغط لمعرفة المزيد.</string>
     <string name="notification_new_chapters">تم العثور على فصول جديدة</string>
-    <string name="notification_chapters_single">الفصل %1$s</string>
     <string name="notification_chapters_single_and_more">الفصل %1$s و %2$d آخرين</string>
-    <string name="notification_chapters_multiple">الفصول %1$s</string>
-    <string name="learn_more">اضغط لمعرفة المزيد</string>
-    <string name="notification_cover_update_failed">فشل تحديث الغلاف</string>
     <string name="notification_first_add_to_library">يرجى إضافة الإدخال إلى مكتبتك قبل القيام بذلك</string>
     <string name="library_errors_help">لمساعدة حول كيفية إصلاح أخطاء تحديث المكتبة، راجع %1$s</string>
     <string name="skipped_reason_completed">تم التخطي لأن السلسلة مكتملة</string>
@@ -972,7 +981,6 @@
     <string name="skipped_reason_not_always_update">تم التخطي لأن السلسلة لا تتطلب تحديثات</string>
     <string name="skipped_reason_not_in_release_period">تم التخطي لأنه لم يكن متوقع إصدار اليوم</string>
 
-    <string name="file_select_cover">اختر صورة الغلاف</string>
     <string name="file_select_backup">اختر ملف النسخ الاحتياطي</string>
     <string name="file_picker_error">لم يتم العثور على تطبيق اختيار ملفات</string>
     <string name="file_picker_uri_permission_unsupported">فشل الحصول على وصول دائم للمجلد. قد يتصرف التطبيق بشكل غير متوقع.</string>
@@ -983,29 +991,22 @@
     <string name="update_check_eol">إصدار Android هذا لم يعد مدعوماً</string>
     <string name="update_check_no_new_updates">لا توجد تحديثات جديدة متاحة</string>
 
-    <string name="update_check_notification_download_in_progress">جاري التحميل…</string>
-    <string name="update_check_notification_download_complete">اضغط لتثبيت التحديث</string>
-    <string name="update_check_notification_download_error">خطأ في التحميل</string>
     <string name="update_check_notification_update_available">يتوفر إصدار جديد!</string>
 
     <string name="information_no_downloads">لا توجد تحميلات</string>
     <string name="information_no_recent">لا توجد تحديثات حديثة</string>
     <string name="information_no_recent_manga">لم تقرأ شيئاً مؤخراً</string>
-    <string name="information_empty_library">مكتبتك فارغة</string>
     <string name="information_no_manga_category">التصنيف فارغ</string>
     <string name="information_no_entries_found">لم يتم العثور على إدخالات في هذا التصنيف</string>
-    <string name="getting_started_guide">دليل البدء</string>
     <string name="information_empty_category">ليس لديك تصنيفات. اضغط على زر الإضافة لإنشاء واحد لتنظيم مكتبتك.</string>
     <string name="information_empty_category_dialog">ليس لديك أي تصنيفات بعد.</string>
     <string name="information_cloudflare_bypass_failure">فشل تجاوز Cloudflare</string>
     <string name="information_cloudflare_help">اضغط هنا للحصول على مساعدة بشأن Cloudflare</string>
     <string name="information_required_plain">*مطلوب</string>
     <string name="information_webview_required">WebView مطلوب لتشغيل التطبيق</string>
-    <string name="information_webview_outdated">يرجى تحديث تطبيق WebView لتوافق أفضل</string>
     <string name="chapter_settings_updated">تم تحديث إعدادات الفصل الافتراضية</string>
 
     <string name="download_notifier_downloader_title">المحمل</string>
-    <string name="download_notifier_title_error">خطأ</string>
     <string name="download_notifier_unknown_error">تعذر تحميل الفصل بسبب خطأ غير متوقع</string>
     <string name="download_notifier_text_only_wifi">لا يوجد اتصال Wi-Fi متاح</string>
     <string name="download_notifier_no_network">لا يوجد اتصال شبكة متاح</string>
@@ -1014,16 +1015,10 @@
     <string name="download_notifier_split_page_path_not_found">تعذر العثور على مسار ملف الصفحة %d</string>
     <string name="download_notifier_cache_renewal">جاري فحص التحميلات</string>
 
-    <string name="channel_common">عام</string>
     <string name="channel_progress">تقدم</string>
     <string name="channel_complete">مكتمل</string>
-    <string name="channel_errors">أخطاء</string>
-    <string name="channel_new_chapters">تحديثات الفصول</string>
-    <string name="channel_app_updates">تحديثات التطبيق</string>
     <string name="channel_ext_updates">تحديثات الإضافات</string>
 
-    <string name="spen_previous_page">الصفحة السابقة</string>
-    <string name="spen_next_page">الصفحة التالية</string>
 
     <string name="appwidget_updates_description">عرض إدخالات مكتبتك التي تم تحديثها مؤخراً</string>
     <string name="appwidget_unavailable_locked">الأداة غير متاحة عند تمكين قفل التطبيق</string>
@@ -1195,4 +1190,29 @@
     <string name="donationCampaign.paragraph3">بغض النظر، سيستمر Mihon في الصيانة من قبلي ومن قبل المتطوعين، وسيبقى مفتوح المصدر.</string>
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">تجاهل</string>
+    <string name="time_24_hours">24‐ساعة</string>
+    <string name="time_12_hours">12‐ساعة</string>
+    <string name="pref_category_extensions">إضافات</string>
+    <string name="pref_allowed_content_warnings">تحذيرات المحتوى المسموح بها</string>
+    <string name="pref_apply_content_warnings_to_installed">يُطبَّق أيضاً على الإضافات المُثبَّتة</string>
+    <string name="pref_apply_content_warnings_to_installed_summary">عند إيقاف التشغيل، تستمر الإضافات التي قمت بتثبيتها مسبقاً في التحميل والتحديث، بغض النظر عن التحذير المتعلق بها.</string>
+    <string name="content_warnings_info">تظل الإضافات المُثبَّتة التي لم يتم تحميلها مدرجةً دون الإشارة إلى مصادرها، بينما تظل الإضافات التي لم تُثبِّتها مخفية. ومع ذلك، لا يمنع هذا ظهور محتوى مخصص للبالغين (18+) داخل التطبيق، سواء كان ذلك عبر إضافات غير رسمية أو إضافات قد تكون صُنِّفت بشكل خاطئ.</string>
+    <string name="pref_enable_chapter_name_hash">تفعيل لاحقة التجزئة لاسم الفصل</string>
+    <string name="pref_enable_chapter_name_hash_details">يضمن إضافة لاحقة \"هاش\" (hash) فريدة إلى أسماء الفصول لتجنب تعارض الأسماء. وفي حال تعطيل هذه الميزة، لن يكون بالإمكان تنزيل الفصول التي تحمل أسماءً متطابقة.</string>
+    <string name="ext_filtered">مصفى</string>
+    <string name="ext_not_loaded">لم يتم التحميل</string>
+    <string name="ext_not_loaded_dialog">تعذّر التحميل</string>
+    <string name="ext_not_loaded_details">لماذا لم يتم تحميله</string>
+    <string name="ext_copy_stacktrace">نسخ تتبع المكدس</string>
+    <string name="ext_filtered_message">تحذير المحتوى الخاص بهذه الإضافة ليس تحذيراً اخترت تحميله، لذا فإن مصادره غير متاحة.</string>
+    <string name="ext_unsigned_message">هذه الإضافة غير مُوقَّعة، لذا لا يوجد توقيع يمكن التحقق منها من خلاله.</string>
+    <string name="ext_unsupported_message">تم إنشاء هذه الإضافة لإصدار من مكتبة الإضافات لا يمكن لإصدار التطبيق هذا تحميله. قد يساعد تحديث التطبيق أو الإضافة في حل هذه المشكلة.</string>
+    <string name="ext_malformed_message">يفتقر هذه الإضافة إلى معلومات يحتاجها التطبيق لتحميله.</string>
+    <string name="ext_load_failed_message">تسببت هذه الإضافة في حدوث خطأ أثناء التحميل، لذا فإن أياً من مصادرها غير متاح.</string>
+    <string name="ext_info_warning">تحذير</string>
+    <string name="ext_content_warning_safe">آمن</string>
+    <string name="ext_content_warning_mixed">مختلط</string>
+    <string name="ext_content_warning_nsfw">18+</string>
+    <string name="ext_content_warning_mixed_description">قد تحتوي المصادر الواردة من هذه الإضافة على محتوى آمن وآخر مخصص للبالغين (18+).</string>
+    <string name="ext_content_warning_nsfw_description">تركز المصادر الواردة من هذه الإضافة بشكل أساسي على المحتوى الموجه لمن هم في سن 18 عاماً فما فوق.</string>
 </resources>

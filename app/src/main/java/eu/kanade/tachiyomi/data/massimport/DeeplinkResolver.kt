@@ -4,10 +4,10 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.net.toUri
-import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.withTimeoutOrNull
+import mihon.app.di.appGraph
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
@@ -18,14 +18,13 @@ import java.util.concurrent.ConcurrentHashMap
  * pure manifest pattern match, no network request.
  */
 interface DeeplinkResolver {
-    fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean
+    suspend fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean
 }
 
-
 class PackageManagerDeeplinkResolver(
-
-    private val lookupPkgName: (sourceId: Long) -> String? = { sourceId ->
-        Injekt.get<ExtensionManager>().getExtensionPackage(sourceId)
+    // Suspend: ExtensionManager.getExtensionPackage waits for extensions to finish loading.
+    private val lookupPkgName: suspend (sourceId: Long) -> String? = { sourceId ->
+        Injekt.get<Application>().appGraph.extensionManager.getExtensionPackage(sourceId)
     },
     // Since Android 12 an implicit web intent only resolves to verified or user-approved apps, so
     // extensions are only found when the query is scoped to their package.
@@ -43,7 +42,7 @@ class PackageManagerDeeplinkResolver(
 
     private val deeplinkCache = ConcurrentHashMap<Pair<String, String>, Boolean>()
 
-    override fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean {
+    override suspend fun isDeeplinkUrl(source: CatalogueSource, url: String): Boolean {
         val pkgName = pkgNameCache.getOrPut(source.id) { lookupPkgName(source.id) ?: NO_PACKAGE }
         if (pkgName == NO_PACKAGE) return false
 

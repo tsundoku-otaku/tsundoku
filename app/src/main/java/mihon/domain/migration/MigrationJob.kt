@@ -25,14 +25,13 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -47,8 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class MigrationJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
-    private val getManga: GetManga by lazy { Injekt.get() }
-    private val migrateManga: MigrateMangaUseCase by lazy { Injekt.get() }
+    private val getManga: GetManga by lazy { context.applicationContext.appGraph.getManga }
+    private val migrateManga: MigrateMangaUseCase by lazy { context.applicationContext.appGraph.migrateMangaUseCase }
 
     private val notificationBuilder = context.notificationBuilder(Notifications.CHANNEL_MIGRATION) {
         setSmallIcon(android.R.drawable.stat_notify_sync)
@@ -85,7 +84,8 @@ class MigrationJob(private val context: Context, workerParams: WorkerParameters)
 
         val total = currentIds.size
         val completed = AtomicInteger(0)
-        val progressNotifier = MigrationProgressNotifier(context, Notifications.ID_MIGRATION_PROGRESS, notificationBuilder)
+        val progressNotifier =
+            MigrationProgressNotifier(context, Notifications.ID_MIGRATION_PROGRESS, notificationBuilder)
         // Serializes increment+publish together so concurrent workers can't publish progress
         // out of order (the increment alone is atomic, but publishing it isn't tied to that
         // order without a lock spanning both).
@@ -253,7 +253,7 @@ class MigrationJob(private val context: Context, workerParams: WorkerParameters)
             clearActiveIds(context)
         }
 
-        fun isRunning(context: Context): Boolean {
+        suspend fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG, includeEnqueued = true)
         }
 
@@ -261,7 +261,7 @@ class MigrationJob(private val context: Context, workerParams: WorkerParameters)
         // screen reattaching in init() still needs to know whether that running job is *its*
         // batch or an unrelated one left over from a different manga selection - otherwise it
         // would skip its own search phase and report false success once the unrelated job ends.
-        fun isRunningFor(context: Context, mangaIds: Collection<Long>): Boolean {
+        suspend fun isRunningFor(context: Context, mangaIds: Collection<Long>): Boolean {
             if (!isRunning(context)) return false
             val active = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getStringSet(KEY_ACTIVE_CURRENT_IDS, null)

@@ -14,12 +14,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 class NovelConfig(
     scope: CoroutineScope,
-    private val readerPreferences: ReaderPreferences = Injekt.get(),
+    private val readerPreferences: ReaderPreferences,
 ) : ViewerConfig(readerPreferences, scope) {
 
     // suppress tap-zone preview on initial flow emit during construction

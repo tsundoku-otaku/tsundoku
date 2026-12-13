@@ -37,19 +37,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.jsplugin.model.JsPluginRepository
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import mihon.icons.simpleicons.Discord
+import mihon.icons.simpleicons.SimpleIcons
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.icons.CustomIcons
-import tachiyomi.presentation.core.icons.Discord
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
 
@@ -60,7 +60,7 @@ class NovelExtensionReposScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = viewModel<NovelExtensionReposViewModel>()
+        val screenModel = metroViewModel<NovelExtensionReposViewModel>()
         val state by screenModel.state.collectAsState()
 
         LaunchedEffect(url) {
@@ -423,7 +423,7 @@ private fun KotlinRepoListItem(
                     context.startActivity(intent)
                 }) {
                     Icon(
-                        imageVector = CustomIcons.Discord,
+                        imageVector = SimpleIcons.Discord,
                         contentDescription = null,
                     )
                 }

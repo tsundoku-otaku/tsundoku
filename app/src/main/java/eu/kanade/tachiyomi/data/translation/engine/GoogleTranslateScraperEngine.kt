@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.translation.engine
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.translation.TranslationHtmlUtils
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -15,9 +16,11 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.domain.translation.model.TranslationEngine
 import tachiyomi.domain.translation.model.TranslationResult
-import uy.kohesive.injekt.injectLazy
 
-class GoogleTranslateScraperEngine : TranslationEngine {
+@Inject
+class GoogleTranslateScraperEngine(
+    private val network: NetworkHelper,
+) : TranslationEngine {
     override val id = 999L // Custom ID for scraper
     override val name = "Google Translate (Scraper)"
     override val requiresApiKey = false
@@ -132,7 +135,6 @@ class GoogleTranslateScraperEngine : TranslationEngine {
         "zu" to "Zulu",
     )
 
-    private val network: NetworkHelper by injectLazy()
     private val client = network.client.rateLimitExempt()
     private val json = Json { ignoreUnknownKeys = true }
 

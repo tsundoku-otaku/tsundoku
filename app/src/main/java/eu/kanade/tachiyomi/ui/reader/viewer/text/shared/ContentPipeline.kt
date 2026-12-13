@@ -37,7 +37,8 @@ class ContentPipeline(private val preferences: ReaderPreferences) {
         if (config.forceLowercase) content = content.lowercase()
 
         if (preferences.novelAutoSplitText.get()) {
-            content = TextSplitter.splitText(content, preferences.novelAutoSplitWordCount.get(), isHtml = !plainTextMode)
+            content =
+                TextSplitter.splitText(content, preferences.novelAutoSplitWordCount.get(), isHtml = !plainTextMode)
         }
 
         return PreTranslated(content, plainTextMode)

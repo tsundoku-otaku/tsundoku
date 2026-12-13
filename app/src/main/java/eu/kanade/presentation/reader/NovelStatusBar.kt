@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -51,8 +51,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.presentation.util.rememberIs24HourSystem
 import kotlinx.coroutines.delay
-import java.util.Date
+import mihon.app.di.appGraph
+import tachiyomi.presentation.core.util.collectAsState
+import java.time.LocalTime
 
 /**
  * Rough upper-bound guess for the bar's rendered height (sized to the larger "medium"
@@ -114,15 +118,22 @@ fun NovelStatusBar(
 
     val context = LocalContext.current
 
-    // Clock — aligned to the minute boundary so it never lags; follows the system 12/24h setting
-    var timeText by remember { mutableStateOf(currentTime(context)) }
-    LaunchedEffect(Unit) {
+    val locale = LocalLocale.current
+    val is24HourSystem = rememberIs24HourSystem()
+    val timeFormat by remember { context.appGraph.uiPreferences.timeFormat }.collectAsState()
+    val timeFormatter = remember(timeFormat, locale, is24HourSystem) {
+        UiPreferences.timeFormat(timeFormat, locale.platformLocale, is24HourSystem)
+    }
+
+    // Clock — aligned to the minute boundary so it never lags
+    var timeText by remember(timeFormatter) { mutableStateOf(LocalTime.now().format(timeFormatter)) }
+    LaunchedEffect(timeFormatter) {
         val msUntilNextMinute = 60_000L - (System.currentTimeMillis() % 60_000L)
         delay(msUntilNextMinute)
-        timeText = currentTime(context)
+        timeText = LocalTime.now().format(timeFormatter)
         while (true) {
             delay(60_000L)
-            timeText = currentTime(context)
+            timeText = LocalTime.now().format(timeFormatter)
         }
     }
 
@@ -240,6 +251,3 @@ private fun batteryIcon(percent: Int, charging: Boolean): ImageVector = when {
     percent <= 85 -> Icons.Outlined.Battery5Bar
     else -> Icons.Outlined.Battery6Bar
 }
-
-private fun currentTime(context: Context): String =
-    DateFormat.getTimeFormat(context).format(Date())

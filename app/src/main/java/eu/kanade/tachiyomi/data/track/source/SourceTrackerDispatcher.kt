@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.data.track.source
 
 import android.app.Application
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.domain.track.service.TrackPreferences
@@ -16,8 +19,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
@@ -37,6 +40,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - Min-chapters preference gates chapter callbacks, as for first-party trackers.
  * - Failures are logged + toasted.
  */
+@Inject
+@SingleIn(AppScope::class)
 class SourceTrackerDispatcher(
     private val sourceManager: SourceManager,
     private val getChaptersByMangaId: GetChaptersByMangaId,
@@ -64,10 +69,8 @@ class SourceTrackerDispatcher(
 
     private fun enqueueChapterEvent(manga: Manga, chapters: List<Chapter>, read: Boolean) {
         if (chapters.isEmpty()) return
-        val source = sourceManager.get(manga.source)
-        if (source == null || !source.isSourceTracker()) return
-        if (!source.sourceTrackerBoolean("supportsChapterTracking", default = true)) return
 
+        // SourceManager.get is suspend now, so the source-tracker gate runs inside the debounced job.
         val mangaId = manga.id
         pendingChapterArgs.compute(mangaId) { _, existing ->
             if (existing == null || existing.read != read) {
@@ -86,6 +89,9 @@ class SourceTrackerDispatcher(
             delay(DEBOUNCE_MS)
             val args = pendingChapterArgs.remove(mangaId) ?: return@launch
             pendingChapterJobs.remove(mangaId)
+            val source = sourceManager.get(args.manga.source)
+            if (source == null || !source.isSourceTracker()) return@launch
+            if (!source.sourceTrackerBoolean("supportsChapterTracking", default = true)) return@launch
             runChapterEvent(source, args)
         }
     }
@@ -121,10 +127,10 @@ class SourceTrackerDispatcher(
     }
 
     private fun fireFavoriteEvent(manga: Manga, favorite: Boolean) {
-        val source = sourceManager.get(manga.source)
-        if (source == null || !source.isSourceTracker()) return
-        if (!source.sourceTrackerBoolean("supportsFavoritesTracking", default = false)) return
         scope.launch {
+            val source = sourceManager.get(manga.source)
+            if (source == null || !source.isSourceTracker()) return@launch
+            if (!source.sourceTrackerBoolean("supportsFavoritesTracking", default = false)) return@launch
             try {
                 val sourceManga = manga.toSManga()
                 val categories = loadCategoryNames(manga.id)
@@ -162,7 +168,7 @@ class SourceTrackerDispatcher(
     private suspend fun reportFailure(source: Source, e: Throwable) {
         logcat(LogPriority.ERROR, e) { "SourceTrackerDispatcher: callback failed for ${source::class.java.name}" }
         runCatching {
-            withUIContext {
+            withContext(Dispatchers.Main) {
                 val app = Injekt.get<Application>()
                 app.toast("${source.name} tracker failed: ${e.message ?: e::class.simpleName}")
             }

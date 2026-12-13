@@ -1,8 +1,9 @@
 package tachiyomi.source.local
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import tachiyomi.core.common.util.lang.withNonCancellableContext
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -113,7 +114,7 @@ suspend fun <T> deleteLocalNovelEntries(
     items.forEach { item ->
         currentCoroutineContext().ensureActive()
         // Not cancellable, so that a deleted entry is never left without its cleanup.
-        val success = withNonCancellableContext {
+        val success = withContext(NonCancellable) {
             val removed = try {
                 delete(item)
             } catch (e: CancellationException) {

@@ -1,5 +1,8 @@
 package eu.kanade.domain.manga.interactor
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.massimport.DeeplinkResolver
 import eu.kanade.tachiyomi.data.massimport.PackageManagerDeeplinkResolver
@@ -17,8 +20,6 @@ import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
@@ -27,19 +28,37 @@ import java.util.concurrent.ConcurrentHashMap
  * resolution. The actual batched import is executed by
  * [eu.kanade.tachiyomi.data.massimport.MassImportJob].
  */
+@SingleIn(AppScope::class)
 class MassImport(
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
-    private val deeplinkResolverFactory: () -> DeeplinkResolver = { PackageManagerDeeplinkResolver() },
-    private val uninstalledSourceBaseUrls: () -> Map<Long, String> = {
-        Injekt.get<ExtensionManager>().availableExtensionsFlow.value
-            .flatMap { it.sources }
-            .associate { it.id to it.baseUrl } +
-            Injekt.get<JsPluginManager>().availablePlugins.value.associate { it.sourceId() to it.site }
-    },
+    private val sourceManager: SourceManager,
+    private val networkToLocalManga: NetworkToLocalManga,
+    private val mangaRepository: MangaRepository,
+    private val sourcePreferences: SourcePreferences,
+    private val deeplinkResolverFactory: () -> DeeplinkResolver,
+    private val uninstalledSourceBaseUrls: () -> Map<Long, String>,
 ) {
+    @Inject
+    constructor(
+        sourceManager: SourceManager,
+        networkToLocalManga: NetworkToLocalManga,
+        mangaRepository: MangaRepository,
+        sourcePreferences: SourcePreferences,
+        extensionManager: Lazy<ExtensionManager>,
+        jsPluginManager: Lazy<JsPluginManager>,
+    ) : this(
+        sourceManager = sourceManager,
+        networkToLocalManga = networkToLocalManga,
+        mangaRepository = mangaRepository,
+        sourcePreferences = sourcePreferences,
+        deeplinkResolverFactory = { PackageManagerDeeplinkResolver() },
+        uninstalledSourceBaseUrls = {
+            extensionManager.value.availableExtensionsFlow.value
+                .flatMap { it.sources }
+                .associate { it.id to it.baseUrl } +
+                jsPluginManager.value.availablePlugins.value.associate { it.sourceId() to it.site }
+        },
+    )
+
     private val missingSourceHostLogCache = ConcurrentHashMap<String, Boolean>()
 
     companion object {
@@ -126,10 +145,10 @@ class MassImport(
         private fun isBreak(c: Char): Boolean =
             Character.isWhitespace(c) ||
                 Character.isSpaceChar(c) ||
-                c in '​'..'‍' ||
-                c == '⁠' ||
-                c == '﻿' ||
-                c == '᠎' ||
+                c in '\u200B'..'\u200D' ||
+                c == '\u2060' ||
+                c == '\uFEFF' ||
+                c == '\u180E' ||
                 c in UNICODE_TERMINATORS
 
         private fun scan(rawLine: String, keepFields: Boolean): List<String> {
@@ -348,7 +367,7 @@ class MassImport(
         return networkToLocalManga(sManga.toDomainManga(source.id, source.isNovelSource()))
     }
 
-    fun favoriteMatcher(favorites: Map<Long, List<Pair<Long, String>>>): (String) -> List<Long> {
+    suspend fun favoriteMatcher(favorites: Map<Long, List<Pair<Long, String>>>): (String) -> List<Long> {
         val all = getAllSources()
         val byHost = HashMap<String, MutableList<Int>>()
         val byHostSuffix = HashMap<String, MutableList<Int>>()
@@ -374,7 +393,9 @@ class MassImport(
                 val path = extractPathFromUrl(url, getSourceBaseUrl(source), source)
                 val rawQuery = runCatching { URI(url).rawQuery }.getOrNull()
                 val key = if (rawQuery.isNullOrEmpty()) path else path.substringBefore('?') + "?" + rawQuery
-                candidates.filter { (_, stored) -> storedUrlMatches(key, stored, absoluteRequest = true) }.map { it.first }
+                candidates.filter { (_, stored) ->
+                    storedUrlMatches(key, stored, absoluteRequest = true)
+                }.map { it.first }
             }
             val uninstalled = uninstalledByHost[urlHost]?.let { candidates ->
                 candidates.filter { (_, stored) -> storedUrlMatches(url, stored) }.map { it.first }
@@ -383,7 +404,7 @@ class MassImport(
         }
     }
 
-    private fun uninstalledFavoritesByHost(
+    private suspend fun uninstalledFavoritesByHost(
         favorites: Map<Long, List<Pair<Long, String>>>,
     ): Map<String, List<Pair<Long, String>>> {
         val uninstalled = favorites.filterKeys { sourceManager.get(it) == null }
@@ -407,7 +428,7 @@ class MassImport(
         URI(if (rawBase.startsWith("http")) rawBase else "https://$rawBase").host?.lowercase()?.removePrefix("www.")
     }.getOrNull()
 
-    private fun getAllSources(): List<CatalogueSource> {
+    private suspend fun getAllSources(): List<CatalogueSource> {
         return sourceManager.getAll().filterIsInstance<CatalogueSource>().filter { it is HttpSource || it is JsSource }
     }
 
@@ -417,7 +438,7 @@ class MassImport(
     // startsWith broke on www./mirror-subdomain differences.
     fun findMatchingSource(
         url: String,
-        sources: List<CatalogueSource> = getAllSources(),
+        sources: List<CatalogueSource>,
         preferredSourceId: Long? = null,
     ): CatalogueSource? {
         val matchingSources = findMatchingSources(url, sources)
@@ -453,7 +474,7 @@ class MassImport(
         null
     }
 
-    fun findMatchingSources(url: String, sources: List<CatalogueSource> = getAllSources()): List<CatalogueSource> {
+    fun findMatchingSources(url: String, sources: List<CatalogueSource>): List<CatalogueSource> {
         val urlHost = hostOf(url)
         return sources.filter { source ->
             try {
