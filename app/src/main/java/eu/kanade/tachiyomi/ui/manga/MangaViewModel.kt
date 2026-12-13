@@ -530,7 +530,7 @@ class MangaViewModel(
                 }
 
                 // Finally match with enhanced tracking when available
-                addTracks.bindEnhancedTrackers(manga, state.source)
+                appScope.launch(Dispatchers.IO) { addTracks.bindEnhancedTrackers(manga, state.source) }
             }
         }
     }
@@ -664,9 +664,9 @@ class MangaViewModel(
     /**
      * Deletes all the downloads for the manga.
      */
-    private suspend fun deleteDownloads() {
+    private fun deleteDownloads() {
         val state = successState ?: return
-        downloadManager.deleteManga(state.manga, state.source)
+        appScope.launch { downloadManager.deleteManga(state.manga, state.source) }
     }
 
     private suspend fun deleteLocalNovelFiles() {
@@ -1082,25 +1082,28 @@ class MangaViewModel(
         toggleAllSelection(false)
         if (chapters.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            setReadStatus.await(
-                read = read,
-                chapters = chapters.toTypedArray(),
-            )
-
-            val changedIds = chapters.map { it.id }.toSet()
-            val chapterItems = successState?.chapters
-            if (chapterItems != null) {
-                val newReadCount = chapterItems.count { item ->
-                    if (item.chapter.id in changedIds) read else item.chapter.read
-                }.toLong()
-                val newBookmarkCount = chapterItems.count { item -> item.chapter.bookmark }.toLong()
-                getLibraryManga.applyChapterUpdates(
-                    mangaId,
-                    readCount = newReadCount,
-                    bookmarkCount = newBookmarkCount,
-                    lastRead = if (read) Clock.System.now() else null,
+            // The read state is written even if the screen closes, the tracking prompt isn't
+            appScope.launch(Dispatchers.IO) {
+                setReadStatus.await(
+                    read = read,
+                    chapters = chapters.toTypedArray(),
                 )
-            }
+
+                val changedIds = chapters.map { it.id }.toSet()
+                val chapterItems = successState?.chapters
+                if (chapterItems != null) {
+                    val newReadCount = chapterItems.count { item ->
+                        if (item.chapter.id in changedIds) read else item.chapter.read
+                    }.toLong()
+                    val newBookmarkCount = chapterItems.count { item -> item.chapter.bookmark }.toLong()
+                    getLibraryManga.applyChapterUpdates(
+                        mangaId,
+                        readCount = newReadCount,
+                        bookmarkCount = newBookmarkCount,
+                        lastRead = if (read) Clock.System.now() else null,
+                    )
+                }
+            }.join()
 
             if (!read || successState?.hasLoggedInTrackers == false || autoTrackState == AutoTrackState.NEVER) {
                 return@launch
