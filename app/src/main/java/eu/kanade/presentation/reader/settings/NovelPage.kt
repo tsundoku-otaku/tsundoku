@@ -1666,7 +1666,7 @@ internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel) {
         listOf(
             TtsImageAnnouncement.MODE_OFF to "Off",
             TtsImageAnnouncement.MODE_IMAGE to "\"Image\"",
-            TtsImageAnnouncement.MODE_ALT to "Alt text",
+            TtsImageAnnouncement.MODE_ALT to "Image + alt text",
         ).forEach { (value, label) ->
             FilterChip(
                 selected = ttsReadImages == value,
