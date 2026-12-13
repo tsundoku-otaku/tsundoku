@@ -4539,12 +4539,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             evaluateJavascriptSafe("!!document.querySelector('img');") { result ->
                 if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
                 if (unescapeJsResult(result) == "true") {
+                    // The restart commits speech after its JS round trips and dispatches the
+                    // state there, once it reflects playback instead of the paused state here.
                     startImageModeRestart(ttsController.getParagraphProgress().first, stayPaused = false)
                 } else {
                     ttsChunksImageMode = preferences.novelTtsReadImages.get()
                     ttsController.resume()
+                    dispatchTtsState()
                 }
-                dispatchTtsState()
             }
             return
         }
@@ -4799,6 +4801,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     stayPaused = stayPaused && ttsController.isPaused(),
                 )
                 resolveTtsMidpointChunk(chapterId)
+                // Publish the state now that speech actually commits (e.g. a paused-to-resume
+                // image-mode rebuild): dispatching earlier would only republish the paused state.
+                dispatchTtsState()
             } else {
                 logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
                 if (ttsController.isSpeaking() || ttsController.isPaused()) {
