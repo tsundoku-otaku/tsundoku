@@ -139,7 +139,10 @@ internal class CoilImageGetter(
             source.startsWith("tsundoku-novel-image://") -> loadFromPageLoader(source, wrapper, loader)
             source.startsWith("http://") || source.startsWith("https://") -> loadFromNetwork(source, wrapper)
             source.startsWith("//") -> loadFromNetwork("https:$source", wrapper)
-            else -> showFailed(source, wrapper)
+            else -> {
+                showFailed(source, wrapper)
+                onLoadFinished()
+            }
         }
     }
 
@@ -212,14 +215,16 @@ internal class CoilImageGetter(
     private fun retry(source: String, wrapper: DrawableWrapper) {
         resolveView(wrapper)?.let { view ->
             (view.text as? android.text.Spannable)?.let { text ->
-                text.getSpans(0, text.length, FailedImageSpan::class.java)
-                    .filter { it.source == source }
-                    .forEach { text.removeSpan(it) }
+                // Only this image's: another one with the same link keeps its own box.
+                text.getSpans(0, text.length, android.text.style.ImageSpan::class.java)
+                    .firstOrNull { it.drawable === wrapper }
+                    ?.let { text.getSpans(text.getSpanStart(it), text.getSpanEnd(it), FailedImageSpan::class.java) }
+                    ?.forEach { text.removeSpan(it) }
             }
         }
-        val placeholderHeight = (200 * activity.resources.displayMetrics.density).toInt()
+        // Keeps the box's size, so it doesn't cover the text below while loading.
         val placeholder = android.graphics.Color.LTGRAY.toDrawable()
-        placeholder.setBounds(0, 0, capturedContentWidth, placeholderHeight)
+        placeholder.bounds = wrapper.bounds
         wrapper.innerDrawable = placeholder
         resolveView(wrapper)?.invalidate()
         outstandingLoads.incrementAndGet()
@@ -373,6 +378,7 @@ internal class CoilImageGetter(
             }
             if (!textView.isAttachedToWindow) return@launch
             TextViewCompat.setPrecomputedText(textView, precomputed)
+            textView.clearCursor()
         }
         recomputeJobs[textView] = job
         job.invokeOnCompletion { recomputeJobs.remove(textView, job) }
@@ -398,6 +404,11 @@ internal class CoilImageGetter(
         private val SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
         private const val RECOMPUTE_DEBOUNCE_MS = 50L
     }
+}
+
+/** Setting selectable text puts a cursor at its start, and a focused view then scrolls there. */
+internal fun TextView.clearCursor() {
+    (text as? android.text.Spannable)?.let(android.text.Selection::removeSelection)
 }
 
 /** Marks a failed image in the text, so a tap on it opens its Retry / Copy link options. */

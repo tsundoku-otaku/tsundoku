@@ -2613,7 +2613,11 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 if (y < 0 || y > layout.height || x < 0) continue
                 val line = layout.getLineForVertical(y.toInt())
                 if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) continue
-                val offset = layout.getOffsetForHorizontal(line, x)
+                // The nearest gap between characters; past a character's middle (half an image) it's the next one.
+                val gap = layout.getOffsetForHorizontal(line, x)
+                val onPrevious = gap > layout.getLineStart(line) &&
+                    (x < layout.getPrimaryHorizontal(gap)) != layout.isRtlCharAt(gap - 1)
+                val offset = if (onPrevious) gap - 1 else gap
                 val span = text.getSpans(offset, offset, ClickableSpan::class.java).firstOrNull {
                     offset >= text.getSpanStart(it) && offset < text.getSpanEnd(it)
                 } ?: return null
@@ -2822,7 +2826,10 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         // select) re-sets that stale PrecomputedText without a param check, crashing with
         // IllegalArgumentException. Strip it back to a plain Spannable so TextView measures
         // against the live paint instead.
-        PlatformPrecomputedText.toPlainSpannable(textView.text)?.let { textView.text = it }
+        PlatformPrecomputedText.toPlainSpannable(textView.text)?.let {
+            textView.text = it
+            textView.clearCursor()
+        }
     }
 
     private fun applyBackgroundColor() {
