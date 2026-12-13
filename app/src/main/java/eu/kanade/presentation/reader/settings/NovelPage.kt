@@ -70,6 +70,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.VOLUME_KEYS_SCROLL_AMOUNT_RANGE
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexDisabledException
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexReplacementsProcessor
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RegexTimeoutException
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1535,6 +1536,7 @@ internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel) {
     val ttsHighlightStyle by viewModel.preferences.novelTtsHighlightStyle.collectAsState()
     val ttsHighlightColor by viewModel.preferences.novelTtsHighlightColor.collectAsState()
     val ttsHighlightTextColor by viewModel.preferences.novelTtsHighlightTextColor.collectAsState()
+    val ttsReadImages by viewModel.preferences.novelTtsReadImages.collectAsState()
     var showHighlightBgColorPicker by remember { mutableStateOf(false) }
     var showHighlightTextColorPicker by remember { mutableStateOf(false) }
 
@@ -1658,6 +1660,21 @@ internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel) {
         label = stringResource(TDMR.strings.pref_novel_tts_auto_next),
         pref = viewModel.preferences.novelTtsAutoNextChapter,
     )
+
+    // What TTS speaks when the chapter contains an image
+    SettingsChipRow("Read images") {
+        listOf(
+            TtsImageAnnouncement.MODE_OFF to "Off",
+            TtsImageAnnouncement.MODE_IMAGE to "\"Image\"",
+            TtsImageAnnouncement.MODE_ALT to "Image + alt text",
+        ).forEach { (value, label) ->
+            FilterChip(
+                selected = ttsReadImages == value,
+                onClick = { viewModel.preferences.novelTtsReadImages.set(value) },
+                label = { Text(label) },
+            )
+        }
+    }
 
     // Enable TTS highlighting
     CheckboxItem(

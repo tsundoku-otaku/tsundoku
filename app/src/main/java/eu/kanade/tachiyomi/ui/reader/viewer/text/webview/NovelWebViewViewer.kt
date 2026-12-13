@@ -58,6 +58,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsTextUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
@@ -342,18 +343,63 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             }
         """
 
-        const val TTS_TEXT_EXTRACTION_JS = """
+        // Text TTS speaks. Image elements get a short announcement (the alt text, or "Image")
+        // merged into the nearest text paragraph's line, so the result still has exactly one
+        // line per TTS_COLLECT_PARAGRAPHS_JS entry and paragraph indexes stay aligned.
+        private fun ttsTextExtractionJs(includeImages: Boolean, imageMode: String): String {
+            val mode = quoteForJson(imageMode)
+            return """
             (function() {
                 var els = $TTS_COLLECT_PARAGRAPHS_JS;
+                var includeImages = $includeImages;
+                function announcement(img) {
+                    var mode = $mode;
+                    if (mode === '${TtsImageAnnouncement.MODE_ALT}') {
+                        var alt = (img.getAttribute('alt') || '').replace(/\s+/g, ' ').trim();
+                        // Lead with "Image." so any alt text is still identifiable as an image.
+                        if (alt) return 'Image. ' + punctuate(alt);
+                    }
+                    return punctuate('${TtsImageAnnouncement.DEFAULT_PLACEHOLDER}');
+                }
+                function punctuate(t) { return /[.!?…]$/.test(t) ? t : t + '.'; }
                 if (!els.length) {
+                    if (includeImages) {
+                        var onlyImages = Array.from(document.querySelectorAll('img')).map(announcement);
+                        if (onlyImages.length) return onlyImages.join('\n');
+                    }
                     var body = document.body;
                     return body ? body.innerText || body.textContent : '';
                 }
-                return els.map(function(el) {
+                var texts = els.map(function(el) {
                     return el.innerText.trim().replace(/\s*\n\s*/g, ' ');
-                }).join('\n');
+                });
+                if (!includeImages) return texts.join('\n');
+                // Merge els (document order) with the images, attaching each image announcement
+                // to the next text paragraph - or the last one when no paragraph follows.
+                var imgs = Array.from(document.querySelectorAll('img'));
+                var pending = [];
+                var out = [];
+                var i = 0, j = 0;
+                while (i < els.length || j < imgs.length) {
+                    if (j >= imgs.length ||
+                        (i < els.length && (els[i].compareDocumentPosition(imgs[j]) & Node.DOCUMENT_POSITION_FOLLOWING))) {
+                        var text = texts[i];
+                        if (pending.length) { text = pending.join(' ') + ' ' + text; pending = []; }
+                        out.push(text);
+                        i++;
+                    } else {
+                        pending.push(announcement(imgs[j]));
+                        j++;
+                    }
+                }
+                if (pending.length) {
+                    if (out.length) out[out.length - 1] += ' ' + pending.join(' ');
+                    else out = pending;
+                }
+                return out.join('\n');
             })();
-        """
+            """.trimIndent()
+        }
     }
 
     private val container = FrameLayout(activity)
@@ -362,6 +408,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private val preferences: ReaderPreferences by injectLazy()
     private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by injectLazy()
     private val contentPipeline = ContentPipeline(preferences)
+
+    private val includeTtsImages: Boolean
+        get() = preferences.novelTtsReadImages.get() != TtsImageAnnouncement.MODE_OFF
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -1641,6 +1690,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 if (ttsController.ttsInitialized) ttsController.applySettings()
                 narration.onSpeedPreferenceChanged()
             },
+            onTtsImageModeChanged = ::restartTtsForImageModeChange,
             onPagedDragCommitPercentChanged = { percent ->
                 val fraction = percent / 100.0
                 evaluateJavascriptSafe(
@@ -4313,13 +4363,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
         val (chapterIdx, chapterId) = getTtsChapterContext()
+        val imageMode = preferences.novelTtsReadImages.get()
         val generation = ttsPointStartGeneration
-        evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
+        evaluateJavascriptSafe(ttsTextExtractionJs(includeTtsImages, imageMode)) { result ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
             val text = unescapeJsResult(result)
 
             if (text.isNotBlank() && text != "null") {
                 logcat(LogPriority.DEBUG) { "TTS (WebView): Starting to speak ${text.length} characters" }
+                ttsChunksImageMode = imageMode
                 ttsController.speak(text, chapterIdx, chapterId)
                 resolveTtsMidpointChunk(chapterId)
 
@@ -4372,7 +4424,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    /** "first,last" indexes, in the TTS_TEXT_EXTRACTION_JS paragraph list, of the paragraphs inside [chapterId]. */
+    /** "first,last" indexes, in the TTS extraction paragraph list, of the paragraphs inside [chapterId]. */
     private fun ttsChapterParagraphRangeJs(chapterId: Long): String = """
         (function() {
             var els = $TTS_COLLECT_PARAGRAPHS_JS;
@@ -4411,6 +4463,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         ttsController.stop()
         handoffState = TtsHandoffState.Idle
         ttsMidpointChunkIndex = null
+        ttsChunksImageMode = null
         ttsPrefetchRetryAtMs = 0L
         ttsStopGeneration++
         prefetchCompletedSignal.tryEmit(Unit)
@@ -4473,6 +4526,30 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             }
             return
         }
+        val chunksImageMode = ttsChunksImageMode
+        if (ttsController.isPaused() && ttsController.ttsChunks.isNotEmpty() &&
+            chunksImageMode != null && chunksImageMode != preferences.novelTtsReadImages.get()
+        ) {
+            // A Pause during an image-mode restart invalidated that restart, leaving chunks
+            // extracted with the previous mode. Rebuild them before resuming so Resume does not
+            // replay old-mode audio; the restart commits unpaused because this is a Resume.
+            // When the document has no images the extraction is identical for every mode, so a
+            // plain resume is the fallback rather than staying paused.
+            val generation = ++ttsPointStartGeneration
+            evaluateJavascriptSafe("!!document.querySelector('img');") { result ->
+                if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+                if (unescapeJsResult(result) == "true") {
+                    // The restart commits speech after its JS round trips and dispatches the
+                    // state there, once it reflects playback instead of the paused state here.
+                    startImageModeRestart(ttsController.getParagraphProgress().first, stayPaused = false)
+                } else {
+                    ttsChunksImageMode = preferences.novelTtsReadImages.get()
+                    ttsController.resume()
+                    dispatchTtsState()
+                }
+            }
+            return
+        }
         ttsController.resume()
         dispatchTtsState()
     }
@@ -4491,6 +4568,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
         ttsController.stepParagraph(delta) { startTtsFromViewport() }
+        // Same as a seek: a step during a pending image-mode restart replaces it from the
+        // paragraph playback actually landed on.
+        if (isImageModeRestartPending()) {
+            startImageModeRestart(ttsController.getParagraphProgress().first)
+        }
     }
 
     private fun getTtsChapterContext(): Pair<Int, Long?> {
@@ -4585,9 +4667,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     override fun seekTtsToParagraph(paragraphIndex: Int) {
         if (narration.sessionActive) {
             narration.seekToIndex(paragraphIndex)
-        } else {
-            ttsController.seekToParagraph(paragraphIndex)
+            return
         }
+        ttsController.seekToParagraph(paragraphIndex)
+        // A seek during a pending image-mode restart replaces it: restart from the paragraph the
+        // user jumped to instead of letting the stale index overwrite the seek.
+        if (isImageModeRestartPending()) startImageModeRestart(paragraphIndex)
     }
 
     override fun startTtsFromViewport() = readFromPoint(null, null)
@@ -4682,9 +4767,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
+    private fun speakFromParagraph(paragraphIndex: Int, generation: Int, stayPaused: Boolean = false) {
         requestedTtsParagraph = paragraphIndex
-        val extraction = TTS_TEXT_EXTRACTION_JS.trim().removeSuffix(";")
+        val imageMode = preferences.novelTtsReadImages.get()
+        val extraction = ttsTextExtractionJs(includeTtsImages, imageMode)
+            .trim().removeSuffix(";")
         val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)}), text: $extraction });"
         evaluateJavascriptSafe(script) { raw ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
@@ -4703,11 +4790,73 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             if (text.isNotBlank() && text != "null") {
                 ttsController.ttsViewportParagraphIndex = paragraphIndex.coerceAtLeast(0)
                 ttsController.hasViewportStartOverride = true
-                ttsController.speak(text, chapterIdx, chapterId)
+                // [stayPaused] was captured before the JS round trips; a Resume during them must
+                // not commit a stale paused state while the old audio continues, so reconcile
+                // with the live pause state before committing.
+                ttsChunksImageMode = imageMode
+                ttsController.speak(
+                    text,
+                    chapterIdx,
+                    chapterId,
+                    stayPaused = stayPaused && ttsController.isPaused(),
+                )
                 resolveTtsMidpointChunk(chapterId)
+                // Publish the state now that speech actually commits (e.g. a paused-to-resume
+                // image-mode rebuild): dispatching earlier would only republish the paused state.
+                dispatchTtsState()
             } else {
                 logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
+                if (ttsController.isSpeaking() || ttsController.isPaused()) {
+                    // A replacement extraction with no spoken text (e.g. the document changed
+                    // underneath a restart) must not leave old audio running on stale chunks.
+                    stopTts()
+                }
             }
+        }
+    }
+
+    /**
+     * The image-announcement mode changed mid-playback: re-extract with the new mode and restart
+     * from the current paragraph. No-op when nothing is playing or the document has no images (a
+     * restart would otherwise jump back to the paragraph start for no audible change).
+     */
+    private fun restartTtsForImageModeChange() {
+        if (narration.sessionActive) return
+        if (ttsController.ttsChunks.isEmpty()) return
+        if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
+        startImageModeRestart(ttsController.getParagraphProgress().first)
+    }
+
+    // Image-announcement mode the current ttsChunks were extracted with, captured when their
+    // extraction script was built. resumeTts uses it to detect chunks kept from a previous mode
+    // (a Pause during an image-mode restart invalidates that restart) and rebuilds them instead
+    // of replaying old audio.
+    private var ttsChunksImageMode: String? = null
+
+    // Paragraph a pending image-mode restart will resume from, tagged with the
+    // ttsPointStartGeneration it belongs to. A seek or step while one is pending replaces it with a
+    // restart from the new paragraph, so the user's jump wins over the index captured when the mode
+    // changed. An entry is stale once the generation moved on and is then ignored.
+    private var pendingImageModeRestart: Pair<Int, Int>? = null
+
+    private fun isImageModeRestartPending(): Boolean =
+        pendingImageModeRestart?.second == ttsPointStartGeneration
+
+    private fun startImageModeRestart(paragraphIndex: Int, stayPaused: Boolean? = null) {
+        val generation = ++ttsPointStartGeneration
+        pendingImageModeRestart = paragraphIndex to generation
+        evaluateJavascriptSafe("!!document.querySelector('img');") { result ->
+            if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            pendingImageModeRestart = null
+            if (unescapeJsResult(result) != "true") return@evaluateJavascriptSafe
+            // The pause state is read live at commit unless overridden: resumeTts does not bump
+            // the generation, so a Resume during the JS round trips must not be rolled back into
+            // a paused start.
+            speakFromParagraph(
+                paragraphIndex,
+                generation,
+                stayPaused = stayPaused ?: ttsController.isPaused(),
+            )
         }
     }
 

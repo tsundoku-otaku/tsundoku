@@ -13,6 +13,7 @@ import eu.kanade.presentation.reader.settings.applyScrollbarMode
 import eu.kanade.tachiyomi.ui.reader.setting.NovelReaderLimits
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.VOLUME_KEYS_SCROLL_AMOUNT_RANGE
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import tachiyomi.core.common.preference.Preference as PreferenceData
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
@@ -595,6 +596,16 @@ object SettingsNovelReaderScreen : SearchableSettings {
                     preference = readerPreferences.novelTtsAutoNextChapter,
                     title = "TTS auto-next chapter",
                     subtitle = "Automatically continue to next chapter when TTS finishes",
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = readerPreferences.novelTtsReadImages,
+                    entries = mapOf(
+                        TtsImageAnnouncement.MODE_OFF to "Off",
+                        TtsImageAnnouncement.MODE_IMAGE to "\"Image\"",
+                        TtsImageAnnouncement.MODE_ALT to "Image + alt text",
+                    ).toMap(),
+                    title = "Read images",
+                    subtitle = "What TTS speaks when a chapter contains an image",
                 ),
             ),
         )

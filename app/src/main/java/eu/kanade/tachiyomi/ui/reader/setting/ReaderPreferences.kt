@@ -7,6 +7,7 @@ import eu.kanade.presentation.reader.DefaultStatusBarOrder
 import eu.kanade.presentation.reader.appbars.DefaultBottomBarItems
 import eu.kanade.presentation.reader.appbars.serialize
 import eu.kanade.presentation.reader.serializeStatusBarOrder
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
@@ -458,6 +459,12 @@ class ReaderPreferences(
     val novelTtsLegacyNotification: Preference<Boolean> = preferenceStore.getBoolean(
         "pref_novel_tts_legacy_notification",
         false,
+    )
+
+    // What TTS speaks when a chapter contains an image: off, "Image", or the image's alt text.
+    val novelTtsReadImages: Preference<String> = preferenceStore.getString(
+        "pref_novel_tts_read_images",
+        TtsImageAnnouncement.MODE_IMAGE,
     )
 
     val novelBottomBarItems: Preference<String> = preferenceStore.getString(

@@ -29,6 +29,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Choose the translation model from a list fetched from the server, and optional thinking mode for LLM engines [@mrissaoussama](https://github.com/mrissaoussama) [#527](https://github.com/tsundoku-otaku/tsundoku/pull/527)
 - Favorite filter presets show next to Popular and Latest and apply in one tap, and presets can be reordered [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
 - Warn before saving a filter preset that already exists [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
+- Announce images while read-aloud reads a novel chapter, with optional alt text, in the TextView and WebView readers [@Batorian](https://github.com/Batorian) [#529](https://github.com/tsundoku-otaku/tsundoku/pull/529)
 
 
 ### Changed
