@@ -37,10 +37,11 @@ object HtmlAssetRewriter {
         RegexOption.IGNORE_CASE,
     )
 
-    // background-image and the background shorthand, with the url anywhere in the value.
-    private val BG_IMAGE_CSS_REGEX = Regex(
-        "(background(?:-image)?\\s*:[^;\"}]*?)url\\s*\\(\\s*([\"']?)([^\"')]+)\\2\\s*\\)",
-        RegexOption.IGNORE_CASE,
+    private val BG_PROPERTY_REGEX = Regex("background(?:-image)?\\s*:", RegexOption.IGNORE_CASE)
+    private val OPEN_TAG_REGEX = Regex("<[a-z](?:\"[^\"]*\"|'[^']*'|[^>\"']++)*+>", RegexOption.IGNORE_CASE)
+    private val TAG_STYLE_REGEX = Regex(
+        "((?<![\\w:-])style\\s*=\\s*)([\"'])(.*?)\\2",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
 
     private val PICTURE_BLOCK_REGEX = Regex(
@@ -134,7 +135,10 @@ object HtmlAssetRewriter {
         PICTURE_BLOCK_REGEX.findAll(content).forEach { block ->
             PICTURE_SOURCE_TAG_REGEX.findAll(block.groupValues[2]).forEach { collectFromTag(it.value) }
         }
-        BG_IMAGE_CSS_REGEX.findAll(content).forEach { addIfFetchable(it.groupValues[3]) }
+        mapBackgroundUrls(content) { url ->
+            addIfFetchable(url)
+            null
+        }
 
         return urls
     }
@@ -192,11 +196,42 @@ object HtmlAssetRewriter {
             val rewrittenInner = PICTURE_SOURCE_TAG_REGEX.replace(block.groupValues[2]) { rewriteTag(it.value) }
             "${block.groupValues[1]}$rewrittenInner${block.groupValues[3]}"
         }
-        return BG_IMAGE_CSS_REGEX.replace(withSourceTags) { m ->
-            val prefix = m.groupValues[1]
-            val quote = m.groupValues[2]
-            val url = m.groupValues[3]
-            "${prefix}url($quote${toScheme(url) ?: url}$quote)"
+        return mapBackgroundUrls(withSourceTags, toScheme)
+    }
+
+    // Only <style> blocks and style attributes hold CSS; the same words in the chapter's text are left alone.
+    private fun mapBackgroundUrls(html: String, map: (String) -> String?): String {
+        val withStyleBlocks = STYLE_BLOCK_REGEX.replace(html) { m ->
+            "${m.groupValues[1]}${mapCssBackgroundUrls(m.groupValues[2], map)}${m.groupValues[3]}"
         }
+        return OPEN_TAG_REGEX.replace(withStyleBlocks) { tag ->
+            TAG_STYLE_REGEX.replace(tag.value) { m ->
+                val quote = m.groupValues[2]
+                "${m.groupValues[1]}$quote${mapCssBackgroundUrls(m.groupValues[3], map)}$quote"
+            }
+        }
+    }
+
+    // Every url() in background-image and the background shorthand, reading each declaration once.
+    private fun mapCssBackgroundUrls(css: String, map: (String) -> String?): String {
+        val out = StringBuilder()
+        var copied = 0
+        var i = 0
+        while (true) {
+            i = (BG_PROPERTY_REGEX.find(css, i) ?: break).range.last + 1
+            while (i < css.length && css[i] != ';' && css[i] != '}') {
+                val url = if (css[i] == 'u' || css[i] == 'U') CSS_URL_REGEX.matchAt(css, i) else null
+                if (url == null) {
+                    i++
+                    continue
+                }
+                i = url.range.last + 1
+                val quote = url.groupValues[1]
+                val mapped = map(url.groupValues[2]) ?: continue
+                out.append(css, copied, url.range.first).append("url($quote$mapped$quote)")
+                copied = i
+            }
+        }
+        return out.append(css, copied, css.length).toString()
     }
 }

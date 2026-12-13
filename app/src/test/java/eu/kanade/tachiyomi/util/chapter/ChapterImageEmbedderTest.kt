@@ -99,4 +99,10 @@ class ChapterImageEmbedderTest {
         assertEquals(true, embedder.isHtmlPage(page))
         assertEquals(null, embedder.imageTypeOf(page))
     }
+
+    @Test
+    fun `quotes in a url can't end the attribute it is written to`() {
+        val raw = "https://x.com/a.jpg?t=&quot;b&quot;&amp;c=1"
+        assertEquals("https://x.com/a.jpg?t=%22b%22&amp;c=1", embedder.escapeUrlLike(raw, embedder.unescapeUrl(raw)))
+    }
 }

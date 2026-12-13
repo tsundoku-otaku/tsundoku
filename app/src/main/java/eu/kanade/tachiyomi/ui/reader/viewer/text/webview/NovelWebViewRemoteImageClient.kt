@@ -150,6 +150,21 @@ internal object NovelWebViewRemoteImageClient {
     fun hasCredentials(request: Request): Boolean =
         request.headers.names().any { it.lowercase() !in PLAIN_REQUEST_HEADERS }
 
+    // For clients that follow redirects: OkHttp only drops Authorization on a new host, so a source's own
+    // headers (keys, cookies) are removed here before they reach another site.
+    object CrossSiteRedirectInterceptor : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val original = chain.call().request()
+            val request = chain.request()
+            if (isSourceHost(request.url.host, original.url.host)) return chain.proceed(request)
+            val builder = request.newBuilder()
+            original.headers.names()
+                .filter { it.lowercase() !in PLAIN_REQUEST_HEADERS && request.header(it) == original.header(it) }
+                .forEach(builder::removeHeader)
+            return chain.proceed(builder.build())
+        }
+    }
+
     // Image hosts often send no-cache or nothing at all; images rarely change, so keep them for a week.
     // Responses to requests carrying credentials are never stored, so a gated image can't be served
     // from disk after its credentials are cleared or to a request without them.

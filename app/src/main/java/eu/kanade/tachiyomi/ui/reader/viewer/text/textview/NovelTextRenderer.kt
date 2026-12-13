@@ -171,7 +171,7 @@ internal class NovelTextRenderer(
         return ranges
     }
 
-    // The page url relative image paths resolve against, the same one the WebView reader uses.
+    // The page url relative image paths resolve against: the chapter's, or the novel's when it has none.
     private fun imageBaseUrl(chapterUrl: String?): String? = runCatching {
         val source = activity.viewModel.source
         val sourceBase = when (source) {
@@ -181,7 +181,8 @@ internal class NovelTextRenderer(
         }?.takeIf { it.isNotBlank() }
         eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.resolveWebViewBaseUrl(
             chapterUrl,
-            activity.viewModel.getMangaUrl() ?: activity.viewModel.manga?.url,
+            (activity.viewModel.getMangaUrl() ?: activity.viewModel.manga?.url)
+                .takeIf { chapterUrl.isNullOrBlank() || sourceBase == null },
             sourceBase,
         )
     }.getOrNull()

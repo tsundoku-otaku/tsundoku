@@ -69,6 +69,11 @@ internal class NovelWebViewImageCache(
             val (chapterId, imagePath) = parseAssetUrl(url) ?: return null
             return serve(chapterId ?: fallbackChapterId, imagePath, fallbackLoader)
         }
+        // Relative paths a chapter's own script adds resolve against the local page's address.
+        if (url.startsWith(NovelWebViewHosts.LOCAL_BASE_URL)) {
+            val imagePath = parseLocalUrl(url) ?: return null
+            return serve(fallbackChapterId, imagePath, fallbackLoader)
+        }
         if (!url.startsWith(URL_SCHEME_NOVEL_IMAGE)) return null
         val encodedSuffix = url.removePrefix(URL_SCHEME_NOVEL_IMAGE)
 
@@ -357,11 +362,19 @@ internal class NovelWebViewImageCache(
             val tag = rest.substringBefore('/', "")
             if (tag.isEmpty()) return null
             val chapterId = if (tag == NO_CHAPTER) null else tag.removePrefix("c").toLongOrNull() ?: return null
-            val path = rest.substringAfter('/').split('/').joinToString("/") {
-                runCatching { URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }.getOrDefault(it)
-            }
+            val path = decodePath(rest.substringAfter('/'))
             if (path.isBlank()) return null
             return chapterId to path
+        }
+
+        /** Path in the chapter's files of a [NovelWebViewHosts.LOCAL_BASE_URL] url. */
+        fun parseLocalUrl(url: String): String? =
+            decodePath(
+                url.removePrefix(NovelWebViewHosts.LOCAL_BASE_URL).substringBefore('#').substringBefore('?'),
+            ).takeIf { it.isNotBlank() }
+
+        private fun decodePath(path: String): String = path.split('/').joinToString("/") {
+            runCatching { URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }.getOrDefault(it)
         }
 
         const val DIR_NAME = "novel_webview_chapter_images"

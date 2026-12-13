@@ -78,4 +78,16 @@ class HtmlUtilsImagesTest {
             assertTrue(render(html, target).contains("data-td-original"), target.name)
         }
     }
+
+    @Test
+    fun `every saved size maps to the image's web address`() {
+        val html = """<img data-td-original="https://x.com/a.png" src="a.png" srcset="b.png 1x, c.png 2x">"""
+        assertEquals(setOf("a.png", "b.png", "c.png"), HtmlUtils.savedImageOriginals(html).keys)
+    }
+
+    @Test
+    fun `lazy attributes resolve against base`() {
+        val html = """<base href="https://cdn.com/i/"><img data-lazy-src="p.jpg">"""
+        assertTrue(render(html, RenderTarget.TEXT_VIEW).contains("""src="https://cdn.com/i/p.jpg""""))
+    }
 }

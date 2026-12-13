@@ -213,4 +213,27 @@ class NovelWebViewRemoteImageClientTest {
             NovelWebViewRemoteImageClient.failureReason(IllegalStateException("long internal detail")),
         )
     }
+
+    @Test
+    fun `source headers stop at a redirect to another site`() {
+        val seen = mutableMapOf<String, String?>()
+        val port = server.address.port
+        server.createContext("/hop") { exchange ->
+            seen[exchange.requestURI.path] = exchange.requestHeaders.getFirst("X-API-Key")
+            val next = when (exchange.requestURI.path) {
+                "/hop/1" -> "http://127.0.0.1:$port/hop/2"
+                "/hop/2" -> "http://localhost:$port/hop/3"
+                else -> null
+            }
+            next?.let { exchange.responseHeaders.add("Location", it) }
+            exchange.sendResponseHeaders(if (next != null) 302 else 200, -1)
+            exchange.close()
+        }
+        val client = OkHttpClient.Builder()
+            .addNetworkInterceptor(NovelWebViewRemoteImageClient.CrossSiteRedirectInterceptor)
+            .build()
+        val request = Request.Builder().url("http://127.0.0.1:$port/hop/1").header("X-API-Key", "k").build()
+        client.newCall(request).execute().close()
+        assertEquals(mapOf("/hop/1" to "k", "/hop/2" to "k", "/hop/3" to null), seen)
+    }
 }

@@ -7,6 +7,7 @@
 
     var BOX = 'td-img-error';
     var ASSET_PREFIX = '__ASSET_PREFIX__';
+    var LOCAL_PREFIX = '__LOCAL_PREFIX__';
     var LABELS = __LABELS__;
     var BOX_CSS =
         '.td-img-error-msg { font-weight: bold; opacity: 0.85; }' +
@@ -18,9 +19,15 @@
 
     // Chapter assets show as their path in the book, not the reader's internal url.
     function displayUrl(url) {
-        if (url.indexOf(ASSET_PREFIX) !== 0) return url;
-        var rest = url.substring(ASSET_PREFIX.length);
-        rest = rest.substring(rest.indexOf('/') + 1);
+        var rest;
+        if (url.indexOf(ASSET_PREFIX) === 0) {
+            rest = url.substring(ASSET_PREFIX.length);
+            rest = rest.substring(rest.indexOf('/') + 1);
+        } else if (url.indexOf(LOCAL_PREFIX) === 0) {
+            rest = url.substring(LOCAL_PREFIX.length);
+        } else {
+            return url;
+        }
         try { return decodeURIComponent(rest); } catch (e) { return rest; }
     }
 
@@ -130,6 +137,16 @@
     window.addEventListener('error', function (e) {
         var t = e.target;
         if (t && t.tagName === 'IMG') fail(t);
+    }, true);
+
+    // A page script can point a failed image at a working url; the box then gives way to the image.
+    // An element's load event reaches document but never window.
+    document.addEventListener('load', function (e) {
+        var img = e.target;
+        if (!img || img.tagName !== 'IMG' || !img.__tdErrorBox) return;
+        if (img.__tdErrorBox.parentNode) img.__tdErrorBox.parentNode.removeChild(img.__tdErrorBox);
+        img.__tdErrorBox = null;
+        img.style.display = img.__tdDisplay || '';
     }, true);
 
     // Errors that fired before this ran (or on nodes inserted later from a cached failure).

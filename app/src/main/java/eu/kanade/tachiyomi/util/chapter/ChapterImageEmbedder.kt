@@ -6,6 +6,7 @@ import android.util.Base64
 import coil3.imageLoader
 import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
@@ -111,8 +112,11 @@ class ChapterImageEmbedder(
     // Urls are read out of raw HTML, where an attribute's & is usually written &amp;.
     internal fun unescapeUrl(url: String): String = org.jsoup.parser.Parser.unescapeEntities(url, true)
 
-    internal fun escapeUrlLike(rawUrl: String, url: String): String =
-        if (rawUrl.contains("&amp;")) url.replace("&", "&amp;") else url
+    internal fun escapeUrlLike(rawUrl: String, url: String): String {
+        // Quotes and brackets that were entities would end the attribute.
+        val safe = url.replace("\"", "%22").replace("'", "%27").replace("<", "%3C").replace(">", "%3E")
+        return if (rawUrl.contains("&amp;")) safe.replace("&", "&amp;") else safe
+    }
 
     /** [baseUrl] made absolute against the source's site when it's a relative chapter path. */
     internal fun absoluteBase(baseUrl: String?, sourceBaseUrl: String?): String? {
@@ -136,10 +140,7 @@ class ChapterImageEmbedder(
         val host = url.toHttpUrlOrNull()?.host
         val sourceHost = sourceBaseUrl?.toHttpUrlOrNull()?.host
         val onSourceSite = host != null && httpSource != null &&
-            eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient.isSourceHost(
-                host,
-                sourceHost,
-            )
+            NovelWebViewRemoteImageClient.isSourceHost(host, sourceHost)
         val builder = Request.Builder().url(url)
         if (onSourceSite) {
             builder.headers(httpSource.headers)
@@ -148,7 +149,14 @@ class ChapterImageEmbedder(
         }
         builder.header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
         pageUrl?.takeIf { it.startsWith("http") }?.let { builder.header("Referer", it) }
-        return (if (onSourceSite) httpSource.client else client) to builder.build()
+        val imageClient = if (onSourceSite) {
+            httpSource.client.newBuilder()
+                .addNetworkInterceptor(NovelWebViewRemoteImageClient.CrossSiteRedirectInterceptor)
+                .build()
+        } else {
+            client
+        }
+        return imageClient to builder.build()
     }
 
     private fun isAlreadyLocal(url: String): Boolean =

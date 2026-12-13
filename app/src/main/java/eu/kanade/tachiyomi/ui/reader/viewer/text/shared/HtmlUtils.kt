@@ -393,7 +393,12 @@ object HtmlUtils {
         val attr = mihon.core.archive.HtmlAssetRewriter.ORIGINAL_SRC_ATTR
         if (!html.contains(attr)) return emptyMap()
         return Jsoup.parseBodyFragment(html).select("img[$attr]")
-            .associate { it.attr("src") to it.attr(attr) }
+            .flatMap { img ->
+                // The renderer may pick a srcset size over src; it's the same picture.
+                val sources = srcsetCandidates(img.attr("srcset")).map { it.first } + img.attr("src")
+                sources.map { it to img.attr(attr) }
+            }
+            .toMap()
             .filter { (src, original) ->
                 src.isNotBlank() && (original.startsWith("http://") || original.startsWith("https://"))
             }
@@ -476,7 +481,7 @@ object HtmlUtils {
         Regex("(?i)(blank|placeholder|lazy|loading|spacer|pixel|1x1)[^/]*\\.(gif|png|svg|jpe?g|webp)")
 
     // Lazy loaders copy data-src/data-srcset into place later, after <base> is gone.
-    private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "poster", "data-src")
+    private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "poster") + LAZY_SRC_ATTRIBUTES
     private val SRCSET_ATTRIBUTES = listOf("srcset", "data-srcset")
 
     // The HTML srcset rules: a url runs to whitespace and gives up trailing commas, and its descriptors
@@ -518,7 +523,7 @@ object HtmlUtils {
     // HTML splits srcset on ASCII whitespace only; a no-break space stays part of the url.
     private fun Char.isHtmlSpace() = this == ' ' || this == '\t' || this == '\n' || this == '\u000C' || this == '\r'
 
-    private const val BASE_RESOLVED_SELECTOR = "[src], [href], [poster], [data-src], [srcset], [data-srcset]"
+    private val BASE_RESOLVED_SELECTOR = (BASE_RESOLVED_ATTRIBUTES + SRCSET_ATTRIBUTES).joinToString { "[$it]" }
     private val SCHEME_PREFIX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
     private fun isUnsafeAttribute(tag: String, key: String, value: String): Boolean {

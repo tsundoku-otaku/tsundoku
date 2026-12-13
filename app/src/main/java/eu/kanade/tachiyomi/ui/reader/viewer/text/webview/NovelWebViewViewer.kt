@@ -470,6 +470,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             "image-errors.js",
             mapOf(
                 "ASSET_PREFIX" to NovelWebViewImageCache.ASSET_URL_PREFIX,
+                "LOCAL_PREFIX" to NovelWebViewHosts.LOCAL_BASE_URL,
                 "LABELS" to org.json.JSONObject()
                     .put("failed", activity.stringResource(TDMR.strings.novel_image_failed))
                     .put("retry", activity.stringResource(TDMR.strings.novel_error_retry))
@@ -1471,7 +1472,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     val fallbackLoader = activity.viewModel.state.value.viewerChapters?.currChapter?.pageLoader
                     // Chapter assets are served under the reserved domain, so they're looked up before its 404.
                     imageCache.intercept(url, fallbackChapterId, fallbackLoader)?.let { return it }
-                    if (url.startsWith(NovelWebViewImageCache.ASSET_URL_PREFIX)) {
+                    if (url.startsWith(NovelWebViewImageCache.ASSET_URL_PREFIX) ||
+                        url.startsWith(NovelWebViewHosts.LOCAL_BASE_URL)
+                    ) {
                         imageErrors[url] = activity.stringResource(TDMR.strings.novel_image_missing_file)
                     }
                     if (NovelWebViewHosts.isReserved(url)) return emptyNotFound()

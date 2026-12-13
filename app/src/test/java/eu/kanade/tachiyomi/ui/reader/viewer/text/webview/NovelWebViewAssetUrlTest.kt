@@ -72,4 +72,11 @@ class NovelWebViewAssetUrlTest {
         assertFalse(saved.contains(prefix))
         assertTrue(saved.contains(scheme))
     }
+
+    @Test
+    fun `local page urls map to the chapter's files`() {
+        val base = NovelWebViewHosts.LOCAL_BASE_URL
+        assertEquals("images/a b+c.png", NovelWebViewImageCache.parseLocalUrl("${base}images/a%20b+c.png?v=1#x"))
+        assertEquals(null, NovelWebViewImageCache.parseLocalUrl(base))
+    }
 }

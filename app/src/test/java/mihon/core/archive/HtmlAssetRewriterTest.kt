@@ -1,8 +1,10 @@
 package mihon.core.archive
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.time.Duration
 
 class HtmlAssetRewriterTest {
 
@@ -206,5 +208,26 @@ class HtmlAssetRewriterTest {
         val html = """<img src="a.png">"""
         val out = HtmlAssetRewriter.rewriteImageUrls(html, originalOf = { "https://x.com/a.png" }) { null }
         assertEquals(html, out)
+    }
+
+    @Test
+    fun `background urls in the chapter's text are left alone`() {
+        val html = """<p style="color: red">background: text</p><code>url(b.png) background: url(c.png)</code>"""
+        assertTrue(HtmlAssetRewriter.extractImageUrls(html).isEmpty())
+        assertEquals(html, HtmlAssetRewriter.rewriteImageUrls(html) { "local" })
+    }
+
+    @Test
+    fun `every url in a background is found`() {
+        val html = """<style>.a { background: url(data:image/png;base64,AA), url(a.png), URL('b.png') }</style>"""
+        assertEquals(setOf("a.png", "b.png"), HtmlAssetRewriter.extractImageUrls(html))
+    }
+
+    @Test
+    fun `long css without urls is read once`() {
+        val html = "<style>${"background: x ".repeat(50_000)}</style>"
+        assertTimeoutPreemptively(Duration.ofSeconds(5)) {
+            assertTrue(HtmlAssetRewriter.extractImageUrls(html).isEmpty())
+        }
     }
 }
