@@ -481,7 +481,7 @@ object HtmlUtils {
         Regex("(?i)(blank|placeholder|lazy|loading|spacer|pixel|1x1)[^/]*\\.(gif|png|svg|jpe?g|webp)")
 
     // Lazy loaders copy data-src/data-srcset into place later, after <base> is gone.
-    private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "poster") + LAZY_SRC_ATTRIBUTES
+    private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "xlink:href", "poster") + LAZY_SRC_ATTRIBUTES
     private val SRCSET_ATTRIBUTES = listOf("srcset", "data-srcset")
 
     // The HTML srcset rules: a url runs to whitespace and gives up trailing commas, and its descriptors

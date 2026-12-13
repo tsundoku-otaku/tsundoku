@@ -90,4 +90,10 @@ class HtmlUtilsImagesTest {
         val html = """<base href="https://cdn.com/i/"><img data-lazy-src="p.jpg">"""
         assertTrue(render(html, RenderTarget.TEXT_VIEW).contains("""src="https://cdn.com/i/p.jpg""""))
     }
+
+    @Test
+    fun `svg wrapped images resolve against base`() {
+        val html = """<base href="https://cdn.com/a/"><svg><image xlink:href="p.jpg"/></svg>"""
+        assertTrue(render(html, RenderTarget.TEXT_VIEW).contains("""<img src="https://cdn.com/a/p.jpg">"""))
+    }
 }

@@ -2516,7 +2516,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         // DOM but leaves the flag set, permanently disabling infinite-scroll auto-append.
         nextLoadRequiresManualRetry = false
         val siteBaseUrl = resolveWebViewBaseUrl(chapterPath)
-        val baseUrl = siteBaseUrl ?: NovelWebViewHosts.LOCAL_BASE_URL
+        val baseUrl = siteBaseUrl ?: NovelWebViewHosts.localBaseUrl(chapterPath)
         // Lets http images through on the https page; http scripts, styles and frames stay blocked.
         webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)

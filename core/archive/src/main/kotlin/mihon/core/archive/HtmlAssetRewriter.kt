@@ -40,7 +40,7 @@ object HtmlAssetRewriter {
     private val BG_PROPERTY_REGEX = Regex("background(?:-image)?\\s*:", RegexOption.IGNORE_CASE)
     private val OPEN_TAG_REGEX = Regex("<[a-z](?:\"[^\"]*\"|'[^']*'|[^>\"']++)*+>", RegexOption.IGNORE_CASE)
     private val TAG_STYLE_REGEX = Regex(
-        "((?<![\\w:-])style\\s*=\\s*)([\"'])(.*?)\\2",
+        "((?<![\\w:-])style\\s*=\\s*)(?:([\"'])(.*?)\\2|([^\\s\"'>]+))",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
 
@@ -207,7 +207,7 @@ object HtmlAssetRewriter {
         return OPEN_TAG_REGEX.replace(withStyleBlocks) { tag ->
             TAG_STYLE_REGEX.replace(tag.value) { m ->
                 val quote = m.groupValues[2]
-                "${m.groupValues[1]}$quote${mapCssBackgroundUrls(m.groupValues[3], map)}$quote"
+                "${m.groupValues[1]}$quote${mapCssBackgroundUrls(m.attrValue(quoteGroup = 2), map)}$quote"
             }
         }
     }

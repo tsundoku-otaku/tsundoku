@@ -230,4 +230,14 @@ class HtmlAssetRewriterTest {
             assertTrue(HtmlAssetRewriter.extractImageUrls(html).isEmpty())
         }
     }
+
+    @Test
+    fun `an unquoted style attribute is read`() {
+        val html = """<div style=background-image:url(a.png)></div>"""
+        assertEquals(setOf("a.png"), HtmlAssetRewriter.extractImageUrls(html))
+        assertEquals(
+            """<div style=background-image:url(local)></div>""",
+            HtmlAssetRewriter.rewriteImageUrls(html) { "local" },
+        )
+    }
 }
