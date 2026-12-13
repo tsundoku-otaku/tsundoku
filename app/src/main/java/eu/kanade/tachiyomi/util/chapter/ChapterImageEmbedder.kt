@@ -200,18 +200,12 @@ class ChapterImageEmbedder(
                 if (snapshot != null) {
                     snapshot.use { snap ->
                         val bytes = okio.FileSystem.SYSTEM.read(snap.data) { readByteArray() }
-                        imageBytes = bytes
-                        if (bytes.size > 12) {
-                            mimeType = when {
-                                bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() -> "image/png"
-                                bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() -> "image/gif"
-                                bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
-                                bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() && bytes[8] == 0x57.toByte() &&
-                                    bytes[9] == 0x45.toByte() -> "image/webp"
-                                else -> "image/jpeg"
-                            }
+                        // The cache also keeps error pages, so only bytes known to be an image are used.
+                        imageTypeOf(bytes)?.let {
+                            imageBytes = bytes
+                            mimeType = it
+                            logcat { "ChapterImageEmbedder: Loaded image from Coil cache: $url" }
                         }
-                        logcat { "ChapterImageEmbedder: Loaded image from Coil cache: $url" }
                     }
                 }
             } catch (e: Exception) {
@@ -240,8 +234,14 @@ class ChapterImageEmbedder(
                         return@withContext null
                     }
 
+                    val bytes = resp.body.bytes()
+                    if (isHtmlPage(bytes)) {
+                        logcat(LogPriority.WARN) { "ChapterImageEmbedder: Got a web page instead of an image: $url" }
+                        return@withContext null
+                    }
+
                     val contentType = resp.header("Content-Type") ?: "image/jpeg"
-                    mimeType = when {
+                    mimeType = imageTypeOf(bytes) ?: when {
                         contentType.contains("png") -> "image/png"
                         contentType.contains("gif") -> "image/gif"
                         contentType.contains("webp") -> "image/webp"
@@ -250,7 +250,7 @@ class ChapterImageEmbedder(
                         else -> "image/jpeg"
                     }
 
-                    imageBytes = resp.body.bytes()
+                    imageBytes = bytes
                 }
             }
 
@@ -276,6 +276,29 @@ class ChapterImageEmbedder(
             null
         }
     }
+
+    /** The image type [bytes] start with, or null when they aren't a known image. */
+    internal fun imageTypeOf(bytes: ByteArray): String? {
+        fun ascii(from: Int, to: Int) =
+            if (bytes.size >= to) String(bytes, from, to - from, Charsets.ISO_8859_1) else ""
+        return when {
+            ascii(1, 4) == "PNG" -> "image/png"
+            ascii(0, 4) == "GIF8" -> "image/gif"
+            ascii(0, 3) == "\u00FF\u00D8\u00FF" -> "image/jpeg"
+            ascii(0, 4) == "RIFF" && ascii(8, 12) == "WEBP" -> "image/webp"
+            ascii(4, 8) == "ftyp" && ascii(8, 12) in AVIF_BRANDS -> "image/avif"
+            !isHtmlPage(bytes) && textStart(bytes).let { it.startsWith("<") && "<svg" in it } -> "image/svg+xml"
+            else -> null
+        }
+    }
+
+    internal fun isHtmlPage(bytes: ByteArray): Boolean =
+        textStart(bytes).let { it.startsWith("<!doctype html") || it.startsWith("<html") }
+
+    private fun textStart(bytes: ByteArray): String =
+        String(bytes, 0, minOf(bytes.size, TEXT_START_BYTES), Charsets.UTF_8)
+            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+            .lowercase()
 
     /**
      * Compress an image to fit within the size limit.
@@ -305,5 +328,7 @@ class ChapterImageEmbedder(
 
     private companion object {
         const val RETRY_DELAY_MS = 1_000L
+        const val TEXT_START_BYTES = 1024
+        val AVIF_BRANDS = setOf("avif", "avis")
     }
 }

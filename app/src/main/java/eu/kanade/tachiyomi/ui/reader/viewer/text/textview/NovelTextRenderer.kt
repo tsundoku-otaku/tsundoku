@@ -64,7 +64,9 @@ internal class NovelTextRenderer(
                 val widthPx = block.chunkViews.firstOrNull()
                     ?.let { it.width - it.paddingLeft - it.paddingRight }
                     ?.takeIf { it > 0 }
-                    ?: activity.resources.displayMetrics.widthPixels
+                    // Not laid out yet: the screen minus the side margins, or images are cut at the sides.
+                    ?: activity.resources.displayMetrics.widthPixels -
+                    ((preferences.novelMarginLeft.get() + preferences.novelMarginRight.get()) * density).toInt()
                 val baseUrl = withContext(Dispatchers.IO) { imageBaseUrl(processed.chapterUrl) }
                 val originals = withContext(Dispatchers.Default) { HtmlUtils.savedImageOriginals(processedContent) }
                 CoilImageGetter(activity, scope, widthPx, block::chunkViewFor, baseUrl, originals)

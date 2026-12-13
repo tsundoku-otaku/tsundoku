@@ -80,4 +80,23 @@ class ChapterImageEmbedderTest {
     fun `no base without a usable url`() {
         assertEquals(null, embedder.absoluteBase(null, null))
     }
+
+    @Test
+    fun `images are recognized by their bytes`() {
+        fun bytes(text: String) = text.toByteArray(Charsets.ISO_8859_1)
+        assertEquals("image/png", embedder.imageTypeOf(bytes("\u0089PNG\r\n")))
+        assertEquals("image/gif", embedder.imageTypeOf(bytes("GIF89a")))
+        assertEquals("image/jpeg", embedder.imageTypeOf(bytes("\u00FF\u00D8\u00FF\u00E0")))
+        assertEquals("image/webp", embedder.imageTypeOf(bytes("RIFF1234WEBPVP8 ")))
+        assertEquals("image/avif", embedder.imageTypeOf(bytes("1234ftypavif")))
+        assertEquals("image/svg+xml", embedder.imageTypeOf(bytes("<?xml version=\"1.0\"?>\n<svg></svg>")))
+        assertEquals(null, embedder.imageTypeOf(bytes("")))
+    }
+
+    @Test
+    fun `a web page is not an image even with an svg in it`() {
+        val page = "\n<!DOCTYPE HTML>\n<html><body><svg></svg></body></html>".toByteArray()
+        assertEquals(true, embedder.isHtmlPage(page))
+        assertEquals(null, embedder.imageTypeOf(page))
+    }
 }
