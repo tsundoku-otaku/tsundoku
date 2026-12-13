@@ -1599,28 +1599,30 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             handoffTarget != null -> handoffTarget to 0
             narration.sessionActive -> narration.currentLocation ?: narration.pendingLocation
             isTtsActive() -> {
-                val progress = ttsController.getParagraphProgress()
+                val paragraphIndex = ttsController.getParagraphProgress().first
                 ttsController.ttsPlaybackChapterId?.let { id ->
                     ttsController.currentCharOffset()?.let { offset ->
                         // The offset is in the spoken text; narration expects rendered-text
                         // offsets. The map is only used against the rendered text it was
-                        // built from.
-                        val bounds = loadedChapters.getOrNull(progress.first)?.block
-                            ?.paragraphBoundsByNewline()
-                        val spoken = loadedChapters.firstOrNull { it.chapter.chapter.id == id }
-                            ?.block?.fullText?.let { text -> ttsSpokenForPlayback(text) }
+                        // built from. Bounds and map both come from the playback chapter
+                        // resolved by id; paragraphIndex is a paragraph index, not a chapter one.
+                        val loaded = loadedChapters.firstOrNull { it.chapter.chapter.id == id }
+                        val bounds = loaded?.block?.paragraphBoundsByNewline()
+                        val spoken = loaded?.block?.fullText?.let { text -> ttsSpokenForPlayback(text) }
                         val location = when {
                             // Exact conversion against the announcements built for playback.
                             spoken != null -> spoken.toSourceOffset(offset)
-                            // No announcements exist for this chapter: the offset is already
-                            // a valid rendered-text offset.
-                            ttsSpokenSourceText == null -> offset
-                            // Stale announcements: the offset cannot be converted, so anchor to
-                            // the end of the current rendered paragraph (or the chapter end when
-                            // the paragraph is out of bounds) so the chapter-end check can
-                            // legitimately trigger next-chapter continuation.
+                            // No announcement map exists at all (announcements off, or the
+                            // chapter has no images): the spoken text equals the rendered
+                            // text, so the offset is already a valid rendered-text offset.
+                            ttsSpoken == null -> offset
+                            // Stale map (built for another chapter or older text): the offset
+                            // cannot be converted, so anchor to the end of the current rendered
+                            // paragraph (or the chapter end when the paragraph is out of bounds)
+                            // so the chapter-end check can legitimately trigger next-chapter
+                            // continuation.
                             else -> {
-                                val paragraphEnd = bounds?.getOrNull(progress.first)?.second
+                                val paragraphEnd = bounds?.getOrNull(paragraphIndex)?.second
                                 paragraphEnd ?: bounds?.lastOrNull()?.second ?: 0
                             }
                         }
