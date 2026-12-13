@@ -32,7 +32,7 @@ internal class ParagraphSpacingSpan(private val spacingPx: Int) : LineHeightSpan
 internal class ImageLineSpan(
     drawable: Drawable,
     source: String?,
-    private val lineSpacing: Float,
+    private val lineSpacing: () -> Float,
 ) : ImageSpan(drawable, source.orEmpty(), ALIGN_BOTTOM), LineHeightSpan {
 
     override fun chooseHeight(
@@ -45,6 +45,9 @@ internal class ImageLineSpan(
     ) {
         val at = (text as? Spanned)?.getSpanStart(this) ?: return
         if (at !in start until end) return
+        // No spacing is added below a layout's last line.
+        if (end == text.length && text[end - 1] != '\n') return
+        val lineSpacing = lineSpacing()
         val height = drawable.bounds.height()
         // Only when the image sets the line's height; a small inline image keeps the text's spacing.
         if (lineSpacing <= 1f || height <= 0 || -fm.ascent > height) return

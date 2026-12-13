@@ -472,7 +472,8 @@ object HtmlUtils {
     }
 
     private val LAZY_SRC_ATTRIBUTES = listOf("data-src", "data-lazy-src", "data-original", "data-lazy")
-    private val LAZY_PLACEHOLDER_NAME = Regex("(?i)(blank|placeholder|lazy|loading|spacer|pixel|1x1)[^/]*\\.(gif|png|svg|jpe?g|webp)")
+    private val LAZY_PLACEHOLDER_NAME =
+        Regex("(?i)(blank|placeholder|lazy|loading|spacer|pixel|1x1)[^/]*\\.(gif|png|svg|jpe?g|webp)")
 
     // Lazy loaders copy data-src/data-srcset into place later, after <base> is gone.
     private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "poster", "data-src")

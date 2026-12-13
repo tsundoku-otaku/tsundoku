@@ -256,26 +256,6 @@ internal object NovelWebViewDocumentBuilder {
                         user-select: none;
                         -webkit-user-select: none;
                     }
-                    .td-img-error-msg { font-weight: bold; opacity: 0.85; }
-                    .td-img-error-url {
-                        opacity: 0.7;
-                        font-size: 0.85em;
-                        word-break: break-all;
-                        max-width: 100%;
-                        display: -webkit-box;
-                        -webkit-line-clamp: 3;
-                        -webkit-box-orient: vertical;
-                        overflow: hidden;
-                    }
-                    .td-img-error-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-                    .td-img-error-actions button {
-                        font: inherit;
-                        color: inherit;
-                        background: rgba(150, 150, 150, 0.25);
-                        border: 1px solid currentColor;
-                        border-radius: 16px;
-                        padding: 6px 14px;
-                    }
                     $hideHeadingCss
                     $mediaBlockCss
                 </style>

@@ -2539,10 +2539,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    // Proxies image requests through a disk-cached OkHttp client for sources whose images fail in WebView's own stack.
     // Why an image request failed, for the page's error box.
     private val imageErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    // Proxies image requests through a disk-cached OkHttp client for sources whose images fail in WebView's own stack.
     private fun interceptRemoteImage(
         url: String,
         request: android.webkit.WebResourceRequest,
@@ -3167,7 +3167,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         var contents = [];
                         var nodes = document.querySelectorAll('${CHAPTER_TAG_NAME}');
                         for (var i = 0; i < nodes.length; i++) {
-                            var html = nodes[i].innerHTML;
+                            var html = window.__TD_CHAPTER_HTML__ ? window.__TD_CHAPTER_HTML__(nodes[i]) : nodes[i].innerHTML;
                             var chapterId = nodes[i].getAttribute('${CHAPTER_ID_ATTR}');
                             contents.push({id: chapterId, content: html});
                         }

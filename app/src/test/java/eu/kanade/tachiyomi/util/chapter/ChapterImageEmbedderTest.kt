@@ -56,6 +56,16 @@ class ChapterImageEmbedderTest {
     }
 
     @Test
+    fun `escaped ampersands are requested plain and written back escaped`() {
+        val raw = "https://x.com/a.jpg?w=1&amp;sig=2"
+        val url = embedder.unescapeUrl(raw)
+        assertEquals("https://x.com/a.jpg?w=1&sig=2", url)
+        assertEquals(raw, embedder.escapeUrlLike(raw, url))
+        // A url in a <style> block isn't entity-escaped, so it stays as written.
+        assertEquals(url, embedder.escapeUrlLike(url, url))
+    }
+
+    @Test
     fun `relative chapter paths resolve against the source site`() {
         assertEquals("https://x.com/novel/ch-1", embedder.absoluteBase("/novel/ch-1", "https://x.com"))
         assertEquals("https://x.com/ch-1", embedder.absoluteBase("ch-1", "https://x.com/"))

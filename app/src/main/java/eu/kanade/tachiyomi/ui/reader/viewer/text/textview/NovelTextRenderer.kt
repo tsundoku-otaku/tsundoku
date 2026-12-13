@@ -83,7 +83,7 @@ internal class NovelTextRenderer(
                 SpannableStringBuilder(spanned).also {
                     if (!plainTextMode) {
                         replaceLinkSpans(it)
-                        replaceImageSpans(it, preferences.novelLineHeight.get())
+                        replaceImageSpans(it)
                     }
                 }
             }
@@ -258,14 +258,14 @@ internal class NovelTextRenderer(
         img.attr("src", best.first)
     }
 
-    private fun replaceImageSpans(text: SpannableStringBuilder, lineSpacing: Float) {
+    private fun replaceImageSpans(text: SpannableStringBuilder) {
         for (span in text.getSpans(0, text.length, android.text.style.ImageSpan::class.java)) {
             if (span is ImageLineSpan) continue
             val start = text.getSpanStart(span)
             val end = text.getSpanEnd(span)
             val flags = text.getSpanFlags(span)
             text.removeSpan(span)
-            text.setSpan(ImageLineSpan(span.drawable, span.source, lineSpacing), start, end, flags)
+            text.setSpan(ImageLineSpan(span.drawable, span.source, preferences.novelLineHeight::get), start, end, flags)
         }
     }
 

@@ -326,7 +326,8 @@ internal class NovelWebViewImageCache(
             return SCHEME_REF.replace(html) { m ->
                 val id = m.groupValues[1].toLongOrNull() ?: chapterId
                 val encoded = m.groupValues[2]
-                val path = runCatching { URLDecoder.decode(encoded.replace("+", "%2B"), "UTF-8") }.getOrNull()
+                // "+" is an encoded space here; a literal plus is always written %2B.
+                val path = runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull()
                     ?: return@replace m.value
                 assetUrl(id, path)
             }

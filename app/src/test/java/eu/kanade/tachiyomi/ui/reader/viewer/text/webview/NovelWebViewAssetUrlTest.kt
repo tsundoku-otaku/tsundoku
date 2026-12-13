@@ -41,6 +41,13 @@ class NovelWebViewAssetUrlTest {
     }
 
     @Test
+    fun `spaces encoded as plus and encoded pluses are told apart`() {
+        val out = NovelWebViewImageCache.toWebUrls("<img src=\"${scheme}Images%2Fmy+image%2B1.png\">", chapterId = 3)
+        val url = out.substringAfter("src=\"").substringBefore('"')
+        assertEquals(3L to "Images/my image+1.png", NovelWebViewImageCache.parseAssetUrl(url))
+    }
+
+    @Test
     fun `relative url inside a chapter stylesheet resolves to the sibling asset`() {
         val css = java.net.URI(NovelWebViewImageCache.assetUrl(3, "OEBPS/Styles/style.css"))
         val resolved = css.resolve("../Images/bg.png").toString()
@@ -54,7 +61,7 @@ class NovelWebViewAssetUrlTest {
 
     @Test
     fun `non asset urls are not parsed`() {
-        assertNull(NovelWebViewImageCache.parseAssetUrl("${prefix}"))
+        assertNull(NovelWebViewImageCache.parseAssetUrl("$prefix"))
         assertNull(NovelWebViewImageCache.parseAssetUrl("${prefix}zz/a.png"))
     }
 

@@ -61,13 +61,13 @@ class ChapterImageEmbedder(
         val originals = mutableMapOf<String, String>()
         for (imageUrl in imageUrls) {
             try {
-                val absoluteUrl = resolveUrl(imageUrl.trim(), pageUrl)
+                val absoluteUrl = resolveUrl(unescapeUrl(imageUrl.trim()), pageUrl)
                 if (!absoluteUrl.startsWith("http://") && !absoluteUrl.startsWith("https://")) {
                     logcat(LogPriority.WARN) { "ChapterImageEmbedder: Can't resolve image $imageUrl against $pageUrl" }
                     continue
                 }
                 // A failed image keeps its absolute address, so the reader can still fetch it online.
-                if (absoluteUrl != imageUrl) replacements[imageUrl] = absoluteUrl
+                replacements[imageUrl] = escapeUrlLike(imageUrl, absoluteUrl)
                 val imageResponse = downloadAndEncodeImage(absoluteUrl, pageUrl, source, sourceBaseUrl)
 
                 if (imageResponse != null) {
@@ -108,6 +108,12 @@ class ChapterImageEmbedder(
         HtmlAssetRewriter.rewriteImageUrls(html, originalOf = originals::get, toScheme = replacements::get)
     }
 
+    // Urls are read out of raw HTML, where an attribute's & is usually written &amp;.
+    internal fun unescapeUrl(url: String): String = org.jsoup.parser.Parser.unescapeEntities(url, true)
+
+    internal fun escapeUrlLike(rawUrl: String, url: String): String =
+        if (rawUrl.contains("&amp;")) url.replace("&", "&amp;") else url
+
     /** [baseUrl] made absolute against the source's site when it's a relative chapter path. */
     internal fun absoluteBase(baseUrl: String?, sourceBaseUrl: String?): String? {
         val base = baseUrl?.trim().orEmpty()
@@ -130,7 +136,10 @@ class ChapterImageEmbedder(
         val host = url.toHttpUrlOrNull()?.host
         val sourceHost = sourceBaseUrl?.toHttpUrlOrNull()?.host
         val onSourceSite = host != null && httpSource != null &&
-            eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient.isSourceHost(host, sourceHost)
+            eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient.isSourceHost(
+                host,
+                sourceHost,
+            )
         val builder = Request.Builder().url(url)
         if (onSourceSite) {
             builder.headers(httpSource.headers)
@@ -216,7 +225,10 @@ class ChapterImageEmbedder(
 
                 // One retry for a dropped connection or a server error; client errors (403, 404) are final.
                 var response = runCatching { imageClient.newCall(request).execute() }
-                    .getOrElse { kotlinx.coroutines.delay(RETRY_DELAY_MS); imageClient.newCall(request).execute() }
+                    .getOrElse {
+                        kotlinx.coroutines.delay(RETRY_DELAY_MS)
+                        imageClient.newCall(request).execute()
+                    }
                 if (response.code >= 500) {
                     response.close()
                     kotlinx.coroutines.delay(RETRY_DELAY_MS)

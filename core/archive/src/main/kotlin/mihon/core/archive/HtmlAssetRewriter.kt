@@ -36,6 +36,7 @@ object HtmlAssetRewriter {
         "(?<![\\w:-])data-src(\\s*=\\s*)(?:([\"'])(.*?)\\2|([^\\s\"'>]+))",
         RegexOption.IGNORE_CASE,
     )
+
     // background-image and the background shorthand, with the url anywhere in the value.
     private val BG_IMAGE_CSS_REGEX = Regex(
         "(background(?:-image)?\\s*:[^;\"}]*?)url\\s*\\(\\s*([\"']?)([^\"')]+)\\2\\s*\\)",

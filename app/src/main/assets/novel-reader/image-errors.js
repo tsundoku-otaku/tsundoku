@@ -8,6 +8,13 @@
     var BOX = 'td-img-error';
     var ASSET_PREFIX = '__ASSET_PREFIX__';
     var LABELS = __LABELS__;
+    var BOX_CSS =
+        '.td-img-error-msg { font-weight: bold; opacity: 0.85; }' +
+        '.td-img-error-url { opacity: 0.7; font-size: 0.85em; word-break: break-all; max-width: 100%;' +
+        ' display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }' +
+        '.td-img-error-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }' +
+        '.td-img-error-actions button { font: inherit; color: inherit; background: rgba(150, 150, 150, 0.25);' +
+        ' border: 1px solid currentColor; border-radius: 16px; padding: 6px 14px; }';
 
     // Chapter assets show as their path in the book, not the reader's internal url.
     function displayUrl(url) {
@@ -89,11 +96,17 @@
         actions.appendChild(button(LABELS.copy, function () {
             if (window.Android && window.Android.copyImageUrl) window.Android.copyImageUrl(original || url);
         }));
-        box.appendChild(msg);
-        box.appendChild(link);
-        box.appendChild(actions);
+        // In a shadow root, so read-aloud, page scripts and saved edits never see the box's text.
+        var root = box.attachShadow({ mode: 'open' });
+        var style = document.createElement('style');
+        style.textContent = BOX_CSS;
+        root.appendChild(style);
+        root.appendChild(msg);
+        root.appendChild(link);
+        root.appendChild(actions);
         img.__tdErrorBox = box;
         img.__tdDisplay = img.style.display;
+        box.setAttribute('data-td-display', img.__tdDisplay);
         img.style.display = 'none';
         img.parentNode.insertBefore(box, img.nextSibling);
     }
@@ -130,4 +143,19 @@
     document.addEventListener('DOMContentLoaded', function () { scan(); });
     window.addEventListener('load', function () { scan(); });
     window.__TD_SCAN_IMAGE_ERRORS__ = scan;
+
+    // The chapter's HTML without the error boxes, with the images they stand in for visible again.
+    window.__TD_CHAPTER_HTML__ = function (node) {
+        if (!node.querySelector('.' + BOX)) return node.innerHTML;
+        var copy = node.cloneNode(true);
+        copy.querySelectorAll('.' + BOX).forEach(function (box) {
+            var img = box.previousElementSibling;
+            if (img && img.tagName === 'IMG') {
+                img.style.display = box.getAttribute('data-td-display') || '';
+                if (!img.getAttribute('style')) img.removeAttribute('style');
+            }
+            box.parentNode.removeChild(box);
+        });
+        return copy.innerHTML;
+    };
 })();

@@ -17,8 +17,6 @@ import coil3.imageLoader
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
-import coil3.size.Dimension as CoilDimension
-import coil3.size.Size as CoilSize
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
@@ -36,6 +34,8 @@ import logcat.logcat
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
+import coil3.size.Dimension as CoilDimension
+import coil3.size.Size as CoilSize
 
 internal class DrawableWrapper : Drawable() {
     var innerDrawable: Drawable? = null
@@ -462,7 +462,12 @@ internal class ImageErrorDrawable(
         val cx = rect.centerX()
         val truncate = android.text.TextUtils.TruncateAt.MIDDLE
         val line = android.text.TextUtils.ellipsize(detail, detailPaint, maxWidth, truncate)
-        val heading = android.text.TextUtils.ellipsize(title, titlePaint, maxWidth, android.text.TextUtils.TruncateAt.END)
+        val heading = android.text.TextUtils.ellipsize(
+            title,
+            titlePaint,
+            maxWidth,
+            android.text.TextUtils.TruncateAt.END,
+        )
         val gap = 6 * density
         canvas.drawText(heading, 0, heading.length, cx, rect.centerY() - gap, titlePaint)
         canvas.drawText(line, 0, line.length, cx, rect.centerY() + gap + detailPaint.textSize, detailPaint)

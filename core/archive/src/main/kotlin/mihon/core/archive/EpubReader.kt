@@ -337,7 +337,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                         !src.startsWith(NOVEL_IMAGE_SCHEME)
                     ) {
                         val imagePath = resolveZipPath(imageBasePath, src)
-                        val novelUrl = "$NOVEL_IMAGE_SCHEME${java.net.URLEncoder.encode(imagePath, "UTF-8")}"
+                        val novelUrl = novelImageUrl(imagePath)
                         if (img.hasAttr("src")) {
                             img.attr("src", novelUrl)
                         } else {
@@ -557,7 +557,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 val imagePath = resolveZipPath(imageBasePath, src)
                 val replacement = when {
                     useReaderImageScheme -> {
-                        "$NOVEL_IMAGE_SCHEME${java.net.URLEncoder.encode(imagePath, "UTF-8")}"
+                        novelImageUrl(imagePath)
                     }
                     imageCollector != null -> {
                         val bytes = runCatching {

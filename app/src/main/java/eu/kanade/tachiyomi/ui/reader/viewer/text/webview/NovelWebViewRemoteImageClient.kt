@@ -62,8 +62,13 @@ internal object NovelWebViewRemoteImageClient {
 
     // Transfer headers describe OkHttp's response, not the decoded body; WebView drops the image on a stale one.
     private val DROPPED_RESPONSE_HEADERS = setOf(
-        "content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive",
-        "set-cookie", "content-type",
+        "content-encoding",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "keep-alive",
+        "set-cookie",
+        "content-type",
     )
 
     fun forwardedHeaders(headers: okhttp3.Headers): Map<String, String> =
