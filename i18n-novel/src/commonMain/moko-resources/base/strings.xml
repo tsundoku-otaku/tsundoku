@@ -569,6 +569,7 @@
     <string name="pref_novel_tts_voice">Voice</string>
     <string name="pref_novel_tts_voice_default">System default</string>
     <string name="pref_novel_tts_auto_next">Auto-play next chapter</string>
+    <string name="pref_novel_tts_text_detection_fix">Fix TTS text detection for degraded chapters</string>
 
     <!-- Translation Settings -->
     <string name="pref_novel_translation_settings">Translation</string>

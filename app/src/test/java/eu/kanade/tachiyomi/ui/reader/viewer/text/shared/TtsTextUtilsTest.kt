@@ -39,7 +39,12 @@ class TtsTextUtilsTest {
         // The break should land at the space (index 10), not mid-word.
         assertTrue(chunks.first().trim().isNotEmpty())
         chunks.forEach { chunk -> assertTrue(chunk.isNotEmpty()) }
-        assertEquals(text.replace("\\s+".toRegex(), " ").trim(), chunks.joinToString(" ").trim())
+        // No chunk may exceed the engine limit, even when the tail has no boundary to break at.
+        chunks.forEach { chunk ->
+            assertTrue(chunk.length <= 15, "Chunk exceeded maxLength: length=${chunk.length}")
+        }
+        // Hard splits (no boundary available) join without a space, so compare content only.
+        assertEquals(text.replace(" ", ""), chunks.joinToString("").replace(" ", ""))
     }
 
     @Test
@@ -79,6 +84,31 @@ class TtsTextUtilsTest {
             assertTrue(chunk.length <= maxLen, "Chunk exceeded maxLength: length=${chunk.length}")
         }
         assertEquals(text, chunks.joinToString(""))
+    }
+
+    @Test
+    fun `splitTextForTts caps chunk when first space is beyond maxLength`() {
+        // Regression: the old lookahead could break past the limit and emit an oversized chunk.
+        val text = "a".repeat(4) + " ".repeat(3) + "b".repeat(300)
+        val maxLen = 100
+        val chunks = TtsTextUtils.splitTextForTts(text, maxLen)
+        chunks.forEach { chunk ->
+            assertTrue(chunk.length <= maxLen, "Chunk exceeded maxLength: length=${chunk.length}")
+        }
+        assertEquals(text.replace(" ", ""), chunks.joinToString("").replace(" ", ""))
+    }
+
+    @Test
+    fun `splitTextForTts caps chunk when text starts with whitespace`() {
+        // Regression: a leading space made the first-space lookahead bail out and emit the whole
+        // remaining text as one chunk.
+        val text = " ".repeat(3) + "a".repeat(300)
+        val maxLen = 100
+        val chunks = TtsTextUtils.splitTextForTts(text, maxLen)
+        chunks.forEach { chunk ->
+            assertTrue(chunk.length <= maxLen, "Chunk exceeded maxLength: length=${chunk.length}")
+        }
+        assertEquals(text.trim(), chunks.joinToString(""))
     }
 
     // ── computeTtsStepTargetChunk ────────────────────────────────────────────

@@ -15,40 +15,28 @@ object TtsTextUtils {
     }
 
     fun splitTextForTts(text: String, maxLength: Int): List<String> {
+        if (maxLength <= 0) return listOf(text)
         val chunks = mutableListOf<String>()
-        val hasSpaces = ' ' in text
-        var remaining = text
+        var remaining = text.trim()
 
-        while (remaining.isNotEmpty()) {
-            if (remaining.length <= maxLength) {
-                chunks.add(remaining)
-                break
-            }
-
-            var breakPoint = maxLength
-
+        while (remaining.length > maxLength) {
             val slice = remaining.substring(0, maxLength)
+            // Prefer a sentence end, then a word space, in the latter half of the slice. Without
+            // a suitable boundary the chunk is hard-split at the limit: an utterance must never
+            // exceed the engine's max input length, whatever the detection produced.
             val sentenceEnd = slice.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'))
-            if (sentenceEnd > maxLength / 2) {
-                breakPoint = sentenceEnd + 1
-            } else {
-                val lastSpace = slice.lastIndexOf(' ')
-                if (lastSpace > maxLength / 2) {
-                    breakPoint = lastSpace + 1
-                } else if (hasSpaces) {
-                    val nextSpace = remaining.indexOf(' ')
-                    if (nextSpace > 0) {
-                        breakPoint = nextSpace + 1
-                    } else {
-                        chunks.add(remaining.trim())
-                        break
-                    }
-                }
+            val lastSpace = slice.lastIndexOf(' ')
+            val breakPoint = when {
+                sentenceEnd > maxLength / 2 -> sentenceEnd + 1
+                lastSpace > maxLength / 2 -> lastSpace + 1
+                lastSpace > 0 -> lastSpace + 1
+                else -> maxLength
             }
 
             chunks.add(remaining.substring(0, breakPoint).trim())
             remaining = remaining.substring(breakPoint).trim()
         }
+        if (remaining.isNotEmpty()) chunks.add(remaining)
 
         return chunks
     }

@@ -146,7 +146,7 @@ private fun NovelReaderSettingsDialog(
                     0 -> NovelReadingTab(viewModel, renderingMode)
                     1 -> NovelAppearanceTab(viewModel, renderingMode)
                     2 -> NovelControlsTab(viewModel, renderingMode)
-                    3 -> NovelTtsTab(viewModel)
+                    3 -> NovelTtsTab(viewModel, renderingMode)
                     4 -> NovelAdvancedTab(viewModel, renderingMode)
                 }
             }

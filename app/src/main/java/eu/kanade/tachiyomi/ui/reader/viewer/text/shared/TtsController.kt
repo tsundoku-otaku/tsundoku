@@ -204,14 +204,9 @@ class TtsController(
         ttsChunkParagraphIndexes = chunkParagraphIndexes
 
         if (chunks.isEmpty()) {
-            // Blank chapter: reset the start state and stop.
-            ttsCurrentChunkIndex = 0
-            ttsResumeChunkIndex = 0
-            hasViewportStartOverride = false
-            startCharOffset = null
-            alignStartToSentence = false
-            cutChunkIndex = -1
-            cutChunkOffset = 0
+            // Blank chapter: follow the stop path instead of returning with autoplay still set,
+            // which would leave the session reporting "starting" with no utterance to resume.
+            stop()
             return
         }
 

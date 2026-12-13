@@ -154,10 +154,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         // Installed once as window.__tdTtsParagraphs; every call first normalizes degraded markup
         // (when the document state changed): runs of inline-level siblings outside any p are wrapped
         // into layout-transparent <td-tts-line> lines — split at <br> and block-display elements,
-        // with a line merged into the previous wrapped line when it continues that line's sentence —
-        // so sources that emit bare div/span/font lines are detected per line instead of as one huge
-        // paragraph. The wrapper is an unstyled custom inline element, so it generates no box of its
-        // own and changes nothing the user sees; all paragraph entries stay real DOM elements.
+        // with a line merged into the previous wrapped line only when no <br> separates them and
+        // it continues that line's sentence — so sources that emit bare div/span/font lines are
+        // detected per line instead of as one huge paragraph. Source <br> elements are never
+        // removed, so the page's rendering is untouched. The wrapper is an unstyled custom inline
+        // element, so it generates no box of its own and changes nothing the user sees; all
+        // paragraph entries stay real DOM elements.
         // Nested matches (li > p, blockquote > p, td > p) keep only the innermost element so text is
         // not read twice, and a chapter with no standard paragraph element at all falls back to its
         // innermost text-holding elements. Setting window.__tdTtsDetectionFix = false restores the
@@ -179,8 +181,13 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
                 function stateKey() {
                     var count = document.querySelectorAll('$CHAPTER_TAG_NAME').length;
+                    // The wrapper count catches a structural rebuild with identical text (e.g. a
+                    // media reload replacing a chapter's innerHTML): the old wrappers are gone,
+                    // so the key changes and normalization runs again. It settles after one
+                    // idempotent re-pass.
                     return (window.__tdTtsDetectionFix !== false) + ':' + count + ':' +
-                        (document.body ? document.body.textContent.length : 0);
+                        (document.body ? document.body.textContent.length : 0) + ':' +
+                        document.querySelectorAll('td-tts-line').length;
                 }
 
                 // Legacy detection (fix disabled): standard paragraph elements only, body children
@@ -271,8 +278,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         var prevText = textOf(prev);
                         if (prevText && !isSeparator(prevText) && !endsSentence(prevText) &&
                             prevText.length + runText.length < MERGE_LIMIT) {
-                            // The br that separated the lines is gone, so the merge inserts the
-                            // word space the line break stood for.
+                            // The run's elements were adjacent (no br between them, which the
+                            // prev scan stops at), so the merge inserts the word space the
+                            // source markup did not render.
                             var prevRaw = prev.textContent || '';
                             if (prevRaw.length && !/\s$/.test(prevRaw)) {
                                 prev.appendChild(document.createTextNode(' '));
@@ -299,35 +307,24 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         if (el.nodeType !== 1 ||
                             (el.closest && (el.closest('p') || el.closest('pre') || el.closest('td-tts-line')))) continue;
                         var current = [];
-                        var consumedBr = false;
                         var children = Array.prototype.slice.call(el.childNodes);
                         for (var i = 0; i < children.length; i++) {
                             var child = children[i];
                             if (child.nodeType === 1 && child.tagName === 'BR') {
-                                // Only a br that terminated a wrapped run is consumed, so a br
-                                // between two paragraphs survives a re-pass untouched.
-                                if (flush(current)) {
-                                    current = [];
-                                    // The first br of a consecutive run separates wrapped lines
-                                    // and is consumed; a second one stays, so the paragraph gap
-                                    // it rendered survives.
-                                    if (consumedBr) {
-                                        consumedBr = false;
-                                    } else {
-                                        if (child.parentNode) child.parentNode.removeChild(child);
-                                        consumedBr = true;
-                                    }
-                                }
+                                // The source br always stays in the DOM: removing it would reflow
+                                // the lines it separates. It also ends the current run, so the
+                                // next line becomes its own paragraph instead of merging across
+                                // the break.
+                                flush(current);
+                                current = [];
                                 continue;
                             }
                             if (runMember(child)) {
                                 current.push(child);
-                                consumedBr = false;
                                 continue;
                             }
                             flush(current);
                             current = [];
-                            consumedBr = false;
                         }
                         flush(current);
                     }
@@ -364,8 +361,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     // state key lives on window rather than in a closure variable.
                     var key = stateKey();
                     if (key !== window.__tdTtsWrappedKey) {
-                        window.__tdTtsWrappedKey = key;
                         try { normalize(); } catch (e) {}
+                        // Store the post-normalize key: the wrappers just added are part of the
+                        // settled state, so a later rebuild that drops them (same text, fresh
+                        // markup) changes the key again and triggers a fresh normalization.
+                        window.__tdTtsWrappedKey = stateKey();
                     }
                     var matched = Array.prototype.slice.call(document.querySelectorAll(SELECTORS));
                     var els = [];
@@ -3367,6 +3367,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         }
 
                         if (window.__tdNarration) window.__tdNarration.clear();
+                        // TTS normalization wrappers are transient segmentation, not content:
+                        // unwrap them (children and edits stay in place) so the saved chapter
+                        // HTML holds only the source markup plus the user's edits.
+                        var ttsLines = document.querySelectorAll('td-tts-line');
+                        for (var w = 0; w < ttsLines.length; w++) {
+                            var ttsLine = ttsLines[w];
+                            var ttsLineParent = ttsLine.parentNode;
+                            if (!ttsLineParent) continue;
+                            while (ttsLine.firstChild) ttsLineParent.insertBefore(ttsLine.firstChild, ttsLine);
+                            ttsLineParent.removeChild(ttsLine);
+                        }
+                        window.__tdTtsWrappedKey = null;
                         var contents = [];
                         var nodes = document.querySelectorAll('${CHAPTER_TAG_NAME}');
                         for (var i = 0; i < nodes.length; i++) {
@@ -5056,21 +5068,54 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     /**
      * The TTS text-detection fix toggled mid-playback: the collected paragraph list changes with
      * it, so push the new flag into the page and restart from the current paragraph with the new
-     * segmentation.
+     * segmentation. Disabling the fix also unwraps any existing normalization wrappers right
+     * away — independently of whether TTS is playing — so the page returns to the source's markup.
      */
     private fun restartTtsForDetectionFixChange() {
+        val fixEnabled = preferences.novelTtsTextDetectionFix.get()
         pushTtsDetectionFixFlag()
+        if (!fixEnabled) unwrapTtsDetectionLines()
         if (narration.sessionActive) return
         if (ttsController.ttsChunks.isEmpty()) return
         if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
         val generation = ++ttsPointStartGeneration
-        speakFromParagraph(ttsController.getParagraphProgress().first, generation)
+        // Toggling a setting must not resume a paused session (a Resume during the restart's JS
+        // round trips is still honored by speakFromParagraph's live commit-time check).
+        speakFromParagraph(
+            ttsController.getParagraphProgress().first,
+            generation,
+            stayPaused = ttsController.isPaused(),
+        )
     }
 
     /** Publishes the text-detection fix toggle to the page's paragraph collector. */
     private fun pushTtsDetectionFixFlag() {
         evaluateJavascriptSafe(
             "window.__tdTtsDetectionFix = ${preferences.novelTtsTextDetectionFix.get()};",
+        )
+    }
+
+    /**
+     * Removes every TTS normalization wrapper from the page and invalidates the collection memo,
+     * so the next collection re-normalizes (or, with the fix off, re-reads the legacy markup).
+     * Unwrapping moves the wrapped children back to their original parents, so no content or
+     * in-progress edits are lost.
+     */
+    private fun unwrapTtsDetectionLines() {
+        evaluateJavascriptSafe(
+            """
+            (function() {
+                var leftovers = document.querySelectorAll('td-tts-line');
+                for (var i = 0; i < leftovers.length; i++) {
+                    var line = leftovers[i];
+                    var parent = line.parentNode;
+                    if (!parent) continue;
+                    while (line.firstChild) parent.insertBefore(line.firstChild, line);
+                    parent.removeChild(line);
+                }
+                window.__tdTtsWrappedKey = null;
+            })();
+            """.trimIndent(),
         )
     }
 

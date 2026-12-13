@@ -1529,7 +1529,7 @@ private fun RegexEditDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel) {
+internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel, renderingMode: String) {
     val context = LocalContext.current
     val ttsVoice by viewModel.preferences.novelTtsVoice.collectAsState()
     val ttsEnableHighlight by viewModel.preferences.novelTtsEnableHighlight.collectAsState()
@@ -1676,11 +1676,14 @@ internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel) {
         }
     }
 
-    // TTS text detection for degraded chapter markup (bare div/span lines, nested boxes)
-    CheckboxItem(
-        label = "Fix TTS text detection for degraded chapters",
-        pref = viewModel.preferences.novelTtsTextDetectionFix,
-    )
+    // TTS text detection for degraded chapter markup (bare div/span lines, nested boxes).
+    // WebView-only: the TextView renderer speaks its already-extracted text directly.
+    if (renderingMode == "webview") {
+        CheckboxItem(
+            label = stringResource(TDMR.strings.pref_novel_tts_text_detection_fix),
+            pref = viewModel.preferences.novelTtsTextDetectionFix,
+        )
+    }
 
     // Enable TTS highlighting
     CheckboxItem(
