@@ -153,15 +153,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         // Paragraph list shared by TTS extraction, highlight and chapter range so their indexes agree.
         // Installed once as window.__tdTtsParagraphs; every call first normalizes degraded markup
         // (when the document state changed): runs of inline-level siblings outside any p are wrapped
-        // into paragraphs — split at <br> and block-display elements, with a line merged into the
-        // previous wrapped paragraph when it continues that paragraph's sentence — so sources that
-        // emit bare div/span/font lines are detected per line instead of as one huge paragraph.
+        // into layout-transparent <td-tts-line> lines — split at <br> and block-display elements,
+        // with a line merged into the previous wrapped line when it continues that line's sentence —
+        // so sources that emit bare div/span/font lines are detected per line instead of as one huge
+        // paragraph. The wrapper is an unstyled custom inline element, so it generates no box of its
+        // own and changes nothing the user sees; all paragraph entries stay real DOM elements.
         // Nested matches (li > p, blockquote > p, td > p) keep only the innermost element so text is
-        // not read twice, separator-only lines ("=====") are dropped, and a chapter with no standard
-        // paragraph element at all falls back to its innermost text-holding elements.
+        // not read twice, and a chapter with no standard paragraph element at all falls back to its
+        // innermost text-holding elements. Setting window.__tdTtsDetectionFix = false restores the
+        // legacy paragraph detection (standard elements only, no DOM normalization).
         const val TTS_COLLECT_PARAGRAPHS_JS = """
             (window.__tdTtsParagraphs || (window.__tdTtsParagraphs = function() {
-                var SELECTORS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, dt, dd, figcaption, td, th';
+                var SELECTORS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, dt, dd, figcaption, td, th, td-tts-line';
+                var LEGACY_SELECTORS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
+                var WRAPPER = 'TD-TTS-LINE';
                 var BLOCK = 'div,p,ul,ol,li,table,figure,blockquote,pre,h1,h2,h3,h4,h5,h6,hr,section,article,aside,header,footer,main,dl,dt,dd,td,th,figcaption,tr';
                 var SEPARATOR = /^[=\-\u2010-\u2015~*#_\u00b7\u2022\s]{3,}$/;
                 var TERMINAL = /[.!?…'"\u201d\u2019)\]]$/;
@@ -174,7 +179,30 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
                 function stateKey() {
                     var count = document.querySelectorAll('$CHAPTER_TAG_NAME').length;
-                    return count + ':' + (document.body ? document.body.textContent.length : 0);
+                    return (window.__tdTtsDetectionFix !== false) + ':' + count + ':' +
+                        (document.body ? document.body.textContent.length : 0);
+                }
+
+                // Legacy detection (fix disabled): standard paragraph elements only, body children
+                // as the fallback, and any normalization wrappers from an earlier ON state removed
+                // so the page goes back to exactly the markup the source provided.
+                function legacyCollect() {
+                    var leftovers = document.querySelectorAll('td-tts-line');
+                    for (var w = 0; w < leftovers.length; w++) {
+                        var lw = leftovers[w];
+                        var parent = lw.parentNode;
+                        if (!parent) continue;
+                        while (lw.firstChild) parent.insertBefore(lw.firstChild, lw);
+                        parent.removeChild(lw);
+                    }
+                    window.__tdTtsWrappedKey = null;
+                    var els = Array.prototype.slice.call(document.querySelectorAll(LEGACY_SELECTORS))
+                        .filter(function (el) { return !!(el.innerText && el.innerText.trim().length > 0); });
+                    if (!els.length && document.body) {
+                        els = Array.prototype.slice.call(document.body.children)
+                            .filter(function (el) { return !!(el.innerText && el.innerText.trim().length > 0); });
+                    }
+                    return els;
                 }
 
                 function textOf(el) {
@@ -204,6 +232,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 function runMember(n) {
                     if (n.nodeType === 3) return true;
                     if (n.nodeType !== 1) return false;
+                    // A wrapped line already holds exactly one paragraph; never re-wrap it.
+                    if (n.tagName === WRAPPER) return false;
                     return inlineLevel(n) && !n.querySelector(BLOCK);
                 }
 
@@ -237,8 +267,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     while (prev && prev.nodeType === 3 && !(prev.textContent || '').replace(/\u00A0/g, ' ').trim()) {
                         prev = prev.previousSibling;
                     }
-                    if (prev && prev.nodeType === 1 && prev.tagName === 'P' &&
-                        prev.hasAttribute('data-td-tts-p')) {
+                    if (prev && prev.nodeType === 1 && prev.tagName === WRAPPER) {
                         var prevText = textOf(prev);
                         if (prevText && !isSeparator(prevText) && !endsSentence(prevText) &&
                             prevText.length + runText.length < MERGE_LIMIT) {
@@ -252,14 +281,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                             return true;
                         }
                     }
-                    var p = document.createElement('p');
-                    p.setAttribute('data-td-tts-p', '1');
-                    // Inherit everything, so wrapping changes no visible styling of the run.
-                    p.style.cssText = 'margin:0!important;padding:0!important;text-indent:0!important;' +
-                        'font-size:inherit!important;line-height:inherit!important;' +
-                        'font-family:inherit!important;font-weight:inherit!important;' +
-                        'letter-spacing:inherit!important;color:inherit!important;' +
-                        'text-align:inherit!important;';
+                    // An unstyled custom inline element: it participates in the parent's inline
+                    // layout exactly like the bare run it wraps, so rendering is unchanged.
+                    var p = document.createElement('td-tts-line');
                     parent.insertBefore(p, run[0]);
                     for (var m = 0; m < run.length; m++) p.appendChild(run[m]);
                     return true;
@@ -272,7 +296,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     )));
                     for (var g = 0; g < groups.length; g++) {
                         var el = groups[g];
-                        if (el.nodeType !== 1 || (el.closest && (el.closest('p') || el.closest('pre')))) continue;
+                        if (el.nodeType !== 1 ||
+                            (el.closest && (el.closest('p') || el.closest('pre') || el.closest('td-tts-line')))) continue;
                         var current = [];
                         var consumedBr = false;
                         var children = Array.prototype.slice.call(el.childNodes);
@@ -318,7 +343,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 function walk(el, out) {
                     if (el.nodeType !== 1) return;
                     var t = textOf(el);
-                    if (!t || isSeparator(t) || el.querySelector(BLOCK)) {
+                    if (!t || el.querySelector(BLOCK)) {
                         for (var i = 0; i < el.children.length; i++) walk(el.children[i], out);
                         return;
                     }
@@ -334,6 +359,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 }
 
                 function collect() {
+                    if (window.__tdTtsDetectionFix === false) return legacyCollect();
                     // The memoized function's body re-runs on every call, so the last-normalized
                     // state key lives on window rather than in a closure variable.
                     var key = stateKey();
@@ -346,7 +372,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     for (var i = 0; i < matched.length; i++) {
                         var el = matched[i];
                         var t = textOf(el);
-                        if (!t || isSeparator(t) || el.querySelector(SELECTORS)) continue;
+                        if (!t || el.querySelector(SELECTORS)) continue;
                         els.push(el);
                     }
                     if (!els.length) {
@@ -1681,6 +1707,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     if (loadedDocumentIsPaged) styler.injectPagedReader()
                     // Fresh DOM lost the CSS_VAR_SAFE_* vars and menuVisible flag; re-apply them.
                     pushReaderChrome()
+                    // A fresh document also lost the TTS detection fix flag; re-apply it before
+                    // any paragraph collection can run.
+                    pushTtsDetectionFixFlag()
                     styler.injectFragmentLinks()
                     narration.onChapterReady(
                         chapterUrl = getCurrentTsundokuChapter()?.chapter?.url,
@@ -1887,6 +1916,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 narration.onSpeedPreferenceChanged()
             },
             onTtsImageModeChanged = ::restartTtsForImageModeChange,
+            onTtsDetectionFixChanged = ::restartTtsForDetectionFixChange,
             onPagedDragCommitPercentChanged = { percent ->
                 val fraction = percent / 100.0
                 evaluateJavascriptSafe(
@@ -5021,6 +5051,27 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (ttsController.ttsChunks.isEmpty()) return
         if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
         startImageModeRestart(ttsController.getParagraphProgress().first)
+    }
+
+    /**
+     * The TTS text-detection fix toggled mid-playback: the collected paragraph list changes with
+     * it, so push the new flag into the page and restart from the current paragraph with the new
+     * segmentation.
+     */
+    private fun restartTtsForDetectionFixChange() {
+        pushTtsDetectionFixFlag()
+        if (narration.sessionActive) return
+        if (ttsController.ttsChunks.isEmpty()) return
+        if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
+        val generation = ++ttsPointStartGeneration
+        speakFromParagraph(ttsController.getParagraphProgress().first, generation)
+    }
+
+    /** Publishes the text-detection fix toggle to the page's paragraph collector. */
+    private fun pushTtsDetectionFixFlag() {
+        evaluateJavascriptSafe(
+            "window.__tdTtsDetectionFix = ${preferences.novelTtsTextDetectionFix.get()};",
+        )
     }
 
     // Image-announcement mode the current ttsChunks were extracted with, captured when their

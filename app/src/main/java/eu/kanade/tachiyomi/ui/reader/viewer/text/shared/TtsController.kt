@@ -187,14 +187,11 @@ class TtsController(
         ttsPaused = false
 
         val maxLength = TextToSpeech.getMaxSpeechInputLength().takeIf { it > 0 } ?: 4000
-        // Paragraph indexes stay the newline-bounds indexes the viewers use; separator-only
-        // paragraphs keep their index but produce no chunks, so playback and paragraph stepping
-        // skip over them instead of reading the divider aloud.
+        // Paragraph indexes stay the newline-bounds indexes the viewers use.
         val chunks = mutableListOf<String>()
         val chunkParagraphIndexes = mutableListOf<Int>()
         for ((paragraphIndex, bound) in TtsTextUtils.newlineParagraphBounds(text).withIndex()) {
             val paragraph = text.substring(bound.first, bound.second)
-            if (TtsTextUtils.isSeparatorOnly(paragraph)) continue
             val parts = if (paragraph.length <= maxLength) {
                 listOf(paragraph)
             } else {
@@ -207,7 +204,7 @@ class TtsController(
         ttsChunkParagraphIndexes = chunkParagraphIndexes
 
         if (chunks.isEmpty()) {
-            // Nothing speakable (blank or separator-only chapter): reset the start state and stop.
+            // Blank chapter: reset the start state and stop.
             ttsCurrentChunkIndex = 0
             ttsResumeChunkIndex = 0
             hasViewportStartOverride = false

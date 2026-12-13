@@ -467,6 +467,13 @@ class ReaderPreferences(
         TtsImageAnnouncement.MODE_IMAGE,
     )
 
+    // TTS text detection fix for degraded chapter markup (bare div/span lines, nested boxes).
+    // Off restores the legacy detection that only sees standard paragraph elements.
+    val novelTtsTextDetectionFix: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_novel_tts_text_detection_fix",
+        true,
+    )
+
     val novelBottomBarItems: Preference<String> = preferenceStore.getString(
         "novel_bottom_bar_items",
         DefaultBottomBarItems.serialize(),

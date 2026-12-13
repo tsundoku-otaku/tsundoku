@@ -17,6 +17,7 @@ internal class NovelWebViewPreferenceObserver(
     private val onBlockMediaChanged: (Boolean) -> Unit,
     private val onTtsSettingsChanged: () -> Unit,
     private val onTtsImageModeChanged: () -> Unit,
+    private val onTtsDetectionFixChanged: () -> Unit,
     private val onPagedDragCommitPercentChanged: (Int) -> Unit,
 ) {
 
@@ -108,6 +109,14 @@ internal class NovelWebViewPreferenceObserver(
             preferences.novelTtsReadImages.changes()
                 .drop(1)
                 .collect { onTtsImageModeChanged() }
+        }
+
+        scope.launch {
+            // Toggling the text-detection fix changes the collected paragraph list, so a running
+            // session restarts from its current paragraph with the new segmentation.
+            preferences.novelTtsTextDetectionFix.changes()
+                .drop(1)
+                .collect { onTtsDetectionFixChanged() }
         }
     }
 

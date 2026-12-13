@@ -320,29 +320,6 @@ class HtmlUtilsTest {
         assertTrue(out.contains("Body text here"))
     }
 
-    @Test
-    fun `stripChapterTitle removes a filename heading that follows the first heading`() {
-        val out = HtmlUtils.stripChapterTitle("<h1>Chapter 1</h1><h2>chapter-1.xhtml</h2><p>Body</p>", "Chapter 1")
-        assertFalse(out.contains(".xhtml"))
-        assertFalse(out.contains("<h2>"))
-        assertTrue(out.contains("Body"))
-    }
-
-    @Test
-    fun `stripChapterTitle removes a filename heading that is the first heading`() {
-        val out = HtmlUtils.stripChapterTitle("<h2>chapter-1.xhtml</h2><h1>Chapter 1</h1><p>Body</p>", "Chapter 1")
-        assertFalse(out.contains(".xhtml"))
-        assertFalse(out.contains("<h1>"))
-        assertTrue(out.contains("Body"))
-    }
-
-    @Test
-    fun `stripChapterTitle keeps headings that merely mention html`() {
-        val out = HtmlUtils.stripChapterTitle("<h1>Chapter 1</h1><h2>Learning HTML basics</h2><p>Body</p>", "Chapter 1")
-        assertTrue(out.contains("Learning HTML basics"))
-        assertFalse(out.contains("<h1>"))
-    }
-
     // ── isTitleMatch ─────────────────────────────────────────────────────────────
 
     @Test

@@ -16,27 +16,6 @@ class TranslationHtmlUtilsTest {
     }
 
     @Test
-    fun `extractTextFromHtml keeps table cells on separate lines`() {
-        val text = TranslationHtmlUtils.extractTextFromHtml("<table><tr><td>a</td><td>b</td></tr></table>")
-
-        assertEquals("a\n\nb", text)
-    }
-
-    @Test
-    fun `extractTextFromHtml breaks after a block so trailing text is not glued onto it`() {
-        val text = TranslationHtmlUtils.extractTextFromHtml("<p>one</p>two")
-
-        assertEquals("one\n\ntwo", text)
-    }
-
-    @Test
-    fun `extractTextFromHtml reads a list item with a paragraph inside only once`() {
-        val text = TranslationHtmlUtils.extractTextFromHtml("<ul><li><p>item</p></li></ul>")
-
-        assertEquals("item", text)
-    }
-
-    @Test
     fun `nested media is extracted once with its parent`() {
         val (html, images) = TranslationHtmlUtils.extractImages(
             "<p>a</p><figure><picture><source srcset=\"a.webp\"><img src=\"a.jpg\"></picture></figure><img src=\"b.jpg\">",

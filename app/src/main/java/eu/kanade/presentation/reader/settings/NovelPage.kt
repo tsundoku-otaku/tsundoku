@@ -1676,6 +1676,12 @@ internal fun ColumnScope.NovelTtsTab(viewModel: ReaderSettingsViewModel) {
         }
     }
 
+    // TTS text detection for degraded chapter markup (bare div/span lines, nested boxes)
+    CheckboxItem(
+        label = "Fix TTS text detection for degraded chapters",
+        pref = viewModel.preferences.novelTtsTextDetectionFix,
+    )
+
     // Enable TTS highlighting
     CheckboxItem(
         label = "Enable paragraph highlighting during TTS",

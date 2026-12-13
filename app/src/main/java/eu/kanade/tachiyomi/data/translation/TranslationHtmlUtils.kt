@@ -76,15 +76,6 @@ object TranslationHtmlUtils {
 
     // ── Text ↔ HTML conversion ──────────────────────────────────────
 
-    // Block-level elements whose boundaries end a rendered line; text extraction inserts line
-    // breaks around them so the extracted text matches the rendered line structure. Without the
-    // break after an element, trailing text glues onto the element's last line, and table cells
-    // or list-less markup would be read as one glued run.
-    private const val BLOCK_BREAK_SELECTOR =
-        "p, div, section, article, aside, header, footer, main, nav, " +
-            "h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dt, dd, table, tr, td, th, " +
-            "figure, figcaption, blockquote, pre, center, address, details, hr"
-
     /**
      * Convert HTML to plain text, preserving paragraph boundaries as `\n\n`.
      *
@@ -99,12 +90,12 @@ object TranslationHtmlUtils {
 
         val doc = Jsoup.parse(cleaned)
         // Insert markers for structural breaks so we can split later
-        doc.select(BLOCK_BREAK_SELECTOR).forEach { el ->
-            el.before(org.jsoup.nodes.TextNode("\n\n"))
-            el.after(org.jsoup.nodes.TextNode("\n\n"))
-        }
-        doc.select("br").forEach { el ->
-            el.before(org.jsoup.nodes.TextNode("\n"))
+        doc.select("p, div, br, h1, h2, h3, h4, h5, h6, li, blockquote").forEach { el ->
+            if (el.tagName() == "br") {
+                el.before(org.jsoup.nodes.TextNode("\n"))
+            } else {
+                el.before(org.jsoup.nodes.TextNode("\n\n"))
+            }
         }
 
         return normalizeLineBreaks(doc.body().wholeText())
