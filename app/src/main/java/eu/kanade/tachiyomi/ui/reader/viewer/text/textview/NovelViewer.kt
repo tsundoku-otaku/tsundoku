@@ -50,6 +50,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewHosts
@@ -1029,6 +1030,25 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private val ttsSpans = mutableListOf<Pair<Spannable, Any>>()
 
+    // Offset maps between the rendered chapter text and the text TTS actually speaks, which
+    // differs when images are announced (see TtsImageAnnouncement). Keyed to the playback
+    // chapter, since each speak() call rebuilds them for the chapter it starts.
+    private var ttsSpokenChapterId: Long? = null
+    private var ttsSpoken: TtsImageAnnouncement.SpokenText? = null
+
+    /** Builds the text to speak for [target], caching the offset map for highlight conversions. */
+    private fun spokenTtsText(target: LoadedChapter, text: String): String {
+        val spoken = TtsImageAnnouncement.build(text, preferences.novelTtsReadImages.get()) { index ->
+            target.block.imageAlts.getOrNull(index)
+        }
+        ttsSpoken = spoken
+        ttsSpokenChapterId = target.chapter.chapter.id
+        return spoken?.text ?: text
+    }
+
+    private fun ttsSpokenForPlayback(): TtsImageAnnouncement.SpokenText? =
+        ttsSpoken?.takeIf { ttsSpokenChapterId == ttsController.ttsPlaybackChapterId }
+
     /** Must be called on the UI thread. */
     private fun clearTtsSpansInLoadedChapters() {
         ttsSpans.forEach { (spannable, span) -> spannable.removeSpan(span) }
@@ -1052,15 +1072,25 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val block = targetLoaded.block
             val text = block.fullText ?: return@runOnUiThread
 
-            val chunkStartIndex = text.indexOf(chunk, startOffset.coerceAtLeast(0))
-            // The paragraph fallback only stands in for a chunk that is the whole paragraph;
-            // otherwise every chunk of a long paragraph would light up the entire paragraph.
-            val (startIndex, endIndex) = when {
-                chunkStartIndex >= 0 ->
-                    chunkStartIndex to (chunkStartIndex + chunk.length).coerceAtMost(text.length)
-                ttsController.ttsChunkParagraphIndexes.count { it == paragraphIndex } == 1 ->
-                    block.paragraphBoundsByNewline().getOrNull(paragraphIndex) ?: return@runOnUiThread
-                else -> return@runOnUiThread
+            // The spoken text has image announcements inserted, so map the spoken range back
+            // onto the rendered text; without announcements the offsets already match.
+            val spoken = ttsSpokenForPlayback()
+            val (startIndex, endIndex) = if (spoken != null) {
+                val spokenStart = startOffset.coerceAtLeast(0)
+                spoken.toSourceOffset(spokenStart) to
+                    spoken.toSourceOffset(spokenStart + chunk.length).coerceAtMost(text.length)
+            } else {
+                val chunkStartIndex = text.indexOf(chunk, startOffset.coerceAtLeast(0))
+                // The paragraph fallback only stands in for a chunk that is the whole paragraph;
+                // otherwise every chunk of a long paragraph would light up the entire paragraph.
+                when {
+                    chunkStartIndex >= 0 ->
+                        chunkStartIndex to (chunkStartIndex + chunk.length).coerceAtMost(text.length)
+                    ttsController.ttsChunkParagraphIndexes.count { it == paragraphIndex } == 1 ->
+                        block.paragraphBoundsByNewline().getOrNull(paragraphIndex)
+                            ?: return@runOnUiThread
+                    else -> return@runOnUiThread
+                }
             }
             highlightRange(block, startIndex, endIndex)
         }
@@ -1528,7 +1558,11 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             handoffTarget != null -> handoffTarget to 0
             narration.sessionActive -> narration.currentLocation ?: narration.pendingLocation
             isTtsActive() -> ttsController.ttsPlaybackChapterId?.let { id ->
-                ttsController.currentCharOffset()?.let { id to it }
+                ttsController.currentCharOffset()?.let { offset ->
+                    // The offset is in the spoken text; narration expects rendered-text offsets.
+                    val spoken = ttsSpoken?.takeIf { ttsSpokenChapterId == id }
+                    id to (spoken?.toSourceOffset(offset) ?: offset)
+                }
             } ?: pendingTtsTextTarget
             else -> null
         }
@@ -1857,8 +1891,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
         currentChapterIndex = loadedChapters.indexOf(target)
-        logcat(LogPriority.DEBUG) { "TTS: Starting to speak ${text.length} characters" }
-        ttsController.speak(text, chapterIndex = currentChapterIndex, chapterId = target.chapter.chapter.id)
+        val spokenText = spokenTtsText(target, text)
+        logcat(LogPriority.DEBUG) { "TTS: Starting to speak ${spokenText.length} characters" }
+        ttsController.speak(spokenText, chapterIndex = currentChapterIndex, chapterId = target.chapter.chapter.id)
 
         // Inf-scroll TTS reads in place, so the scroll listener that normally kicks the
         // prefetch may never reach the load threshold (keep-in-view off, or a chapter shorter
@@ -2064,9 +2099,10 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             }
         }
         logcat(LogPriority.DEBUG) { "TTS: Starting at offset $offset" }
-        ttsController.startCharOffset = offset ?: 0
+        val spokenText = spokenTtsText(target, text)
+        ttsController.startCharOffset = offset?.let { start -> ttsSpoken?.toSpokenOffset(start) } ?: 0
         ttsController.alignStartToSentence = alignToSentence
-        ttsController.speak(text, chapterIndex = currentChapterIndex, chapterId = target.chapter.chapter.id)
+        ttsController.speak(spokenText, chapterIndex = currentChapterIndex, chapterId = target.chapter.chapter.id)
         if (preferences.novelInfiniteScroll.get() &&
             currentChapterIndex == (loadedChapters.size - 1).coerceAtLeast(0)
         ) {

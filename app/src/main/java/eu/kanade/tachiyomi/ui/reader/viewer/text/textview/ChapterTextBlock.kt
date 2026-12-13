@@ -36,6 +36,12 @@ internal class ChapterTextBlock(
     /** Concatenation of all chunk texts; the text TTS and offset mapping operate on. */
     var fullText: String? = null
 
+    /**
+     * Alt text of each `<img>` in the rendered HTML, in document order; image positions in
+     * [fullText] are object replacement characters in the same order (see TtsImageAnnouncement).
+     */
+    var imageAlts: List<String> = emptyList()
+
     private var paragraphBoundsCacheText: String? = null
     private var paragraphBoundsCache: List<Pair<Int, Int>> = emptyList()
 

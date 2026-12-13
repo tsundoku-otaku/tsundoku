@@ -58,6 +58,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.RenderTarget
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsController
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsHandoffState
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsImageAnnouncement
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.TtsTextUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.handleNovelFlingGesture
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.localized
@@ -342,18 +343,62 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             }
         """
 
-        const val TTS_TEXT_EXTRACTION_JS = """
+        // Text TTS speaks. Image elements get a short announcement (the alt text, or "Image")
+        // merged into the nearest text paragraph's line, so the result still has exactly one
+        // line per TTS_COLLECT_PARAGRAPHS_JS entry and paragraph indexes stay aligned.
+        private fun ttsTextExtractionJs(includeImages: Boolean, imageMode: String): String {
+            val mode = quoteForJson(imageMode)
+            return """
             (function() {
                 var els = $TTS_COLLECT_PARAGRAPHS_JS;
+                var includeImages = $includeImages;
+                function announcement(img) {
+                    var mode = $mode;
+                    if (mode === '${TtsImageAnnouncement.MODE_ALT}') {
+                        var alt = (img.getAttribute('alt') || '').replace(/\s+/g, ' ').trim();
+                        if (alt) return punctuate(alt);
+                    }
+                    return punctuate('${TtsImageAnnouncement.DEFAULT_PLACEHOLDER}');
+                }
+                function punctuate(t) { return /[.!?…]$/.test(t) ? t : t + '.'; }
                 if (!els.length) {
+                    if (includeImages) {
+                        var onlyImages = Array.from(document.querySelectorAll('img')).map(announcement);
+                        if (onlyImages.length) return onlyImages.join('\n');
+                    }
                     var body = document.body;
                     return body ? body.innerText || body.textContent : '';
                 }
-                return els.map(function(el) {
+                var texts = els.map(function(el) {
                     return el.innerText.trim().replace(/\s*\n\s*/g, ' ');
-                }).join('\n');
+                });
+                if (!includeImages) return texts.join('\n');
+                // Merge els (document order) with the images, attaching each image announcement
+                // to the next text paragraph - or the last one when no paragraph follows.
+                var imgs = Array.from(document.querySelectorAll('img'));
+                var pending = [];
+                var out = [];
+                var i = 0, j = 0;
+                while (i < els.length || j < imgs.length) {
+                    if (j >= imgs.length ||
+                        (i < els.length && (els[i].compareDocumentPosition(imgs[j]) & Node.DOCUMENT_POSITION_FOLLOWING))) {
+                        var text = texts[i];
+                        if (pending.length) { text = pending.join(' ') + ' ' + text; pending = []; }
+                        out.push(text);
+                        i++;
+                    } else {
+                        pending.push(announcement(imgs[j]));
+                        j++;
+                    }
+                }
+                if (pending.length) {
+                    if (out.length) out[out.length - 1] += ' ' + pending.join(' ');
+                    else out = pending;
+                }
+                return out.join('\n');
             })();
-        """
+            """.trimIndent()
+        }
     }
 
     private val container = FrameLayout(activity)
@@ -362,6 +407,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private val preferences: ReaderPreferences by injectLazy()
     private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences by injectLazy()
     private val contentPipeline = ContentPipeline(preferences)
+
+    private val includeTtsImages: Boolean
+        get() = preferences.novelTtsReadImages.get() != TtsImageAnnouncement.MODE_OFF
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -4314,7 +4362,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
         val (chapterIdx, chapterId) = getTtsChapterContext()
         val generation = ttsPointStartGeneration
-        evaluateJavascriptSafe(TTS_TEXT_EXTRACTION_JS) { result ->
+        evaluateJavascriptSafe(ttsTextExtractionJs(includeTtsImages, preferences.novelTtsReadImages.get())) { result ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
             val text = unescapeJsResult(result)
 
@@ -4372,7 +4420,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    /** "first,last" indexes, in the TTS_TEXT_EXTRACTION_JS paragraph list, of the paragraphs inside [chapterId]. */
+    /** "first,last" indexes, in the TTS extraction paragraph list, of the paragraphs inside [chapterId]. */
     private fun ttsChapterParagraphRangeJs(chapterId: Long): String = """
         (function() {
             var els = $TTS_COLLECT_PARAGRAPHS_JS;
@@ -4684,7 +4732,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private fun speakFromParagraph(paragraphIndex: Int, generation: Int) {
         requestedTtsParagraph = paragraphIndex
-        val extraction = TTS_TEXT_EXTRACTION_JS.trim().removeSuffix(";")
+        val extraction = ttsTextExtractionJs(includeTtsImages, preferences.novelTtsReadImages.get())
+            .trim().removeSuffix(";")
         val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)}), text: $extraction });"
         evaluateJavascriptSafe(script) { raw ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe

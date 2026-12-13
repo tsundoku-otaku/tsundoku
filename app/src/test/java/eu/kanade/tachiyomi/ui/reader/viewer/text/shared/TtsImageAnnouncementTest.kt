@@ -1,0 +1,119 @@
+package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class TtsImageAnnouncementTest {
+
+    private val img = TtsImageAnnouncement.IMAGE_CHAR
+
+    // ── placeholderFor ───────────────────────────────────────────────────────
+
+    @Test
+    fun `placeholderFor is null when off`() {
+        assertNull(TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_OFF, "alt"))
+    }
+
+    @Test
+    fun `placeholderFor image mode ignores alt text`() {
+        assertEquals("Image.", TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_IMAGE, "A chart"))
+    }
+
+    @Test
+    fun `placeholderFor alt mode uses alt text and falls back when blank`() {
+        assertEquals(
+            "A sunset over the sea.",
+            TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "  A sunset over the sea.  "),
+        )
+        assertEquals("Image.", TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "   "))
+        assertEquals("Image.", TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, null))
+    }
+
+    @Test
+    fun `placeholderFor collapses whitespace in alt text and keeps existing punctuation`() {
+        assertEquals(
+            "Line one. Line two!",
+            TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "Line one.\n  Line two!"),
+        )
+        assertEquals("Really?", TtsImageAnnouncement.placeholderFor(TtsImageAnnouncement.MODE_ALT, "Really?"))
+    }
+
+    // ── build ────────────────────────────────────────────────────────────────
+
+    @Test
+    fun `build returns null when off or when text has no images`() {
+        assertNull(TtsImageAnnouncement.build("No images here", TtsImageAnnouncement.MODE_IMAGE) { null })
+        assertNull(TtsImageAnnouncement.build("Text ${img}here", TtsImageAnnouncement.MODE_OFF) { null })
+    }
+
+    @Test
+    fun `build replaces image with announcement`() {
+        val text = "Before${img}After"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_IMAGE) { null }!!
+        assertEquals("Before Image. After", spoken.text)
+    }
+
+    @Test
+    fun `build uses alt text per image in order`() {
+        val text = "${img}mid${img}"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_ALT) { i ->
+            listOf("First picture", null)[i]
+        }!!
+        assertEquals("First picture. mid Image.", spoken.text)
+    }
+
+    @Test
+    fun `build adds no newlines so paragraph indexes stay aligned`() {
+        val text = "Para one\n${img}\nPara two"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_IMAGE) { null }!!
+        assertEquals(TtsTextUtils.newlineParagraphBounds(text).size, TtsTextUtils.newlineParagraphBounds(spoken.text).size)
+    }
+
+    @Test
+    fun `offset maps round-trip through text offsets`() {
+        val text = "Before${img}After"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_IMAGE) { null }!!
+
+        // Every source char that is not an image maps to the spoken char for it and back.
+        text.forEachIndexed { i, c ->
+            if (c != img) {
+                val spokenOffset = spoken.toSpokenOffset(i)
+                assertEquals(c, spoken.text[spokenOffset])
+                assertEquals(i, spoken.toSourceOffset(spokenOffset))
+            }
+        }
+        // The image itself maps to the start of its announcement.
+        val imageSpoken = spoken.toSpokenOffset(6)
+        assertEquals('I', spoken.text[imageSpoken])
+        assertEquals(6, spoken.toSourceOffset(imageSpoken))
+        // End offsets survive.
+        assertEquals(spoken.text.length, spoken.toSpokenOffset(text.length))
+        assertEquals(text.length, spoken.toSourceOffset(spoken.text.length))
+    }
+
+    @Test
+    fun `spoken range of a suffix chunk maps to the right source range`() {
+        val text = "Hello${img}world"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_ALT) { "A diagram" }!!
+        assertEquals("Hello A diagram. world", spoken.text)
+
+        // Chunk speaking "A diagram. world" starting at the announcement.
+        val chunkStart = spoken.toSpokenOffset(5) // at the first char of the announcement
+        val chunk = spoken.text.substring(chunkStart)
+        val sourceStart = spoken.toSourceOffset(chunkStart)
+        val sourceEnd = spoken.toSourceOffset(chunkStart + chunk.length)
+        assertEquals("A diagram. world", spoken.text.substring(chunkStart))
+        assertEquals(5, sourceStart)
+        assertEquals(text.length, sourceEnd)
+        assertTrue(text.substring(sourceStart, sourceEnd).endsWith("world"))
+    }
+
+    @Test
+    fun `consecutive images each get an announcement`() {
+        val text = "$img$img"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_IMAGE) { null }!!
+        assertEquals("Image. Image.", spoken.text)
+    }
+}

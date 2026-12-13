@@ -70,6 +70,7 @@ internal class NovelTextRenderer(
                     SpannableStringBuilder(processedContent)
                 } else {
                     val cleanHtmlContent = normalizeHtmlForRendering(processedContent)
+                    block.imageAlts = imageAltTexts(cleanHtmlContent)
                     Html.fromHtml(cleanHtmlContent, Html.FROM_HTML_MODE_LEGACY, imageGetter, null)
                 }
                 SpannableStringBuilder(spanned).also { if (!plainTextMode) replaceLinkSpans(it) }
@@ -177,6 +178,18 @@ internal class NovelTextRenderer(
             val flags = text.getSpanFlags(span)
             text.removeSpan(span)
             text.setSpan(NovelLinkSpan(url, onLink), start, end, flags)
+        }
+    }
+
+    /**
+     * Alt text of every `<img>` in [html], in document order - the same order in which
+     * `Html.fromHtml` places object replacement characters (one per image) in the spannable.
+     */
+    private fun imageAltTexts(html: String): List<String> {
+        return try {
+            org.jsoup.Jsoup.parse(html).select("img").map { it.attr("alt") }
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
