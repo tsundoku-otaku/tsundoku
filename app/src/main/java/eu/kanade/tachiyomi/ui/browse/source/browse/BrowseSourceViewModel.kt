@@ -69,6 +69,7 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
+import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.interactor.GetRemoteManga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.model.TranslationResult
@@ -97,6 +98,7 @@ class BrowseSourceViewModel(
     private val setMangaCategories: SetMangaCategories,
     private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags,
     private val getManga: GetManga,
+    private val mangaRepository: MangaRepository,
     private val getLibraryManga: GetLibraryManga,
     private val updateManga: UpdateManga,
     private val addTracks: AddTracks,
@@ -917,18 +919,35 @@ class BrowseSourceViewModel(
     }
 
     fun selectAll(mangaList: List<Manga>) {
-        state.update { state ->
-            // For local novel source include all items (favorites too, for delete/refresh operations).
-            val candidates = if (source is LocalNovelSource) mangaList else mangaList.filter { !it.favorite }
-            state.copy(selection = state.selection + candidates)
-        }
+        updateSelection(mangaList) { selection, candidates -> selection + candidates }
     }
 
     fun invertSelection(mangaList: List<Manga>) {
-        state.update { state ->
-            val candidates = if (source is LocalNovelSource) mangaList else mangaList.filter { !it.favorite }
-            val inverted = candidates.toSet() - state.selection
-            state.copy(selection = state.selection.filterNot { it in candidates }.toSet() + inverted)
+        updateSelection(mangaList) { selection, candidates ->
+            val inverted = candidates.toSet() - selection
+            selection.filterNot { it in candidates }.toSet() + inverted
+        }
+    }
+
+    private fun updateSelection(
+        mangaList: List<Manga>,
+        transform: (selection: Set<Manga>, candidates: List<Manga>) -> Set<Manga>,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            // For local novel source include all items (favorites too, for delete/refresh operations).
+            val candidates = if (source is LocalNovelSource) {
+                mangaList
+            } else {
+                // Off-screen rows stop updating, so their favorite state can be out of date
+                val favoriteIds = mangaRepository.getMangasByIds(mangaList.map { it.id })
+                    .filter { it.favorite }
+                    .map { it.id }
+                    .toSet()
+                mangaList.filter { it.id !in favoriteIds }
+            }
+            state.update {
+                if (it.selectionMode) it.copy(selection = transform(it.selection, candidates)) else it
+            }
         }
     }
 
