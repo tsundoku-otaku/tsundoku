@@ -1032,10 +1032,12 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private val ttsSpans = mutableListOf<Pair<Spannable, Any>>()
 
     // Offset maps between the rendered chapter text and the text TTS actually speaks, which
-    // differs when images are announced (see TtsImageAnnouncement). Keyed to the playback
-    // chapter, since each speak() call rebuilds them for the chapter it starts.
+    // differs when images are announced (see TtsImageAnnouncement). Keyed to the playback chapter
+    // and to the rendered text they were built from: a re-render (translation, reload) changes
+    // fullText, so a map against the old text would highlight stale ranges.
     private var ttsSpokenChapterId: Long? = null
     private var ttsSpoken: TtsImageAnnouncement.SpokenText? = null
+    private var ttsSpokenSourceText: String? = null
 
     /** Builds the text to speak for [target], caching the offset map for highlight conversions. */
     private fun spokenTtsText(target: LoadedChapter, text: String): String {
@@ -1044,11 +1046,15 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
         ttsSpoken = spoken
         ttsSpokenChapterId = target.chapter.chapter.id
+        ttsSpokenSourceText = text
         return spoken?.text ?: text
     }
 
-    private fun ttsSpokenForPlayback(): TtsImageAnnouncement.SpokenText? =
-        ttsSpoken?.takeIf { ttsSpokenChapterId == ttsController.ttsPlaybackChapterId }
+    /** The cached offset map for the playback chapter, or null when the rendered [text] changed since it was built. */
+    private fun ttsSpokenForPlayback(text: String): TtsImageAnnouncement.SpokenText? =
+        ttsSpoken?.takeIf {
+            ttsSpokenChapterId == ttsController.ttsPlaybackChapterId && ttsSpokenSourceText == text
+        }
 
     /**
      * The image-announcement mode changed mid-playback: rebuild the spoken text and restart from
@@ -1104,8 +1110,10 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val text = block.fullText ?: return@runOnUiThread
 
             // The spoken text has image announcements inserted, so map the spoken range back
-            // onto the rendered text; without announcements the offsets already match.
-            val spoken = ttsSpokenForPlayback()
+            // onto the rendered text; without announcements the offsets already match. The map
+            // is dropped when the rendered text changed since it was built (translation, reload),
+            // so the highlight falls back to locating the chunk in the current rendering.
+            val spoken = ttsSpokenForPlayback(text)
             val (startIndex, endIndex) = if (spoken != null) {
                 val spokenStart = startOffset.coerceAtLeast(0)
                 spoken.toSourceOffset(spokenStart) to
@@ -1593,7 +1601,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             isTtsActive() -> ttsController.ttsPlaybackChapterId?.let { id ->
                 ttsController.currentCharOffset()?.let { offset ->
                     // The offset is in the spoken text; narration expects rendered-text offsets.
-                    val spoken = ttsSpoken?.takeIf { ttsSpokenChapterId == id }
+                    // The map is only used against the rendered text it was built from.
+                    val spoken = loadedChapters.firstOrNull { it.chapter.chapter.id == id }
+                        ?.block?.fullText?.let { text -> ttsSpokenForPlayback(text) }
                     id to (spoken?.toSourceOffset(offset) ?: offset)
                 }
             } ?: pendingTtsTextTarget
