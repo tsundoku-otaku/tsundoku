@@ -1055,6 +1055,11 @@
     <string name="novel_error_cat_out_of_memory">Out of memory — chapter may be too large</string>
     <string name="novel_error_cat_unknown">Error (%s)</string>
     <string name="novel_error_retry">Retry</string>
+    <string name="novel_image_failed">Image failed to load</string>
+    <string name="novel_image_copy_link">Copy link</string>
+    <string name="novel_image_link_copied">Image link copied</string>
+    <string name="novel_image_missing_file">Not in the chapter's files</string>
+    <string name="novel_image_unreadable">Not a readable image</string>
     <string name="novel_inline_tap_to_retry">%1$s (tap to retry)</string>
     <string name="novel_inline_tap_to_dismiss">%1$s (tap to dismiss)</string>
     <string name="novel_error_no_anchor_chapter">No chapter to continue from for infinite scroll</string>

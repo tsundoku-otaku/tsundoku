@@ -202,4 +202,15 @@ class NovelWebViewRemoteImageClientTest {
         // Without a suffix list only the source host and its own subdomains match.
         assertFalse(NovelWebViewRemoteImageClient.isSourceHost("cdn.novelsite.com", "read.novelsite.com") { null })
     }
+
+    @Test
+    fun `failure reasons are short and readable`() {
+        assertEquals("Host not found", NovelWebViewRemoteImageClient.failureReason(java.net.UnknownHostException("x")))
+        assertEquals("Timed out", NovelWebViewRemoteImageClient.failureReason(java.net.SocketTimeoutException()))
+        assertEquals("HTTP 404", NovelWebViewRemoteImageClient.failureReason(java.io.IOException("HTTP 404")))
+        assertEquals(
+            "IllegalStateException",
+            NovelWebViewRemoteImageClient.failureReason(IllegalStateException("long internal detail")),
+        )
+    }
 }

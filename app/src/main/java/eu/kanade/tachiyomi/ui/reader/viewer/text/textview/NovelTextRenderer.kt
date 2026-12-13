@@ -13,6 +13,7 @@ import androidx.core.widget.TextViewCompat
 import eu.kanade.tachiyomi.data.translation.TranslationHtmlUtils
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.HtmlUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ProcessedContent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +65,9 @@ internal class NovelTextRenderer(
                     ?.let { it.width - it.paddingLeft - it.paddingRight }
                     ?.takeIf { it > 0 }
                     ?: activity.resources.displayMetrics.widthPixels
-                CoilImageGetter(activity, scope, widthPx, block::chunkViewFor)
+                val baseUrl = withContext(Dispatchers.IO) { imageBaseUrl(processed.chapterUrl) }
+                val originals = withContext(Dispatchers.Default) { HtmlUtils.savedImageOriginals(processedContent) }
+                CoilImageGetter(activity, scope, widthPx, block::chunkViewFor, baseUrl, originals)
             } else {
                 null
             }
@@ -77,7 +80,12 @@ internal class NovelTextRenderer(
                     imageAlts = imageAltTexts(cleanHtmlContent)
                     Html.fromHtml(cleanHtmlContent, Html.FROM_HTML_MODE_LEGACY, imageGetter, null)
                 }
-                SpannableStringBuilder(spanned).also { if (!plainTextMode) replaceLinkSpans(it) }
+                SpannableStringBuilder(spanned).also {
+                    if (!plainTextMode) {
+                        replaceLinkSpans(it)
+                        replaceImageSpans(it, preferences.novelLineHeight.get())
+                    }
+                }
             }
 
             val spacingPx = (paragraphSpacing * fontSize * density).toInt()
@@ -161,6 +169,21 @@ internal class NovelTextRenderer(
         return ranges
     }
 
+    // The page url relative image paths resolve against, the same one the WebView reader uses.
+    private fun imageBaseUrl(chapterUrl: String?): String? = runCatching {
+        val source = activity.viewModel.source
+        val sourceBase = when (source) {
+            is eu.kanade.tachiyomi.jsplugin.source.JsSource -> source.baseUrl
+            is eu.kanade.tachiyomi.source.online.HttpSource -> source.baseUrl
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+        eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.resolveWebViewBaseUrl(
+            chapterUrl,
+            activity.viewModel.getMangaUrl() ?: activity.viewModel.manga?.url,
+            sourceBase,
+        )
+    }.getOrNull()
+
     private fun wrapParagraphs(html: String): String {
         var content = html.replace(Regex("<p>(?: |&#160;|&nbsp;)+"), "<p>")
         if (!content.contains("<p>", ignoreCase = true)) {
@@ -233,6 +256,17 @@ internal class NovelTextRenderer(
             ?: withWidth.maxByOrNull { it.second!! }
             ?: candidates.first()
         img.attr("src", best.first)
+    }
+
+    private fun replaceImageSpans(text: SpannableStringBuilder, lineSpacing: Float) {
+        for (span in text.getSpans(0, text.length, android.text.style.ImageSpan::class.java)) {
+            if (span is ImageLineSpan) continue
+            val start = text.getSpanStart(span)
+            val end = text.getSpanEnd(span)
+            val flags = text.getSpanFlags(span)
+            text.removeSpan(span)
+            text.setSpan(ImageLineSpan(span.drawable, span.source, lineSpacing), start, end, flags)
+        }
     }
 
     private fun applyParagraphSpans(spannable: Spannable, spacingPx: Int, indentPx: Int) {

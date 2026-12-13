@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import okhttp3.Cache
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -45,6 +46,30 @@ internal object NovelWebViewRemoteImageClient {
             .followSslRedirects(false)
             .addNetworkInterceptor(ForceImageCacheInterceptor)
             .build()
+
+    // Matched by class name: extensions bundle their own copies of the rate limit interceptors.
+    fun withoutRateLimit(base: OkHttpClient): OkHttpClient = base.newBuilder()
+        .apply {
+            interceptors().removeAll(::isRateLimiter)
+            networkInterceptors().removeAll(::isRateLimiter)
+        }
+        .build()
+        .rateLimitExempt()
+
+    private fun isRateLimiter(interceptor: Interceptor): Boolean =
+        interceptor.javaClass.name.contains("RateLimit", ignoreCase = true) &&
+            !interceptor.javaClass.name.contains("Exempt", ignoreCase = true)
+
+    // Transfer headers describe OkHttp's response, not the decoded body; WebView drops the image on a stale one.
+    private val DROPPED_RESPONSE_HEADERS = setOf(
+        "content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive",
+        "set-cookie", "content-type",
+    )
+
+    fun forwardedHeaders(headers: okhttp3.Headers): Map<String, String> =
+        headers.names()
+            .filter { it.lowercase() !in DROPPED_RESPONSE_HEADERS }
+            .associateWith { headers.values(it).joinToString(", ") }
 
     class ProxiedImage(
         val mimeType: String,
@@ -138,5 +163,14 @@ internal object NovelWebViewRemoteImageClient {
                 .removeHeader("Expires")
                 .build()
         }
+    }
+
+    /** Short reason for a failed image request, for the reader's error box. */
+    fun failureReason(e: Throwable): String = when (e) {
+        is java.net.UnknownHostException -> "Host not found"
+        is java.net.SocketTimeoutException -> "Timed out"
+        is java.net.ConnectException -> "Connection refused"
+        is javax.net.ssl.SSLException -> "Secure connection failed"
+        else -> e.message?.takeIf { it.startsWith("HTTP ") } ?: e.javaClass.simpleName
     }
 }

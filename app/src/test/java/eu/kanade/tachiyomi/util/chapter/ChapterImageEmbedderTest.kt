@@ -54,4 +54,20 @@ class ChapterImageEmbedderTest {
     fun `malformed base url falls back to the original relative url`() {
         assertEquals("images/a.jpg", embedder.resolveUrl("images/a.jpg", "not a url"))
     }
+
+    @Test
+    fun `relative chapter paths resolve against the source site`() {
+        assertEquals("https://x.com/novel/ch-1", embedder.absoluteBase("/novel/ch-1", "https://x.com"))
+        assertEquals("https://x.com/ch-1", embedder.absoluteBase("ch-1", "https://x.com/"))
+    }
+
+    @Test
+    fun `absolute chapter urls are kept`() {
+        assertEquals("https://y.com/ch", embedder.absoluteBase("https://y.com/ch", "https://x.com"))
+    }
+
+    @Test
+    fun `no base without a usable url`() {
+        assertEquals(null, embedder.absoluteBase(null, null))
+    }
 }

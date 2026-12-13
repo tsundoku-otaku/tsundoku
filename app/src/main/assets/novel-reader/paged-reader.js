@@ -131,6 +131,8 @@
             if (lines > 0) available = Math.ceil(lines * lineHeight);
         }
         document.body.style.height = Math.floor(available) + 'px';
+        // Images and media are capped to one page (see the paged CSS), or a column would cut them off.
+        document.documentElement.style.setProperty('--td-page-h', Math.max(1, Math.floor(available - 16)) + 'px');
     }
 
     function contentLineHeight() {

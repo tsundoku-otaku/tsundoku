@@ -8,7 +8,7 @@ object HtmlAssetRewriter {
         RegexOption.IGNORE_CASE,
     )
     private val URL_ATTR_REGEX = Regex(
-        "(?<![\\w:-])(src|href|poster|data|srcset|xlink:href)(\\s*=\\s*)(?:([\"'])(.*?)\\3|([^\\s\"'>]+))",
+        "(?<![\\w:-])(data-srcset|data-src|src|href|poster|data|srcset|xlink:href)(\\s*=\\s*)(?:([\"'])(.*?)\\3|([^\\s\"'>]+))",
         RegexOption.IGNORE_CASE,
     )
     private val CSS_URL_REGEX = Regex(
@@ -36,8 +36,9 @@ object HtmlAssetRewriter {
         "(?<![\\w:-])data-src(\\s*=\\s*)(?:([\"'])(.*?)\\2|([^\\s\"'>]+))",
         RegexOption.IGNORE_CASE,
     )
+    // background-image and the background shorthand, with the url anywhere in the value.
     private val BG_IMAGE_CSS_REGEX = Regex(
-        "background-image\\s*:\\s*url\\s*\\(\\s*([\"']?)([^\"')]+)\\1\\s*\\)",
+        "(background(?:-image)?\\s*:[^;\"}]*?)url\\s*\\(\\s*([\"']?)([^\"')]+)\\2\\s*\\)",
         RegexOption.IGNORE_CASE,
     )
 
@@ -66,7 +67,7 @@ object HtmlAssetRewriter {
                 val eq = attr.groupValues[2]
                 val quote = attr.groupValues[3]
                 val value = attr.attrValue(quoteGroup = 3)
-                val newValue = if (name.equals("srcset", ignoreCase = true)) {
+                val newValue = if (name.endsWith("srcset", ignoreCase = true)) {
                     rewriteSrcset(value, toScheme)
                 } else {
                     toScheme(value) ?: value
@@ -132,15 +133,44 @@ object HtmlAssetRewriter {
         PICTURE_BLOCK_REGEX.findAll(content).forEach { block ->
             PICTURE_SOURCE_TAG_REGEX.findAll(block.groupValues[2]).forEach { collectFromTag(it.value) }
         }
-        BG_IMAGE_CSS_REGEX.findAll(content).forEach { addIfFetchable(it.groupValues[2]) }
+        BG_IMAGE_CSS_REGEX.findAll(content).forEach { addIfFetchable(it.groupValues[3]) }
 
         return urls
     }
 
-    fun rewriteImageUrls(content: String, toScheme: (String) -> String?): String {
-        fun rewriteTag(tag: String): String {
+    /** Attribute keeping a saved image's web address, for copying or refetching it. */
+    const val ORIGINAL_SRC_ATTR = "data-td-original"
+
+    fun rewriteImageUrls(
+        content: String,
+        originalOf: (String) -> String? = { null },
+        toScheme: (String) -> String?,
+    ): String {
+        fun withOriginal(tag: String, newTag: String): String {
+            if (!tag.startsWith("<img", ignoreCase = true) || tag.contains(ORIGINAL_SRC_ATTR, ignoreCase = true)) {
+                return newTag
+            }
+            val src = lazyLoadSrc(tag) ?: IMAGE_ATTR_REGEX.findAll(tag)
+                .firstOrNull { it.groupValues[1].equals("src", ignoreCase = true) }?.attrValue(quoteGroup = 3)
+                ?: return newTag
+            if (toScheme(src) == null) return newTag
+            val original = originalOf(src)?.replace("&", "&amp;")?.replace("\"", "&quot;") ?: return newTag
+            return "<img $ORIGINAL_SRC_ATTR=\"$original\"" + newTag.substring(4)
+        }
+
+        fun rewriteAttrs(tag: String): String {
             val lazySrc = lazyLoadSrc(tag)
-            return IMAGE_ATTR_REGEX.replace(tag) { attr ->
+            // A lazy loader copies data-src into src later, so it must point at the saved copy too.
+            val withLazy = if (lazySrc == null) {
+                tag
+            } else {
+                DATA_SRC_ATTR_REGEX.replace(tag) { attr ->
+                    val eq = attr.groupValues[1]
+                    val quote = attr.groupValues[2]
+                    "data-src$eq$quote${toScheme(lazySrc) ?: lazySrc}$quote"
+                }
+            }
+            return IMAGE_ATTR_REGEX.replace(withLazy) { attr ->
                 val name = attr.groupValues[1]
                 val eq = attr.groupValues[2]
                 val quote = attr.groupValues[3]
@@ -154,15 +184,18 @@ object HtmlAssetRewriter {
             }
         }
 
+        fun rewriteTag(tag: String): String = withOriginal(tag, rewriteAttrs(tag))
+
         val withImgTags = IMAGE_TAG_REGEX.replace(content) { rewriteTag(it.value) }
         val withSourceTags = PICTURE_BLOCK_REGEX.replace(withImgTags) { block ->
             val rewrittenInner = PICTURE_SOURCE_TAG_REGEX.replace(block.groupValues[2]) { rewriteTag(it.value) }
             "${block.groupValues[1]}$rewrittenInner${block.groupValues[3]}"
         }
         return BG_IMAGE_CSS_REGEX.replace(withSourceTags) { m ->
-            val quote = m.groupValues[1]
-            val url = m.groupValues[2]
-            "background-image:url($quote${toScheme(url) ?: url}$quote)"
+            val prefix = m.groupValues[1]
+            val quote = m.groupValues[2]
+            val url = m.groupValues[3]
+            "${prefix}url($quote${toScheme(url) ?: url}$quote)"
         }
     }
 }

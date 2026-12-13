@@ -343,6 +343,7 @@ object HtmlUtils {
         }
         if (stripCss) removeAll("style, link[rel~=(?i)stylesheet]")
         if (blockMedia) removeAll("img, image, video, audio, source")
+        if (target == RenderTarget.TEXT_VIEW && unwrapSvgImages(body)) changed = true
 
         for (element in body.allElements) {
             for (node in element.childNodes().toList()) {
@@ -371,6 +372,9 @@ object HtmlUtils {
                 if (unsafe.isNotEmpty()) changed = true
             }
 
+            // Lazy-load scripts never run here, so their real url is moved into place.
+            if (element.normalName() == "img" && promoteLazySource(element)) changed = true
+
             // Native loading="lazy" never fires inside the custom scroll/paged-transform containers.
             if (target == RenderTarget.WEB_VIEW &&
                 (element.normalName() == "img" || element.normalName() == "iframe") &&
@@ -382,6 +386,30 @@ object HtmlUtils {
         }
 
         return SanitizeResult(body.html(), changed)
+    }
+
+    /** Saved image src to its web address, from the downloader's [HtmlAssetRewriter.ORIGINAL_SRC_ATTR]. */
+    fun savedImageOriginals(html: String): Map<String, String> {
+        val attr = mihon.core.archive.HtmlAssetRewriter.ORIGINAL_SRC_ATTR
+        if (!html.contains(attr)) return emptyMap()
+        return Jsoup.parseBodyFragment(html).select("img[$attr]")
+            .associate { it.attr("src") to it.attr(attr) }
+            .filter { (src, original) ->
+                src.isNotBlank() && (original.startsWith("http://") || original.startsWith("https://"))
+            }
+    }
+
+    // TextView can't draw SVG, so an image wrapped in one (common in EPUBs) becomes a plain <img>.
+    internal fun unwrapSvgImages(root: Element): Boolean {
+        var changed = false
+        for (svg in root.select("svg")) {
+            val image = svg.selectFirst("image") ?: continue
+            val href = image.attr("xlink:href").ifBlank { image.attr("href") }.trim()
+            if (href.isEmpty()) continue
+            svg.replaceWith(Element("img").attr("src", href))
+            changed = true
+        }
+        return changed
     }
 
     // <base> is dropped so a chapter can't repoint the reader's own URLs, but the chapter's relative
@@ -418,6 +446,33 @@ object HtmlUtils {
         }
         return resolved
     }
+
+    // The src a lazy loader leaves until it swaps the real one in: missing, a data: placeholder or a spinner.
+    private fun isPlaceholderSrc(src: String): Boolean {
+        val value = src.trim()
+        return value.isEmpty() || value.startsWith("data:", ignoreCase = true) ||
+            LAZY_PLACEHOLDER_NAME.containsMatchIn(value.substringAfterLast('/'))
+    }
+
+    internal fun promoteLazySource(img: Element): Boolean {
+        val lazy = LAZY_SRC_ATTRIBUTES.firstNotNullOfOrNull { key -> img.attr(key).trim().takeIf { it.isNotEmpty() } }
+        val lazySet = img.attr("data-srcset").trim()
+        var changed = false
+        if (lazy != null && !lazy.startsWith("data:", ignoreCase = true) && lazy != img.attr("src") &&
+            isPlaceholderSrc(img.attr("src"))
+        ) {
+            img.attr("src", lazy)
+            changed = true
+        }
+        if (lazySet.isNotEmpty() && img.attr("srcset").isBlank()) {
+            img.attr("srcset", lazySet)
+            changed = true
+        }
+        return changed
+    }
+
+    private val LAZY_SRC_ATTRIBUTES = listOf("data-src", "data-lazy-src", "data-original", "data-lazy")
+    private val LAZY_PLACEHOLDER_NAME = Regex("(?i)(blank|placeholder|lazy|loading|spacer|pixel|1x1)[^/]*\\.(gif|png|svg|jpe?g|webp)")
 
     // Lazy loaders copy data-src/data-srcset into place later, after <base> is gone.
     private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "poster", "data-src")

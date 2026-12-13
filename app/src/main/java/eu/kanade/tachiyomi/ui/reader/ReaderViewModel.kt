@@ -2065,10 +2065,8 @@ class ReaderViewModel(
             }
 
             // Process HTML to include images
-            val baseUrl =
-                (s as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl
-                    ?: chapter.url.takeIf { it.startsWith("http") }
-            val processedHtml = chapterImageEmbedder.processHtml(htmlContent, baseUrl, tmpDir)
+            // Relative chapter urls are resolved against the source's site by the embedder.
+            val processedHtml = chapterImageEmbedder.processHtml(htmlContent, chapter.url, tmpDir, s)
 
             val targetFile = tmpDir.createFile("001.html") ?: return
             targetFile.openOutputStream().bufferedWriter().use { it.write(processedHtml) }

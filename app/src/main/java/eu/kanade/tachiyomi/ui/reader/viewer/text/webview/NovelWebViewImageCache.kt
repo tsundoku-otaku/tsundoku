@@ -65,6 +65,10 @@ internal class NovelWebViewImageCache(
     }
 
     fun intercept(url: String, fallbackChapterId: Long?, fallbackLoader: PageLoader?): WebResourceResponse? {
+        if (url.startsWith(ASSET_URL_PREFIX)) {
+            val (chapterId, imagePath) = parseAssetUrl(url) ?: return null
+            return serve(chapterId ?: fallbackChapterId, imagePath, fallbackLoader)
+        }
         if (!url.startsWith(URL_SCHEME_NOVEL_IMAGE)) return null
         val encodedSuffix = url.removePrefix(URL_SCHEME_NOVEL_IMAGE)
 
@@ -84,7 +88,10 @@ internal class NovelWebViewImageCache(
             fallbackChapterId to encodedSuffix
         }
         val imagePath = runCatching { URLDecoder.decode(encodedImagePath, "UTF-8") }.getOrNull() ?: return null
+        return serve(chapterId, imagePath, fallbackLoader)
+    }
 
+    private fun serve(chapterId: Long?, imagePath: String, fallbackLoader: PageLoader?): WebResourceResponse? {
         val loader = chapterId?.let { chapterLoaderMap[it] } ?: fallbackLoader
         val cacheKey = buildCacheKey(chapterId, imagePath)
         // Opened under the lock publish and clear retire files under, so the hit can't be deleted in between;
@@ -92,7 +99,7 @@ internal class NovelWebViewImageCache(
         val hit = synchronized(lock) {
             cache[cacheKey]?.takeIf { it.exists() }?.let { runCatching { it.inputStream() }.getOrNull() }
         }
-        if (hit != null) return WebResourceResponse(guessMimeType(imagePath), "UTF-8", hit)
+        if (hit != null) return response(imagePath, hit)
 
         if (loader == null) return null
         prefetchJobs.remove(cacheKey)?.cancel()
@@ -109,12 +116,23 @@ internal class NovelWebViewImageCache(
             if (!wrote) return null
             val stream = cachedFile.inputStream()
             if (!publish(cacheKey, cachedFile, gen)) cachedFile.delete()
-            WebResourceResponse(guessMimeType(imagePath), "UTF-8", stream)
+            response(imagePath, stream)
         } catch (e: Exception) {
             logcat(LogPriority.DEBUG) { "NovelWebViewImageCache: sync load $imagePath failed: ${e.message}" }
             null
         }
     }
+
+    // Fonts referenced from a chapter stylesheet are fetched with CORS, and the page is another origin.
+    private fun response(imagePath: String, stream: InputStream): WebResourceResponse =
+        WebResourceResponse(
+            guessMimeType(imagePath),
+            null,
+            200,
+            "OK",
+            mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store"),
+            stream,
+        )
 
     fun schedulePrefetch(content: String, chapterId: Long?, loader: PageLoader?) {
         if (chapterId == null || loader == null) return
@@ -296,6 +314,55 @@ internal class NovelWebViewImageCache(
         }
 
     companion object {
+        // On an https page a custom scheme is mixed content (CSS and fonts blocked); https also resolves url().
+        const val ASSET_HOST = "img.${NovelWebViewHosts.DOMAIN}"
+        const val ASSET_URL_PREFIX = "https://$ASSET_HOST/"
+        private const val NO_CHAPTER = "x"
+        private val SCHEME_REF = Regex("${Regex.escape(NOVEL_IMAGE_SCHEME)}(?:(\\d+)/)?([^\"'<>\\s)]+)")
+
+        /** Rewrites tsundoku-novel-image:// references to [ASSET_URL_PREFIX] urls tagged with [chapterId]. */
+        fun toWebUrls(html: String, chapterId: Long?): String {
+            if (!html.contains(NOVEL_IMAGE_SCHEME)) return html
+            return SCHEME_REF.replace(html) { m ->
+                val id = m.groupValues[1].toLongOrNull() ?: chapterId
+                val encoded = m.groupValues[2]
+                val path = runCatching { URLDecoder.decode(encoded.replace("+", "%2B"), "UTF-8") }.getOrNull()
+                    ?: return@replace m.value
+                assetUrl(id, path)
+            }
+        }
+
+        fun assetUrl(chapterId: Long?, path: String): String {
+            val segments = path.split('/').joinToString("/") {
+                java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+            }
+            return "$ASSET_URL_PREFIX${chapterId?.takeIf { it >= 0 }?.let { "c$it" } ?: NO_CHAPTER}/$segments"
+        }
+
+        private val ASSET_REF = Regex("${Regex.escape(ASSET_URL_PREFIX)}(?:c\\d+|$NO_CHAPTER)/[^\"'<>\\s)\\\\]+")
+
+        /** Reverses [toWebUrls], for chapter HTML saved back from the page (content editing). */
+        fun fromWebUrls(html: String): String {
+            if (!html.contains(ASSET_URL_PREFIX)) return html
+            return ASSET_REF.replace(html) { m ->
+                val path = parseAssetUrl(m.value)?.second ?: return@replace m.value
+                mihon.core.archive.novelImageUrl(path)
+            }
+        }
+
+        /** Chapter id (null when untagged) and archive path of an [ASSET_URL_PREFIX] url. */
+        fun parseAssetUrl(url: String): Pair<Long?, String>? {
+            val rest = url.removePrefix(ASSET_URL_PREFIX).substringBefore('#').substringBefore('?')
+            val tag = rest.substringBefore('/', "")
+            if (tag.isEmpty()) return null
+            val chapterId = if (tag == NO_CHAPTER) null else tag.removePrefix("c").toLongOrNull() ?: return null
+            val path = rest.substringAfter('/').split('/').joinToString("/") {
+                runCatching { URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }.getOrDefault(it)
+            }
+            if (path.isBlank()) return null
+            return chapterId to path
+        }
+
         const val DIR_NAME = "novel_webview_chapter_images"
         private const val MAX_CONCURRENT_PREFETCHES = 3
         private const val STALE_FILE_AGE_MS = 60 * 60 * 1000L

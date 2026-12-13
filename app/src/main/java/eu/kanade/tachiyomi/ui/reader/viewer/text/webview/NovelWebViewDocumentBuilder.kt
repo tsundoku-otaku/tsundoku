@@ -33,6 +33,7 @@ internal object NovelWebViewDocumentBuilder {
         val style: NovelWebViewStyler.CustomStylePayload,
         val themeTokens: ThemeUtils.ThemeTokens,
         val tsundokuScript: String,
+        val imageErrorScript: String = "",
         val infiniteScrollEnabled: Boolean,
         val blockMedia: Boolean,
     )
@@ -127,6 +128,7 @@ internal object NovelWebViewDocumentBuilder {
             <head>
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <script>${input.imageErrorScript}</script>
                 <style>
                     $escapedThemeCss
                     $chapterDividerCss
@@ -158,7 +160,20 @@ internal object NovelWebViewDocumentBuilder {
                     html.$PAGED_BODY_CLASS #$TSUNDOKU_CHAPTERS_CONTAINER_ID.$PAGED_NO_TRANSITION_CLASS {
                         transition: none;
                     }
+                    /* Media taller than a page would be cut off; --td-page-h comes from the paged reader. */
                     html.$PAGED_BODY_CLASS img,
+                    html.$PAGED_BODY_CLASS svg,
+                    html.$PAGED_BODY_CLASS video,
+                    html.$PAGED_BODY_CLASS .td-img-error {
+                        max-height: var(--td-page-h, 100vh);
+                        box-sizing: border-box;
+                    }
+                    html.$PAGED_BODY_CLASS img {
+                        width: auto;
+                        object-fit: contain;
+                    }
+                    html.$PAGED_BODY_CLASS img,
+                    html.$PAGED_BODY_CLASS .td-img-error,
                     html.$PAGED_BODY_CLASS table,
                     html.$PAGED_BODY_CLASS pre,
                     html.$PAGED_BODY_CLASS blockquote,
@@ -216,6 +231,50 @@ internal object NovelWebViewDocumentBuilder {
                     video {
                         max-width: 100%;
                         height: auto;
+                    }
+                    .td-img-error {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 6px;
+                        max-width: 100%;
+                        width: 100%;
+                        min-height: 120px;
+                        margin: 8px auto;
+                        padding: 12px;
+                        box-sizing: border-box;
+                        border: 1px dashed currentColor;
+                        border-radius: 8px;
+                        background: rgba(150, 150, 150, 0.15);
+                        text-align: center;
+                        text-indent: 0;
+                        font-size: 0.85em;
+                        line-height: 1.3;
+                        overflow: hidden;
+                        break-inside: avoid;
+                        user-select: none;
+                        -webkit-user-select: none;
+                    }
+                    .td-img-error-msg { font-weight: bold; opacity: 0.85; }
+                    .td-img-error-url {
+                        opacity: 0.7;
+                        font-size: 0.85em;
+                        word-break: break-all;
+                        max-width: 100%;
+                        display: -webkit-box;
+                        -webkit-line-clamp: 3;
+                        -webkit-box-orient: vertical;
+                        overflow: hidden;
+                    }
+                    .td-img-error-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+                    .td-img-error-actions button {
+                        font: inherit;
+                        color: inherit;
+                        background: rgba(150, 150, 150, 0.25);
+                        border: 1px solid currentColor;
+                        border-radius: 16px;
+                        padding: 6px 14px;
                     }
                     $hideHeadingCss
                     $mediaBlockCss
@@ -276,12 +335,14 @@ internal object NovelWebViewDocumentBuilder {
         return start to end
     }
 
+    // The parser moves a leading <style> or <link> into <head>, so it's carried over.
     internal fun extractBodyOrFallback(html: String): String = try {
         val doc = org.jsoup.Jsoup.parse(html)
         val body = doc.body()
+        val headStyles = doc.head().select("style, link[rel~=(?i)stylesheet]").joinToString("") { it.outerHtml() }
         when {
-            body.hasText() -> body.html()
-            body.children().isNotEmpty() -> body.html()
+            body.hasText() -> headStyles + body.html()
+            body.children().isNotEmpty() -> headStyles + body.html()
             else -> html
         }
     } catch (_: Exception) {

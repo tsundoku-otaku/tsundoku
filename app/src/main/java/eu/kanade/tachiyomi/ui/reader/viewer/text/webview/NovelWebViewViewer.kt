@@ -448,11 +448,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     )
     private val networkHelper: NetworkHelper by lazy { activity.appGraph.networkHelper }
 
-    // Images on the source's own site keep its client, rate limit and interceptors. Other hosts are
-    // exempt from source throttling, as WebView's own loads were, so they don't use up the source's budget.
+    // Source images keep its client but not its rate limit, which would stall WebView's few request threads.
     private val sourceImageClient by lazy {
         val base = (activity.viewModel.source as? HttpSource)?.client ?: networkHelper.client
-        NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
+        NovelWebViewRemoteImageClient.get(NovelWebViewRemoteImageClient.withoutRateLimit(base), activity.cacheDir)
     }
 
     // No cookie jar: a page fetch may omit credentials, which the intercepted request doesn't reveal.
@@ -464,6 +463,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             .apply { interceptors().removeAll { it is CloudflareInterceptor } }
             .build()
         NovelWebViewRemoteImageClient.get(base, activity.cacheDir)
+    }
+    private val imageErrorScript by lazy {
+        NovelWebViewJsAssets.loadWith(
+            activity,
+            "image-errors.js",
+            mapOf(
+                "ASSET_PREFIX" to NovelWebViewImageCache.ASSET_URL_PREFIX,
+                "LABELS" to org.json.JSONObject()
+                    .put("failed", activity.stringResource(TDMR.strings.novel_image_failed))
+                    .put("retry", activity.stringResource(TDMR.strings.novel_error_retry))
+                    .put("copy", activity.stringResource(TDMR.strings.novel_image_copy_link))
+                    .toString(),
+            ),
+        )
     }
     private val storage = NovelWebViewStorage.create(activity) { preferences.novelWebViewStorageEnabled.get() }
 
@@ -1453,11 +1466,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     val url = request?.url?.toString() ?: return null
                     styler.interceptFont(url)?.let { return it }
                     interceptStorageAsset(url)?.let { return it }
-                    if (NovelWebViewHosts.isReserved(url)) return emptyNotFound()
                     val fallbackChapterId =
                         currentPage?.chapter?.chapter?.id ?: currentChapters?.currChapter?.chapter?.id
                     val fallbackLoader = activity.viewModel.state.value.viewerChapters?.currChapter?.pageLoader
+                    // Chapter assets are served under the reserved domain, so they're looked up before its 404.
                     imageCache.intercept(url, fallbackChapterId, fallbackLoader)?.let { return it }
+                    if (url.startsWith(NovelWebViewImageCache.ASSET_URL_PREFIX)) {
+                        imageErrors[url] = activity.stringResource(TDMR.strings.novel_image_missing_file)
+                    }
+                    if (NovelWebViewHosts.isReserved(url)) return emptyNotFound()
                     interceptRemoteImage(url, request)?.let { return it }
                     return super.shouldInterceptRequest(view, request)
                 }
@@ -2309,7 +2326,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         chapterUrl: String?,
     ) {
         val plainTextMode = processed.isPlainText
-        val escapedContent = quoteForJson(processed.text)
+        val escapedContent = quoteForJson(NovelWebViewImageCache.toWebUrls(processed.text, chapterId))
         val token = ++scrollRestoreToken
 
         val js = """
@@ -2372,7 +2389,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private fun appendHtmlContent(processed: ProcessedContent, chapterId: Long, chapterName: String, chapterNumber: Double, chapterUrl: String?) {
         val plainTextMode = processed.isPlainText
-        val escapedContent = quoteForJson(processed.text)
+        val escapedContent = quoteForJson(NovelWebViewImageCache.toWebUrls(processed.text, chapterId))
 
         val js = """
             (function() {
@@ -2466,11 +2483,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         // regex scan and the Jsoup parse + full-document string build - runs off the main thread.
         // For large chapters this was a multi-MB alloc + DOM parse on the UI thread (frame skips).
         val input = NovelWebViewDocumentBuilder.DocumentInput(
-            processed = processed,
+            processed = processed.copy(text = NovelWebViewImageCache.toWebUrls(processed.text, chapterId)),
             chapter = chapter,
             style = stylePayload,
             themeTokens = ThemeUtils.getThemeTokens(activity, preferences, preferences.novelTheme.get()),
             tsundokuScript = buildTsundokuScript(),
+            imageErrorScript = imageErrorScript,
             infiniteScrollEnabled = preferences.novelInfiniteScroll.get(),
             blockMedia = preferences.novelBlockMedia.get(),
         )
@@ -2496,13 +2514,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         nextLoadRequiresManualRetry = false
         val siteBaseUrl = resolveWebViewBaseUrl(chapterPath)
         val baseUrl = siteBaseUrl ?: NovelWebViewHosts.LOCAL_BASE_URL
-        // Local chapters sit under the app's https origin but may hold plain http images, which the
-        // default mode blocks. Remote chapters keep the default, since settings outlive one document.
-        webView.settings.mixedContentMode = if (siteBaseUrl == null) {
-            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        } else {
-            WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        }
+        // Lets http images through on the https page; http scripts, styles and frames stay blocked.
+        webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
     }
 
@@ -2527,6 +2540,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
 
     // Proxies image requests through a disk-cached OkHttp client for sources whose images fail in WebView's own stack.
+    // Why an image request failed, for the page's error box.
+    private val imageErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private fun interceptRemoteImage(
         url: String,
         request: android.webkit.WebResourceRequest,
@@ -2556,11 +2572,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 .build()
             val client = if (onSourceSite) sourceImageClient else otherHostImageClient
             val result = client.newCall(call).execute().also { response = it }
+            if (result.isSuccessful) imageErrors.remove(url) else imageErrors[url] = "HTTP ${result.code}"
             val proxied = NovelWebViewRemoteImageClient.toProxiedImage(
                 statusCode = result.code,
                 message = result.message,
                 contentType = result.header("Content-Type"),
-                headers = result.headers.names().associateWith { result.header(it).orEmpty() },
+                headers = NovelWebViewRemoteImageClient.forwardedHeaders(result.headers),
             )
             if (proxied == null) {
                 result.close()
@@ -2576,6 +2593,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             )
         } catch (e: Exception) {
             response?.close()
+            imageErrors[url] = NovelWebViewRemoteImageClient.failureReason(e)
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: remote image proxy failed for $url (${e.message})" }
             null
         }
@@ -3302,7 +3320,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         fun onSaveEditedContent(json: String) {
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: onSaveEditedContent(length=${json.length})" }
             activity.runOnUiThread {
-                activity.viewModel.saveEditedChapterContent(json)
+                // Chapter assets go back to the stored scheme, not the page's https urls.
+                activity.viewModel.saveEditedChapterContent(NovelWebViewImageCache.fromWebUrls(json))
             }
         }
 
@@ -3492,6 +3511,18 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 val cm = activity.getSystemService(android.content.ClipboardManager::class.java)
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("error", text))
                 activity.toast(activity.stringResource(TDMR.strings.novel_error_copied))
+            }
+        }
+
+        @JavascriptInterface
+        fun imageErrorReason(url: String): String = imageErrors[url].orEmpty()
+
+        @JavascriptInterface
+        fun copyImageUrl(url: String) {
+            activity.runOnUiThread {
+                val cm = activity.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("image", url))
+                activity.toast(activity.stringResource(TDMR.strings.novel_image_link_copied))
             }
         }
 

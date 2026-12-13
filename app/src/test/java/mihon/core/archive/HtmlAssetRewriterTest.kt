@@ -128,7 +128,7 @@ class HtmlAssetRewriterTest {
             """<style>.a { background-image: url(bg.png); } @font-face { src: url(font.woff2); }</style>""",
         ) { url -> "local/$url".takeIf { url == "bg.png" } }
         assertEquals(
-            """<style>.a { background-image:url(local/bg.png); } @font-face { src: url(font.woff2); }</style>""",
+            """<style>.a { background-image: url(local/bg.png); } @font-face { src: url(font.woff2); }</style>""",
             out,
         )
     }
@@ -142,11 +142,12 @@ class HtmlAssetRewriterTest {
     }
 
     @Test
-    fun `rewriteImageUrls points src at the resolved data-src, not the placeholder`() {
+    fun `rewriteImageUrls points src and data-src at the saved copy, not the placeholder`() {
         val out = HtmlAssetRewriter.rewriteImageUrls(
             """<img data-src="real.jpg" src="placeholder.gif">""",
         ) { url -> "local/$url".takeIf { url == "real.jpg" } }
-        assertEquals("""<img data-src="real.jpg" src="local/real.jpg">""", out)
+        // A lazy loader that still runs copies data-src into src, so both point at the saved copy.
+        assertEquals("""<img data-src="local/real.jpg" src="local/real.jpg">""", out)
     }
 
     @Test
@@ -171,5 +172,39 @@ class HtmlAssetRewriterTest {
             """<video src="clip.mp4"><source src="clip.webm"></video>""",
         )
         assertTrue(urls.isEmpty())
+    }
+
+    @Test
+    fun `background shorthand urls are found and rewritten`() {
+        val html = """<div style="background: #000 url('https://x.com/bg.png') no-repeat"></div>"""
+        assertEquals(listOf("https://x.com/bg.png"), HtmlAssetRewriter.extractImageUrls(html).toList())
+        val out = HtmlAssetRewriter.rewriteImageUrls(html) { "local://bg.png" }
+        assertEquals("""<div style="background: #000 url('local://bg.png') no-repeat"></div>""", out)
+    }
+
+    @Test
+    fun `lazy data-src images are found`() {
+        val html = """<img src="blank.gif" data-src="https://x.com/real.png">"""
+        assertTrue("https://x.com/real.png" in HtmlAssetRewriter.extractImageUrls(html))
+    }
+
+    @Test
+    fun `saved images keep their web address`() {
+        val out = HtmlAssetRewriter.rewriteImageUrls(
+            """<img src="/a.png?x=1&amp;y=2">""",
+            originalOf = { "https://x.com/a.png?x=1&y=2" },
+        ) { "tsundoku-novel-image://image_0.png" }
+        val attr = HtmlAssetRewriter.ORIGINAL_SRC_ATTR
+        assertEquals(
+            """<img $attr="https://x.com/a.png?x=1&amp;y=2" src="tsundoku-novel-image://image_0.png">""",
+            out,
+        )
+    }
+
+    @Test
+    fun `images that weren't saved get no web address attribute`() {
+        val html = """<img src="a.png">"""
+        val out = HtmlAssetRewriter.rewriteImageUrls(html, originalOf = { "https://x.com/a.png" }) { null }
+        assertEquals(html, out)
     }
 }
