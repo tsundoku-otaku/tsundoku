@@ -43,6 +43,11 @@ object HtmlUtils {
         Regex("""<(div|span)[^>]*>.*?</\1>""", RegexOption.IGNORE_CASE) to false,
     )
 
+    // Sources sometimes leave the source file's name in a heading ("chapter-1.xhtml"); it is
+    // junk in the reader and noise for TTS, wherever in the heading sequence it appears.
+    private val fileNameHeadingRegex = Regex("""<h[1-6]\b[^>]*>[\s\S]*?</h[1-6]>""", RegexOption.IGNORE_CASE)
+    private val fileNameTextRegex = Regex("""\.(x?html?)$""", RegexOption.IGNORE_CASE)
+
     private val chapterNumPatterns = listOf(
         Regex("""chapter\s*\d+""", RegexOption.IGNORE_CASE),
         Regex("""ch\.?\s*\d+""", RegexOption.IGNORE_CASE),
@@ -181,16 +186,17 @@ object HtmlUtils {
      * silently keep headings with different casing or punctuation.
      */
     fun stripChapterTitle(content: String, chapterName: String): String {
+        val contentWithoutFileHeadings = removeFilenameHeadings(content)
         val normalizedChapterName = chapterName.trim().lowercase()
-        val searchArea = content.take(CHAPTER_TITLE_SEARCH_LIMIT)
+        val searchArea = contentWithoutFileHeadings.take(CHAPTER_TITLE_SEARCH_LIMIT)
 
         for ((regex, unconditional) in titlePatterns) {
             val match = regex.find(searchArea)
             if (match != null) {
                 val matchText = match.value.replace(stripTagsRegex, "").trim().lowercase()
                 if (unconditional || isTitleMatch(matchText, normalizedChapterName)) {
-                    return content.substring(0, match.range.first) +
-                        content.substring(match.range.last + 1)
+                    return contentWithoutFileHeadings.substring(0, match.range.first) +
+                        contentWithoutFileHeadings.substring(match.range.last + 1)
                 }
             }
         }
@@ -198,13 +204,29 @@ object HtmlUtils {
         val plainTextContent = searchArea.replace(stripTagsRegex, " ").trim()
         val firstLine = plainTextContent.lines().firstOrNull()?.trim()?.lowercase() ?: ""
         if (firstLine.isNotEmpty() && isTitleMatch(firstLine, normalizedChapterName)) {
-            val rawFirstLine = content.lines().firstOrNull()?.trim() ?: ""
+            val rawFirstLine = contentWithoutFileHeadings.lines().firstOrNull()?.trim() ?: ""
             if (rawFirstLine.isNotEmpty()) {
-                return content.removePrefix(rawFirstLine).trimStart('\n', '\r', ' ')
+                return contentWithoutFileHeadings.removePrefix(rawFirstLine).trimStart('\n', '\r', ' ')
             }
         }
 
-        return content
+        return contentWithoutFileHeadings
+    }
+
+    /** Removes every h1-h6 in the document head whose text ends in .htm/.html/.xhtml. */
+    private fun removeFilenameHeadings(content: String): String {
+        val searchArea = content.take(CHAPTER_TITLE_SEARCH_LIMIT)
+        val matches = fileNameHeadingRegex.findAll(searchArea).toList()
+        if (matches.isEmpty()) return content
+        var result = content
+        // Removing from the end keeps the earlier matches' ranges valid.
+        for (match in matches.asReversed()) {
+            val text = match.value.replace(stripTagsRegex, " ").trim()
+            if (fileNameTextRegex.containsMatchIn(text)) {
+                result = result.removeRange(match.range)
+            }
+        }
+        return result
     }
 
     fun isTitleMatch(text: String, chapterName: String): Boolean {

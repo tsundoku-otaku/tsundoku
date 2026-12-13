@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.shared
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -223,6 +224,65 @@ class TtsTextUtilsTest {
     @Test
     fun `newlineParagraphBounds is empty for blank text`() {
         assertTrue(TtsTextUtils.newlineParagraphBounds(" \n\n").isEmpty())
+    }
+
+    // ── isSeparatorOnly ──────────────────────────────────────────────────────
+
+    @Test
+    fun `decorative divider lines are detected as separators`() {
+        listOf(
+            "=====", "---", "___", "***", "###", "~~~",
+            "- - -", "* * *", "\u2014\u2014\u2014", "\u2022 \u2022 \u2022", "== = =",
+        ).forEach { separator ->
+            assertTrue(TtsTextUtils.isSeparatorOnly(separator), "Expected '$separator' to be a separator")
+        }
+    }
+
+    @Test
+    fun `real text is never detected as a separator`() {
+        listOf(
+            "Hello world",
+            "Chapter 1",
+            "--- oz",
+            "2 + 2",
+            "*emphasis*",
+            "...",
+            "a-b-c",
+        ).forEach { text ->
+            assertFalse(TtsTextUtils.isSeparatorOnly(text), "Expected '$text' to be spoken")
+        }
+    }
+
+    @Test
+    fun `separator-only paragraphs produce no chunks but keep their paragraph index`() {
+        // Mirrors TtsController.speak: separators keep their newline-bounds index so the
+        // viewers' paragraph lists stay aligned, but no chunk is built for them.
+        val text = "First\n=====\nSecond"
+        val bounds = TtsTextUtils.newlineParagraphBounds(text)
+        val chunks = mutableListOf<String>()
+        val chunkParagraphIndexes = mutableListOf<Int>()
+        bounds.forEachIndexed { paragraphIndex, (start, end) ->
+            val paragraph = text.substring(start, end)
+            if (TtsTextUtils.isSeparatorOnly(paragraph)) return@forEachIndexed
+            chunks.add(paragraph)
+            chunkParagraphIndexes.add(paragraphIndex)
+        }
+        assertEquals(listOf("First", "Second"), chunks)
+        assertEquals(listOf(0, 2), chunkParagraphIndexes)
+    }
+
+    @Test
+    fun `paragraph stepping skips over separator paragraphs`() {
+        // Paragraph 1 is a separator with no chunks; step +1 from paragraph 0 lands on paragraph 2.
+        val target = TtsTextUtils.computeTtsStepTargetChunk(
+            delta = 1,
+            ttsPaused = false,
+            ttsResumeChunkIndex = 0,
+            ttsCurrentChunkIndex = 0,
+            ttsChunks = listOf("First", "Second"),
+            ttsChunkParagraphIndexes = listOf(0, 2),
+        )
+        assertEquals(1, target)
     }
 
     @Test

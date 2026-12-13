@@ -187,29 +187,36 @@ class TtsController(
         ttsPaused = false
 
         val maxLength = TextToSpeech.getMaxSpeechInputLength().takeIf { it > 0 } ?: 4000
-        val paragraphs = TtsTextUtils.newlineParagraphBounds(text).map { (start, end) -> text.substring(start, end) }
+        // Paragraph indexes stay the newline-bounds indexes the viewers use; separator-only
+        // paragraphs keep their index but produce no chunks, so playback and paragraph stepping
+        // skip over them instead of reading the divider aloud.
+        val chunks = mutableListOf<String>()
         val chunkParagraphIndexes = mutableListOf<Int>()
-
-        val chunks = if (paragraphs.size > 1) {
-            paragraphs.flatMapIndexed { paragraphIndex, para ->
-                val c = if (para.length <= maxLength) {
-                    listOf(para)
-                } else {
-                    TtsTextUtils.splitTextForTts(para, maxLength)
-                }
-                repeat(c.size) { chunkParagraphIndexes.add(paragraphIndex) }
-                c
+        for ((paragraphIndex, bound) in TtsTextUtils.newlineParagraphBounds(text).withIndex()) {
+            val paragraph = text.substring(bound.first, bound.second)
+            if (TtsTextUtils.isSeparatorOnly(paragraph)) continue
+            val parts = if (paragraph.length <= maxLength) {
+                listOf(paragraph)
+            } else {
+                TtsTextUtils.splitTextForTts(paragraph, maxLength)
             }
-        } else if (text.length <= maxLength) {
-            chunkParagraphIndexes.add(0)
-            listOf(text)
-        } else {
-            val c = TtsTextUtils.splitTextForTts(text, maxLength)
-            repeat(c.size) { chunkParagraphIndexes.add(0) }
-            c
+            repeat(parts.size) { chunkParagraphIndexes.add(paragraphIndex) }
+            chunks.addAll(parts)
         }
         ttsChunks = chunks
         ttsChunkParagraphIndexes = chunkParagraphIndexes
+
+        if (chunks.isEmpty()) {
+            // Nothing speakable (blank or separator-only chapter): reset the start state and stop.
+            ttsCurrentChunkIndex = 0
+            ttsResumeChunkIndex = 0
+            hasViewportStartOverride = false
+            startCharOffset = null
+            alignStartToSentence = false
+            cutChunkIndex = -1
+            cutChunkOffset = 0
+            return
+        }
 
         // Compute char offset per chunk so Spannable-based highlight can locate the right occurrence.
         val offsets = mutableListOf<Int>()

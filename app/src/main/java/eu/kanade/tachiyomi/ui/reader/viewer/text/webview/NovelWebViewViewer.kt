@@ -151,19 +151,215 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         const val USER_GESTURE_WINDOW_MS = 1_500L
 
         // Paragraph list shared by TTS extraction, highlight and chapter range so their indexes agree.
+        // Installed once as window.__tdTtsParagraphs; every call first normalizes degraded markup
+        // (when the document state changed): runs of inline-level siblings outside any p are wrapped
+        // into paragraphs — split at <br> and block-display elements, with a line merged into the
+        // previous wrapped paragraph when it continues that paragraph's sentence — so sources that
+        // emit bare div/span/font lines are detected per line instead of as one huge paragraph.
+        // Nested matches (li > p, blockquote > p, td > p) keep only the innermost element so text is
+        // not read twice, separator-only lines ("=====") are dropped, and a chapter with no standard
+        // paragraph element at all falls back to its innermost text-holding elements.
         const val TTS_COLLECT_PARAGRAPHS_JS = """
-            (function() {
-                var selectors = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
-                var els = Array.from(document.querySelectorAll(selectors)).filter(function(el) {
-                    return !!el && !!el.innerText && el.innerText.trim().length > 0;
-                });
-                if (!els.length) {
-                    els = Array.from(document.body.children).filter(function(el) {
-                        return !!el && !!el.innerText && el.innerText.trim().length > 0;
-                    });
+            (window.__tdTtsParagraphs || (window.__tdTtsParagraphs = function() {
+                var SELECTORS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, dt, dd, figcaption, td, th';
+                var BLOCK = 'div,p,ul,ol,li,table,figure,blockquote,pre,h1,h2,h3,h4,h5,h6,hr,section,article,aside,header,footer,main,dl,dt,dd,td,th,figcaption,tr';
+                var SEPARATOR = /^[=\-\u2010-\u2015~*#_\u00b7\u2022\s]{3,}$/;
+                var TERMINAL = /[.!?…'"\u201d\u2019)\]]$/;
+                var MERGE_LIMIT = 400;
+
+                function chapterRoots() {
+                    var roots = document.querySelectorAll('$CHAPTER_TAG_NAME');
+                    return roots.length ? roots : (document.body ? [document.body] : []);
                 }
-                return els;
-            })()
+
+                function stateKey() {
+                    var count = document.querySelectorAll('$CHAPTER_TAG_NAME').length;
+                    return count + ':' + (document.body ? document.body.textContent.length : 0);
+                }
+
+                function textOf(el) {
+                    var t = el.innerText || '';
+                    return t.replace(/\s+/g, ' ').trim();
+                }
+
+                function isSeparator(t) { return SEPARATOR.test(t); }
+
+                function endsSentence(t) { return TERMINAL.test(t); }
+
+                function directText(el) {
+                    var nodes = el.childNodes;
+                    for (var i = 0; i < nodes.length; i++) {
+                        var t = nodes[i].nodeType === 3 ?
+                            (nodes[i].textContent || '').replace(/\u00A0/g, ' ').trim() : '';
+                        if (t) return true;
+                    }
+                    return false;
+                }
+
+                function inlineLevel(el) {
+                    var d = getComputedStyle(el).display;
+                    return d === 'inline' || d.indexOf('inline-') === 0;
+                }
+
+                function runMember(n) {
+                    if (n.nodeType === 3) return true;
+                    if (n.nodeType !== 1) return false;
+                    return inlineLevel(n) && !n.querySelector(BLOCK);
+                }
+
+                function hasMedia(n) {
+                    if (n.nodeType !== 1) return false;
+                    return n.tagName === 'IMG' || n.tagName === 'PICTURE' || n.tagName === 'VIDEO' ||
+                        n.tagName === 'AUDIO' ||
+                        !!(n.querySelector && n.querySelector('img, picture, svg, video, audio'));
+                }
+
+                // Returns true when the run became (or joined) a paragraph.
+                function flush(run) {
+                    if (!run.length) return false;
+                    var hasText = false;
+                    var media = false;
+                    for (var i = 0; i < run.length; i++) {
+                        var t = (run[i].textContent || '').replace(/\u00A0/g, ' ').trim();
+                        if (t) { hasText = true; break; }
+                        if (hasMedia(run[i])) media = true;
+                    }
+                    if (!hasText && !media) return false;
+                    var parent = run[0].parentNode;
+                    if (!parent) return false;
+                    var runText = '';
+                    for (var j = 0; j < run.length; j++) runText += ' ' + (run[j].textContent || '');
+                    runText = runText.replace(/\s+/g, ' ').trim();
+                    // A line that continues the previous wrapped paragraph's sentence joins it,
+                    // so per-line markup does not pause TTS mid-sentence. Whitespace between the
+                    // elements is skipped, so pretty-printed markup merges the same way.
+                    var prev = run[0].previousSibling;
+                    while (prev && prev.nodeType === 3 && !(prev.textContent || '').replace(/\u00A0/g, ' ').trim()) {
+                        prev = prev.previousSibling;
+                    }
+                    if (prev && prev.nodeType === 1 && prev.tagName === 'P' &&
+                        prev.hasAttribute('data-td-tts-p')) {
+                        var prevText = textOf(prev);
+                        if (prevText && !isSeparator(prevText) && !endsSentence(prevText) &&
+                            prevText.length + runText.length < MERGE_LIMIT) {
+                            // The br that separated the lines is gone, so the merge inserts the
+                            // word space the line break stood for.
+                            var prevRaw = prev.textContent || '';
+                            if (prevRaw.length && !/\s$/.test(prevRaw)) {
+                                prev.appendChild(document.createTextNode(' '));
+                            }
+                            for (var k = 0; k < run.length; k++) prev.appendChild(run[k]);
+                            return true;
+                        }
+                    }
+                    var p = document.createElement('p');
+                    p.setAttribute('data-td-tts-p', '1');
+                    // Inherit everything, so wrapping changes no visible styling of the run.
+                    p.style.cssText = 'margin:0!important;padding:0!important;text-indent:0!important;' +
+                        'font-size:inherit!important;line-height:inherit!important;' +
+                        'font-family:inherit!important;font-weight:inherit!important;' +
+                        'letter-spacing:inherit!important;color:inherit!important;' +
+                        'text-align:inherit!important;';
+                    parent.insertBefore(p, run[0]);
+                    for (var m = 0; m < run.length; m++) p.appendChild(run[m]);
+                    return true;
+                }
+
+                function scan(root) {
+                    var groups = [root].concat(Array.prototype.slice.call(root.querySelectorAll(
+                        'div, span, font, center, section, article, aside, header, footer, main, ' +
+                        'blockquote, li, td, th, dt, dd, figure, figcaption'
+                    )));
+                    for (var g = 0; g < groups.length; g++) {
+                        var el = groups[g];
+                        if (el.nodeType !== 1 || (el.closest && (el.closest('p') || el.closest('pre')))) continue;
+                        var current = [];
+                        var consumedBr = false;
+                        var children = Array.prototype.slice.call(el.childNodes);
+                        for (var i = 0; i < children.length; i++) {
+                            var child = children[i];
+                            if (child.nodeType === 1 && child.tagName === 'BR') {
+                                // Only a br that terminated a wrapped run is consumed, so a br
+                                // between two paragraphs survives a re-pass untouched.
+                                if (flush(current)) {
+                                    current = [];
+                                    // The first br of a consecutive run separates wrapped lines
+                                    // and is consumed; a second one stays, so the paragraph gap
+                                    // it rendered survives.
+                                    if (consumedBr) {
+                                        consumedBr = false;
+                                    } else {
+                                        if (child.parentNode) child.parentNode.removeChild(child);
+                                        consumedBr = true;
+                                    }
+                                }
+                                continue;
+                            }
+                            if (runMember(child)) {
+                                current.push(child);
+                                consumedBr = false;
+                                continue;
+                            }
+                            flush(current);
+                            current = [];
+                            consumedBr = false;
+                        }
+                        flush(current);
+                    }
+                }
+
+                function normalize() {
+                    var roots = chapterRoots();
+                    for (var i = 0; i < roots.length; i++) {
+                        if (roots[i].nodeType === 1) scan(roots[i]);
+                    }
+                }
+
+                function walk(el, out) {
+                    if (el.nodeType !== 1) return;
+                    var t = textOf(el);
+                    if (!t || isSeparator(t) || el.querySelector(BLOCK)) {
+                        for (var i = 0; i < el.children.length; i++) walk(el.children[i], out);
+                        return;
+                    }
+                    if (directText(el) || el.children.length === 0) {
+                        out.push(el);
+                        return;
+                    }
+                    // Text comes only from element children (per-line markup): each text-holding
+                    // child becomes its own paragraph; the container is used when none does.
+                    var before = out.length;
+                    for (var j = 0; j < el.children.length; j++) walk(el.children[j], out);
+                    if (out.length === before) out.push(el);
+                }
+
+                function collect() {
+                    // The memoized function's body re-runs on every call, so the last-normalized
+                    // state key lives on window rather than in a closure variable.
+                    var key = stateKey();
+                    if (key !== window.__tdTtsWrappedKey) {
+                        window.__tdTtsWrappedKey = key;
+                        try { normalize(); } catch (e) {}
+                    }
+                    var matched = Array.prototype.slice.call(document.querySelectorAll(SELECTORS));
+                    var els = [];
+                    for (var i = 0; i < matched.length; i++) {
+                        var el = matched[i];
+                        var t = textOf(el);
+                        if (!t || isSeparator(t) || el.querySelector(SELECTORS)) continue;
+                        els.push(el);
+                    }
+                    if (!els.length) {
+                        var out = [];
+                        var roots = chapterRoots();
+                        for (var r = 0; r < roots.length; r++) walk(roots[r], out);
+                        els = out;
+                    }
+                    return els;
+                }
+
+                return collect();
+            }))()
         """
 
         // An overlay fragment of chapterId: appended chapters share the document, so ids can repeat across them.

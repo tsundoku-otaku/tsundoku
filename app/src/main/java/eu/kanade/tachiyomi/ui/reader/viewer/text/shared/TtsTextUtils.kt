@@ -4,6 +4,17 @@ import java.text.BreakIterator
 
 object TtsTextUtils {
 
+    // Decorative divider lines: runs of dashes, equals, underscores, tildes, asterisks, hashes
+    // or bullets, with no letter or digit. \p{Pd} covers -, ‐, –, — and ― in one class.
+    private val separatorLineRegex = Regex("^[=\\p{Pd}~*#_·•\\s]{3,}$")
+
+    /**
+     * True for decorative separator lines ("=====", "***", "---"). They are detected as
+     * paragraphs so paragraph indexes stay aligned with the viewers' paragraph lists, but
+     * TTS produces no chunks for them instead of reading the punctuation aloud.
+     */
+    fun isSeparatorOnly(text: String): Boolean = separatorLineRegex.matches(text.trim())
+
     fun newlineParagraphBounds(text: String): List<Pair<Int, Int>> {
         val bounds = mutableListOf<Pair<Int, Int>>()
         var offset = 0
