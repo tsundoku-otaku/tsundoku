@@ -4541,6 +4541,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
         ttsController.stepParagraph(delta) { startTtsFromViewport() }
+        // Same as a seek: a step during a pending image-mode restart replaces it from the
+        // paragraph playback actually landed on.
+        if (isImageModeRestartPending()) {
+            startImageModeRestart(ttsController.getParagraphProgress().first)
+        }
     }
 
     private fun getTtsChapterContext(): Pair<Int, Long?> {
@@ -4635,9 +4640,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     override fun seekTtsToParagraph(paragraphIndex: Int) {
         if (narration.sessionActive) {
             narration.seekToIndex(paragraphIndex)
-        } else {
-            ttsController.seekToParagraph(paragraphIndex)
+            return
         }
+        ttsController.seekToParagraph(paragraphIndex)
+        // A seek during a pending image-mode restart replaces it: restart from the paragraph the
+        // user jumped to instead of letting the stale index overwrite the seek.
+        if (isImageModeRestartPending()) startImageModeRestart(paragraphIndex)
     }
 
     override fun startTtsFromViewport() = readFromPoint(null, null)
@@ -4754,10 +4762,23 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             if (text.isNotBlank() && text != "null") {
                 ttsController.ttsViewportParagraphIndex = paragraphIndex.coerceAtLeast(0)
                 ttsController.hasViewportStartOverride = true
-                ttsController.speak(text, chapterIdx, chapterId, stayPaused = stayPaused)
+                // [stayPaused] was captured before the JS round trips; a Resume during them must
+                // not commit a stale paused state while the old audio continues, so reconcile
+                // with the live pause state before committing.
+                ttsController.speak(
+                    text,
+                    chapterIdx,
+                    chapterId,
+                    stayPaused = stayPaused && ttsController.isPaused(),
+                )
                 resolveTtsMidpointChunk(chapterId)
             } else {
                 logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
+                if (ttsController.isSpeaking() || ttsController.isPaused()) {
+                    // A replacement extraction with no spoken text (e.g. the document changed
+                    // underneath a restart) must not leave old audio running on stale chunks.
+                    stopTts()
+                }
             }
         }
     }
@@ -4771,13 +4792,28 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (narration.sessionActive) return
         if (ttsController.ttsChunks.isEmpty()) return
         if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
-        val wasPaused = ttsController.isPaused()
-        val paragraphIndex = ttsController.getParagraphProgress().first
+        startImageModeRestart(ttsController.getParagraphProgress().first)
+    }
+
+    // Paragraph a pending image-mode restart will resume from, tagged with the
+    // ttsPointStartGeneration it belongs to. A seek or step while one is pending replaces it with a
+    // restart from the new paragraph, so the user's jump wins over the index captured when the mode
+    // changed. An entry is stale once the generation moved on and is then ignored.
+    private var pendingImageModeRestart: Pair<Int, Int>? = null
+
+    private fun isImageModeRestartPending(): Boolean =
+        pendingImageModeRestart?.second == ttsPointStartGeneration
+
+    private fun startImageModeRestart(paragraphIndex: Int) {
         val generation = ++ttsPointStartGeneration
+        pendingImageModeRestart = paragraphIndex to generation
         evaluateJavascriptSafe("!!document.querySelector('img');") { result ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            pendingImageModeRestart = null
             if (unescapeJsResult(result) != "true") return@evaluateJavascriptSafe
-            speakFromParagraph(paragraphIndex, generation, stayPaused = wasPaused)
+            // The pause state is read live at commit: resumeTts does not bump the generation, so
+            // a Resume during the JS round trips must not be rolled back into a paused start.
+            speakFromParagraph(paragraphIndex, generation, stayPaused = ttsController.isPaused())
         }
     }
 

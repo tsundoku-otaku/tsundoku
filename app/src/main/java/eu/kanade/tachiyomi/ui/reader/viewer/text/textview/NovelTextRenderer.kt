@@ -54,6 +54,10 @@ internal class NovelTextRenderer(
 
         val token = ++block.renderToken
 
+        // Kept local until the final renderToken check so text and alt text are always committed
+        // from the same render - a superseded render must not leave its alt list behind.
+        var imageAlts: List<String> = emptyList()
+
         scope.launch {
             val imageGetter = if (!blockMedia && !plainTextMode) {
                 val widthPx = block.chunkViews.firstOrNull()
@@ -70,7 +74,7 @@ internal class NovelTextRenderer(
                     SpannableStringBuilder(processedContent)
                 } else {
                     val cleanHtmlContent = normalizeHtmlForRendering(processedContent)
-                    block.imageAlts = imageAltTexts(cleanHtmlContent)
+                    imageAlts = imageAltTexts(cleanHtmlContent)
                     Html.fromHtml(cleanHtmlContent, Html.FROM_HTML_MODE_LEGACY, imageGetter, null)
                 }
                 SpannableStringBuilder(spanned).also { if (!plainTextMode) replaceLinkSpans(it) }
@@ -95,6 +99,7 @@ internal class NovelTextRenderer(
             if (chunks.isEmpty()) {
                 block.chunkStarts = IntArray(0)
                 block.fullText = ""
+                block.imageAlts = emptyList()
                 onTextSet()
                 return@launch
             }
@@ -128,6 +133,7 @@ internal class NovelTextRenderer(
             }
             block.chunkStarts = starts
             block.fullText = fullText
+            block.imageAlts = imageAlts
             imageGetter?.startLoading()
             onTextSet()
         }

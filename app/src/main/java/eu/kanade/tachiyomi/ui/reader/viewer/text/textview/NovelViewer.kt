@@ -1109,7 +1109,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val (startIndex, endIndex) = if (spoken != null) {
                 val spokenStart = startOffset.coerceAtLeast(0)
                 spoken.toSourceOffset(spokenStart) to
-                    spoken.toSourceOffset(spokenStart + chunk.length).coerceAtMost(text.length)
+                    // Range-end conversion: a chunk ending inside an image announcement still
+                    // highlights the image character instead of collapsing to an empty range.
+                    spoken.toSourceEndOffset(spokenStart + chunk.length).coerceAtMost(text.length)
             } else {
                 val chunkStartIndex = text.indexOf(chunk, startOffset.coerceAtLeast(0))
                 // The paragraph fallback only stands in for a chunk that is the whole paragraph;
@@ -2131,7 +2133,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
         logcat(LogPriority.DEBUG) { "TTS: Starting at offset $offset" }
         val spokenText = spokenTtsText(target, text)
-        ttsController.startCharOffset = offset?.let { start -> ttsSpoken?.toSpokenOffset(start) } ?: 0
+        // Without an announcement map the spoken text is the source text, so the selected offset
+        // is used as-is; zero only when the user did not select a start offset at all.
+        ttsController.startCharOffset = offset?.let { start -> ttsSpoken?.toSpokenOffset(start) ?: start }
         ttsController.alignStartToSentence = alignToSentence
         ttsController.speak(spokenText, chapterIndex = currentChapterIndex, chapterId = target.chapter.chapter.id)
         if (preferences.novelInfiniteScroll.get() &&

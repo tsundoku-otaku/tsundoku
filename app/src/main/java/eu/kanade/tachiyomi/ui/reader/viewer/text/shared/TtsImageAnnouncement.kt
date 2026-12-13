@@ -51,6 +51,9 @@ object TtsImageAnnouncement {
         val spoken = StringBuilder(text.length)
         val sourceToSpoken = IntArray(text.length + 1)
         val spokenToSource = mutableListOf<Int>()
+        // Parallel to spokenToSource: true for spoken positions that belong to an image
+        // announcement (its padding spaces included), used by the range-end conversion.
+        val inAnnouncement = mutableListOf<Boolean>()
         var imageIndex = 0
 
         for (i in text.indices) {
@@ -58,6 +61,7 @@ object TtsImageAnnouncement {
                 sourceToSpoken[i] = spoken.length
                 spoken.append(text[i])
                 spokenToSource.add(i)
+                inAnnouncement.add(false)
                 continue
             }
             val placeholder = placeholderFor(mode, altFor(imageIndex))
@@ -70,24 +74,31 @@ object TtsImageAnnouncement {
             if (spoken.isNotEmpty() && !spoken.last().isWhitespace()) {
                 spoken.append(' ')
                 spokenToSource.add(i)
+                // The leading space belongs to the text before it: a chunk ending here must not
+                // already highlight the image character.
+                inAnnouncement.add(false)
             }
             sourceToSpoken[i] = spoken.length
             for (c in placeholder) {
                 spoken.append(c)
                 spokenToSource.add(i)
+                inAnnouncement.add(true)
             }
             if (i + 1 < text.length && !text[i + 1].isWhitespace()) {
                 spoken.append(' ')
                 spokenToSource.add(i)
+                inAnnouncement.add(true)
             }
         }
         sourceToSpoken[text.length] = spoken.length
         spokenToSource.add(text.length)
+        inAnnouncement.add(false)
 
         return SpokenText(
             text = spoken.toString(),
             sourceToSpoken = sourceToSpoken,
             spokenToSource = spokenToSource.toIntArray(),
+            inAnnouncement = inAnnouncement.toBooleanArray(),
         )
     }
 
@@ -96,11 +107,24 @@ object TtsImageAnnouncement {
         val text: String,
         private val sourceToSpoken: IntArray,
         private val spokenToSource: IntArray,
+        private val inAnnouncement: BooleanArray,
     ) {
         fun toSpokenOffset(sourceOffset: Int): Int =
             sourceToSpoken[sourceOffset.coerceIn(0, sourceToSpoken.size - 1)]
 
         fun toSourceOffset(spokenOffset: Int): Int =
             spokenToSource[spokenOffset.coerceIn(0, spokenToSource.size - 1)]
+
+        /**
+         * Source offset for the exclusive end of a spoken range ending at [spokenOffset].
+         * Positions inside an image announcement (or its padding space) map one past the image
+         * character, so a chunk wholly within an announcement still highlights the image itself
+         * instead of collapsing to an empty range.
+         */
+        fun toSourceEndOffset(spokenOffset: Int): Int {
+            val pos = spokenOffset.coerceIn(0, spokenToSource.size - 1)
+            val source = spokenToSource[pos]
+            return if (inAnnouncement[pos]) source + 1 else source
+        }
     }
 }

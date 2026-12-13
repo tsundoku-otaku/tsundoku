@@ -116,4 +116,38 @@ class TtsImageAnnouncementTest {
         val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_IMAGE) { null }!!
         assertEquals("Image. Image.", spoken.text)
     }
+
+    // ── toSourceEndOffset ────────────────────────────────────────────────────
+
+    @Test
+    fun `range end inside an announcement maps one past the image character`() {
+        val text = "Before${img}After"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_IMAGE) { null }!!
+        // Spoken: "Before Image. After" - announcement chars at 7..12, padding spaces at 6 and 13.
+
+        // A chunk wholly within the announcement ("Image.") still highlights the image character.
+        assertEquals(6, spoken.toSourceOffset(7))
+        assertEquals(7, spoken.toSourceEndOffset(13))
+        // End at the first char after the announcement is the plain point conversion.
+        assertEquals(7, spoken.toSourceEndOffset(14))
+        // A chunk ending before the announcement does not yet include the image character.
+        assertEquals(6, spoken.toSourceEndOffset(6))
+        // Source positions outside any announcement are unchanged.
+        assertEquals(5, spoken.toSourceEndOffset(5))
+    }
+
+    @Test
+    fun `range end at spoken text end maps to source text end`() {
+        val text = "Hello${img}world"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_ALT) { "A diagram" }!!
+        assertEquals(text.length, spoken.toSourceEndOffset(spoken.text.length))
+    }
+
+    @Test
+    fun `range end conversion clamps out-of-range offsets`() {
+        val text = "Before${img}After"
+        val spoken = TtsImageAnnouncement.build(text, TtsImageAnnouncement.MODE_IMAGE) { null }!!
+        assertEquals(0, spoken.toSourceEndOffset(-100))
+        assertEquals(text.length, spoken.toSourceEndOffset(10_000))
+    }
 }
