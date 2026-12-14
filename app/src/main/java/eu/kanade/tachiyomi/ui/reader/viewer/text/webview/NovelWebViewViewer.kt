@@ -152,21 +152,25 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
         // Paragraph list shared by TTS extraction, highlight and chapter range so their indexes agree.
         // Installed once as window.__tdTtsParagraphs; every call first normalizes degraded markup
-        // (when the document state changed): runs of inline-level siblings outside any p are wrapped
-        // into layout-transparent <td-tts-line> lines — split at <br> and block-display elements,
-        // with a line merged into the previous wrapped line only when no <br> separates them and
-        // it continues that line's sentence — so sources that emit bare div/span/font lines are
-        // detected per line instead of as one huge paragraph. Source <br> elements are never
-        // removed, so the page's rendering is untouched. The wrapper is an unstyled custom inline
-        // element, so it generates no box of its own and changes nothing the user sees; all
-        // paragraph entries stay real DOM elements.
+        // (when the document state changed): runs of inline-level siblings outside any p are turned
+        // into lines — split at <br> and block-display elements, with a line merged into the
+        // previous line only when no <br> separates them and it continues that line's sentence —
+        // so sources that emit bare div/span/font lines are detected per line instead of as one
+        // huge paragraph. A run that covers its parent's entire content marks the PARENT as the
+        // line (td-tts-line class) instead of moving the children into a wrapper element, so
+        // parent relationships and page selectors like 'div > span' keep matching during reading;
+        // only genuinely multi-line parents get their runs moved into layout-transparent
+        // <td-tts-line> wrappers. Source <br> elements are never removed, so the page's rendering
+        // is untouched. The wrapper is an unstyled custom inline element, so it generates no box
+        // of its own and changes nothing the user sees; all paragraph entries stay real DOM
+        // elements.
         // Nested matches (li > p, blockquote > p, td > p) keep only the innermost element so text is
         // not read twice, and a chapter with no standard paragraph element at all falls back to its
         // innermost text-holding elements. Setting window.__tdTtsDetectionFix = false restores the
         // legacy paragraph detection (standard elements only, no DOM normalization).
         const val TTS_COLLECT_PARAGRAPHS_JS = """
             (window.__tdTtsParagraphs || (window.__tdTtsParagraphs = function() {
-                var SELECTORS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, dt, dd, figcaption, td, th, td-tts-line';
+                var SELECTORS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, dt, dd, figcaption, td, th, td-tts-line, .td-tts-line';
                 var LEGACY_SELECTORS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre';
                 var WRAPPER = 'TD-TTS-LINE';
                 var BLOCK = 'div,p,ul,ol,li,table,figure,blockquote,pre,h1,h2,h3,h4,h5,h6,hr,section,article,aside,header,footer,main,dl,dt,dd,td,th,figcaption,tr';
@@ -187,7 +191,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     // idempotent re-pass.
                     return (window.__tdTtsDetectionFix !== false) + ':' + count + ':' +
                         (document.body ? document.body.textContent.length : 0) + ':' +
-                        document.querySelectorAll('td-tts-line').length;
+                        document.querySelectorAll('td-tts-line, .td-tts-line').length;
                 }
 
                 // Legacy detection (fix disabled): standard paragraph elements only, body children
@@ -201,6 +205,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         if (!parent) continue;
                         while (lw.firstChild) parent.insertBefore(lw.firstChild, lw);
                         parent.removeChild(lw);
+                    }
+                    var marked = document.querySelectorAll('.td-tts-line');
+                    for (var mk = 0; mk < marked.length; mk++) {
+                        marked[mk].classList.remove('td-tts-line');
                     }
                     window.__tdTtsWrappedKey = null;
                     var els = Array.prototype.slice.call(document.querySelectorAll(LEGACY_SELECTORS))
@@ -306,6 +314,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                             return true;
                         }
                     }
+                    // When the run covers every non-whitespace child of its parent, the parent
+                    // itself is the line: mark it instead of moving the children into a wrapper,
+                    // so parent relationships (and page selectors like 'div > span') stay intact
+                    // during reading. The class also stops a re-scan from descending into the
+                    // covered element, and is removed again by the unwrap paths and on disable.
+                    if (coversParent(parent, run)) {
+                        parent.classList.add('td-tts-line');
+                        return true;
+                    }
                     // An unstyled custom inline element: it participates in the parent's inline
                     // layout exactly like the bare run it wraps, so rendering is unchanged.
                     var p = document.createElement('td-tts-line');
@@ -319,6 +336,19 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     var s = '';
                     for (var i = 0; i < run.length; i++) s += ' ' + (run[i].textContent || '');
                     return s.replace(/\s+/g, ' ').trim();
+                }
+
+                // True when the run holds every non-whitespace child of its parent, so the
+                // parent can serve as the line itself instead of a wrapper element.
+                function coversParent(parent, run) {
+                    var children = parent.childNodes;
+                    for (var i = 0; i < children.length; i++) {
+                        var c = children[i];
+                        if (run.indexOf(c) !== -1) continue;
+                        if (c.nodeType === 3 && !(c.textContent || '').replace(/\u00A0/g, ' ').trim()) continue;
+                        return false;
+                    }
+                    return true;
                 }
 
                 // True when the next non-whitespace sibling after children[i] is another br,
@@ -348,7 +378,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     for (var g = 0; g < groups.length; g++) {
                         var el = groups[g];
                         if (el.nodeType !== 1 ||
-                            (el.closest && (el.closest('p') || el.closest('pre') || el.closest('td-tts-line')))) continue;
+                            (el.closest && el.closest('p, pre, td-tts-line, .td-tts-line'))) continue;
                         var current = [];
                         var children = Array.prototype.slice.call(el.childNodes);
                         for (var i = 0; i < children.length; i++) {
@@ -3448,9 +3478,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                         }
 
                         if (window.__tdNarration) window.__tdNarration.clear();
-                        // TTS normalization wrappers are transient segmentation, not content:
-                        // unwrap them (children and edits stay in place) so the saved chapter
-                        // HTML holds only the source markup plus the user's edits.
+                        // TTS normalization is transient segmentation, not content: unwrap the
+                        // multi-line wrappers (children and edits stay in place) and unmark the
+                        // covered-parent lines, so the saved chapter HTML holds only the source
+                        // markup plus the user's edits.
                         var ttsLines = document.querySelectorAll('td-tts-line');
                         for (var w = 0; w < ttsLines.length; w++) {
                             var ttsLine = ttsLines[w];
@@ -3458,6 +3489,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                             if (!ttsLineParent) continue;
                             while (ttsLine.firstChild) ttsLineParent.insertBefore(ttsLine.firstChild, ttsLine);
                             ttsLineParent.removeChild(ttsLine);
+                        }
+                        var markedLines = document.querySelectorAll('.td-tts-line');
+                        for (var mw = 0; mw < markedLines.length; mw++) {
+                            markedLines[mw].classList.remove('td-tts-line');
                         }
                         window.__tdTtsWrappedKey = null;
                         var contents = [];
@@ -4807,6 +4842,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         ttsStopGeneration++
         prefetchCompletedSignal.tryEmit(Unit)
         dispatchTtsState()
+        // stopTts also runs when a start ended up empty (blank extraction or a deferred start
+        // whose chapter produced no chunks): the activity pinned isTtsActive = true in
+        // startReadAloud, so it must be told to re-read the viewer state, or the controls and
+        // the background sync keep showing a session that was never going to speak.
+        activity.onNarrationStateChanged()
         // The loadNextChapter TTS branch skips the JS-latch release, so after a threshold hit during
         // playback runtime.loadingNext stays true and scroll-driven appending never re-fires. Clear
         // it so infinite scroll resumes once TTS is off, but not while a real append is in flight:
@@ -5220,10 +5260,11 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
 
     /**
-     * Removes every TTS normalization wrapper from the page and invalidates the collection memo,
-     * so the next collection re-normalizes (or, with the fix off, re-reads the legacy markup).
-     * Unwrapping moves the wrapped children back to their original parents, so no content or
-     * in-progress edits are lost.
+     * Removes every TTS line marker from the page (unwraps the multi-line wrappers, unmarks the
+     * covered-parent lines) and invalidates the collection memo, so the next collection
+     * re-normalizes (or, with the fix off, re-reads the legacy markup). Unwrapping moves the
+     * wrapped children back to their original parents, so no content or in-progress edits are
+     * lost.
      */
     private fun unwrapTtsDetectionLines() {
         evaluateJavascriptSafe(
@@ -5236,6 +5277,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     if (!parent) continue;
                     while (line.firstChild) parent.insertBefore(line.firstChild, line);
                     parent.removeChild(line);
+                }
+                var marked = document.querySelectorAll('.td-tts-line');
+                for (var j = 0; j < marked.length; j++) {
+                    marked[j].classList.remove('td-tts-line');
                 }
                 window.__tdTtsWrappedKey = null;
             })();

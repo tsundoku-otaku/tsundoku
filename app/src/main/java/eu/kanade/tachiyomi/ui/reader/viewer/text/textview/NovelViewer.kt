@@ -1088,6 +1088,10 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             chapterId = chapterId,
             stayPaused = wasPaused,
         )
+        if (ttsController.ttsChunks.isEmpty()) {
+            // speak() stopped on empty input; publish the stopped state (see startTts).
+            stopTts()
+        }
     }
 
     /** Must be called on the UI thread. */
@@ -1964,6 +1968,13 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val spokenText = spokenTtsText(target, text)
         logcat(LogPriority.DEBUG) { "TTS: Starting to speak ${spokenText.length} characters" }
         ttsController.speak(spokenText, chapterIndex = currentChapterIndex, chapterId = target.chapter.chapter.id)
+        if (ttsController.ttsChunks.isEmpty()) {
+            // speak() took its internal stop path (regex replacements or announcements reduced
+            // the chapter to blank text): publish the stopped state instead of leaving the
+            // session reported as active with nothing queued.
+            stopTts()
+            return
+        }
 
         // Inf-scroll TTS reads in place, so the scroll listener that normally kicks the
         // prefetch may never reach the load threshold (keep-in-view off, or a chapter shorter
@@ -1994,6 +2005,9 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         handoffState = TtsHandoffState.Idle
         if (narration.sessionActive) narration.stop()
         ttsController.stop()
+        // stopTts also runs when a start ended up empty (see startTts): the activity pinned
+        // isTtsActive = true in startReadAloud, so it must re-read the viewer state.
+        activity.onNarrationStateChanged()
     }
 
     /**
@@ -2187,6 +2201,11 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         ttsController.startCharOffset = offset?.let { start -> ttsSpoken?.toSpokenOffset(start) ?: start }
         ttsController.alignStartToSentence = alignToSentence
         ttsController.speak(spokenText, chapterIndex = currentChapterIndex, chapterId = target.chapter.chapter.id)
+        if (ttsController.ttsChunks.isEmpty()) {
+            // speak() stopped on empty input; publish the stopped state (see startTts).
+            stopTts()
+            return
+        }
         if (preferences.novelInfiniteScroll.get() &&
             currentChapterIndex == (loadedChapters.size - 1).coerceAtLeast(0)
         ) {
