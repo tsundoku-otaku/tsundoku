@@ -240,4 +240,11 @@ class HtmlAssetRewriterTest {
             HtmlAssetRewriter.rewriteImageUrls(html) { "local" },
         )
     }
+
+    @Test
+    fun `style text inside another attribute is left alone`() {
+        val html = """<div title="style=background:url(fake.png)" data-style="background:url(b.png)"></div>"""
+        assertTrue(HtmlAssetRewriter.extractImageUrls(html).isEmpty())
+        assertEquals(html, HtmlAssetRewriter.rewriteImageUrls(html) { "local" })
+    }
 }

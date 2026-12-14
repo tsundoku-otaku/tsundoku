@@ -39,8 +39,10 @@ object HtmlAssetRewriter {
 
     private val BG_PROPERTY_REGEX = Regex("background(?:-image)?\\s*:", RegexOption.IGNORE_CASE)
     private val OPEN_TAG_REGEX = Regex("<[a-z](?:\"[^\"]*\"|'[^']*'|[^>\"']++)*+>", RegexOption.IGNORE_CASE)
-    private val TAG_STYLE_REGEX = Regex(
-        "((?<![\\w:-])style\\s*=\\s*)(?:([\"'])(.*?)\\2|([^\\s\"'>]+))",
+
+    // Every attribute with its value, so a "style=" inside another attribute's value isn't taken for one.
+    private val TAG_ATTR_REGEX = Regex(
+        "([^\\s\"'<>/=]+)(\\s*=\\s*)(?:([\"'])(.*?)\\3|([^\\s\"'>]+))",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
 
@@ -205,9 +207,10 @@ object HtmlAssetRewriter {
             "${m.groupValues[1]}${mapCssBackgroundUrls(m.groupValues[2], map)}${m.groupValues[3]}"
         }
         return OPEN_TAG_REGEX.replace(withStyleBlocks) { tag ->
-            TAG_STYLE_REGEX.replace(tag.value) { m ->
-                val quote = m.groupValues[2]
-                "${m.groupValues[1]}$quote${mapCssBackgroundUrls(m.attrValue(quoteGroup = 2), map)}$quote"
+            TAG_ATTR_REGEX.replace(tag.value) { m ->
+                val (name, eq, quote) = m.destructured
+                if (!name.equals("style", ignoreCase = true)) return@replace m.value
+                "$name$eq$quote${mapCssBackgroundUrls(m.attrValue(quoteGroup = 3), map)}$quote"
             }
         }
     }

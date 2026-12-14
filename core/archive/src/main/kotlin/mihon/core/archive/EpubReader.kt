@@ -578,6 +578,21 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 }
             }
 
+            // The chapter's own CSS: with several chapters on one page, only these urls name the right folder.
+            if (useReaderImageScheme) {
+                fun rewriteCss(css: String) = HtmlAssetRewriter.rewriteCssUrls(css) { ref ->
+                    ref.trim().takeIf(::isResolvableAssetRef)?.let {
+                        val path = it.substringBefore("?").substringBefore("#").urlDecoded()
+                        novelImageUrl(resolveZipPath(imageBasePath, path))
+                    }
+                }
+                document.select("[style]").forEach { it.attr("style", rewriteCss(it.attr("style"))) }
+                document.select("style").forEach { style ->
+                    style.textNodes().forEach { it.text(rewriteCss(it.wholeText)) }
+                    style.dataNodes().forEach { it.setWholeData(rewriteCss(it.wholeData)) }
+                }
+            }
+
             // Inline EPUB CSS
             document.select("link[rel=stylesheet]").forEach { link ->
                 val href = link.attr("href")
