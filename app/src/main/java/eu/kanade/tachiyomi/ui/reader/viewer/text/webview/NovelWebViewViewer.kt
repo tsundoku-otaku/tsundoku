@@ -4665,6 +4665,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             if (text.isNotBlank() && text != "null") {
                 logcat(LogPriority.DEBUG) { "TTS (WebView): Starting to speak ${text.length} characters" }
                 ttsChunksImageMode = imageMode
+                ttsChunksDetectionFix = preferences.novelTtsTextDetectionFix.get()
                 ttsController.speak(text, chapterIdx, chapterId)
                 resolveTtsMidpointChunk(chapterId)
 
@@ -4760,6 +4761,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         handoffState = TtsHandoffState.Idle
         ttsMidpointChunkIndex = null
         ttsChunksImageMode = null
+        ttsChunksDetectionFix = null
         ttsPrefetchRetryAtMs = 0L
         ttsStopGeneration++
         prefetchCompletedSignal.tryEmit(Unit)
@@ -4823,21 +4825,32 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
         val chunksImageMode = ttsChunksImageMode
+        val chunksDetectionFix = ttsChunksDetectionFix
+        val imageModeStale = chunksImageMode != null && chunksImageMode != preferences.novelTtsReadImages.get()
+        val detectionFixStale = chunksDetectionFix != null &&
+            chunksDetectionFix != preferences.novelTtsTextDetectionFix.get()
         if (ttsController.isPaused() && ttsController.ttsChunks.isNotEmpty() &&
-            chunksImageMode != null && chunksImageMode != preferences.novelTtsReadImages.get()
+            (imageModeStale || detectionFixStale)
         ) {
-            // A Pause during an image-mode restart invalidated that restart, leaving chunks
-            // extracted with the previous mode. Rebuild them before resuming so Resume does not
-            // replay old-mode audio; the restart commits unpaused because this is a Resume.
-            // When the document has no images the extraction is identical for every mode, so a
-            // plain resume is the fallback rather than staying paused.
+            // A Pause during an extraction restart invalidated that restart, leaving chunks
+            // extracted with a previous image-announcement or detection-fix mode. Rebuild them
+            // before resuming so Resume does not replay old-mode audio; the restart commits
+            // unpaused because this is a Resume. When the document has no images and only the
+            // image mode changed, the extraction is identical for every mode, so a plain resume
+            // is the fallback rather than staying paused.
             val generation = ++ttsPointStartGeneration
+            val paragraph = ttsController.getParagraphProgress().first
+            if (!imageModeStale) {
+                // Only the detection mode is stale: the rebuild does not depend on images.
+                restartTtsExtractionFrom(paragraph, stayPaused = false)
+                return
+            }
             evaluateJavascriptSafe("!!document.querySelector('img');") { result ->
                 if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
-                if (unescapeJsResult(result) == "true") {
+                if (unescapeJsResult(result) == "true" || detectionFixStale) {
                     // The restart commits speech after its JS round trips and dispatches the
                     // state there, once it reflects playback instead of the paused state here.
-                    startImageModeRestart(ttsController.getParagraphProgress().first, stayPaused = false)
+                    restartTtsExtractionFrom(paragraph, stayPaused = false)
                 } else {
                     ttsChunksImageMode = preferences.novelTtsReadImages.get()
                     ttsController.resume()
@@ -4864,10 +4877,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
         ttsController.stepParagraph(delta) { startTtsFromViewport() }
-        // Same as a seek: a step during a pending image-mode restart replaces it from the
+        // Same as a seek: a step during a pending extraction restart replaces it from the
         // paragraph playback actually landed on.
-        if (isImageModeRestartPending()) {
-            startImageModeRestart(ttsController.getParagraphProgress().first)
+        if (isTtsRestartPending()) {
+            restartTtsExtractionFrom(ttsController.getParagraphProgress().first)
         }
     }
 
@@ -4966,9 +4979,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
         ttsController.seekToParagraph(paragraphIndex)
-        // A seek during a pending image-mode restart replaces it: restart from the paragraph the
+        // A seek during a pending extraction restart replaces it: restart from the paragraph the
         // user jumped to instead of letting the stale index overwrite the seek.
-        if (isImageModeRestartPending()) startImageModeRestart(paragraphIndex)
+        if (isTtsRestartPending()) restartTtsExtractionFrom(paragraphIndex)
     }
 
     override fun startTtsFromViewport() = readFromPoint(null, null)
@@ -5071,6 +5084,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         val script = "JSON.stringify({ chapter: ($PARAGRAPH_CHAPTER_JS)(${paragraphIndex.coerceAtLeast(0)}), text: $extraction });"
         evaluateJavascriptSafe(script) { raw ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
+            // This extraction is the live one: whichever restart registered the pending marker,
+            // it is settled now (a superseding action bumps the generation, so a stale marker is
+            // all that could remain here).
+            pendingTtsRestart = null
             requestedTtsParagraph = null
             requestedTtsPoint = null
             val json = runCatching { JSONObject(unescapeJsResult(raw)) }.getOrNull()
@@ -5090,6 +5107,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 // not commit a stale paused state while the old audio continues, so reconcile
                 // with the live pause state before committing.
                 ttsChunksImageMode = imageMode
+                ttsChunksDetectionFix = preferences.novelTtsTextDetectionFix.get()
                 ttsController.speak(
                     text,
                     chapterIdx,
@@ -5119,7 +5137,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (narration.sessionActive) return
         if (ttsController.ttsChunks.isEmpty()) return
         if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
-        startImageModeRestart(ttsController.getParagraphProgress().first)
+        restartTtsExtractionFrom(ttsController.getParagraphProgress().first)
     }
 
     /**
@@ -5135,12 +5153,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         if (narration.sessionActive) return
         if (ttsController.ttsChunks.isEmpty()) return
         if (!ttsController.isSpeaking() && !ttsController.isPaused()) return
-        val generation = ++ttsPointStartGeneration
-        // Toggling a setting must not resume a paused session (a Resume during the restart's JS
-        // round trips is still honored by speakFromParagraph's live commit-time check).
-        speakFromParagraph(
+        // Goes through the pending-restart helper, so a seek or step during its JS round trips
+        // replaces it from the paragraph playback actually landed on. Toggling a setting must not
+        // resume a paused session (a Resume during the round trips is still honored by
+        // speakFromParagraph's live commit-time check).
+        restartTtsExtractionFrom(
             ttsController.getParagraphProgress().first,
-            generation,
             stayPaused = ttsController.isPaused(),
         )
     }
@@ -5176,28 +5194,46 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         )
     }
 
-    // Image-announcement mode the current ttsChunks were extracted with, captured when their
-    // extraction script was built. resumeTts uses it to detect chunks kept from a previous mode
-    // (a Pause during an image-mode restart invalidates that restart) and rebuilds them instead
-    // of replaying old audio.
+    // Image-announcement mode and text-detection-fix state the current ttsChunks were extracted
+    // with, captured when their extraction script was built. resumeTts uses them to detect chunks
+    // kept from a previous mode (a Pause during a restart invalidates that restart) and rebuilds
+    // them instead of replaying old audio.
     private var ttsChunksImageMode: String? = null
+    private var ttsChunksDetectionFix: Boolean? = null
 
-    // Paragraph a pending image-mode restart will resume from, tagged with the
-    // ttsPointStartGeneration it belongs to. A seek or step while one is pending replaces it with a
-    // restart from the new paragraph, so the user's jump wins over the index captured when the mode
-    // changed. An entry is stale once the generation moved on and is then ignored.
-    private var pendingImageModeRestart: Pair<Int, Int>? = null
+    // Paragraph a pending extraction restart (image-mode or detection-fix change) will resume
+    // from, tagged with the ttsPointStartGeneration it belongs to. A seek or step while one is
+    // pending replaces it with a restart from the new paragraph, so the user's jump wins over the
+    // index captured when the mode changed - the pending extraction's callback would otherwise
+    // restart the captured paragraph even when both modes produce identical paragraphs. An entry
+    // is stale once the generation moved on and is then ignored; it is cleared when the restart's
+    // extraction commits.
+    private var pendingTtsRestart: Pair<Int, Int>? = null
 
-    private fun isImageModeRestartPending(): Boolean =
-        pendingImageModeRestart?.second == ttsPointStartGeneration
+    private fun isTtsRestartPending(): Boolean =
+        pendingTtsRestart?.second == ttsPointStartGeneration
 
-    private fun startImageModeRestart(paragraphIndex: Int, stayPaused: Boolean? = null) {
+    /**
+     * Re-extracts the TTS text with the current preferences and restarts from [paragraphIndex].
+     * Registered as the pending restart, so a seek or step during the JS round trips replaces it
+     * from the paragraph playback actually landed on instead of the captured index.
+     */
+    private fun restartTtsExtractionFrom(paragraphIndex: Int, stayPaused: Boolean? = null) {
         val generation = ++ttsPointStartGeneration
-        pendingImageModeRestart = paragraphIndex to generation
+        pendingTtsRestart = paragraphIndex to generation
+        // A stale detection mode makes the rebuild necessary regardless of images: the paragraph
+        // segmentation itself changed, so "no images" no longer means "extraction identical".
+        val detectionFixStale = ttsChunksDetectionFix != null &&
+            ttsChunksDetectionFix != preferences.novelTtsTextDetectionFix.get()
         evaluateJavascriptSafe("!!document.querySelector('img');") { result ->
             if (generation != ttsPointStartGeneration) return@evaluateJavascriptSafe
-            pendingImageModeRestart = null
-            if (unescapeJsResult(result) != "true") return@evaluateJavascriptSafe
+            if (unescapeJsResult(result) != "true" && !detectionFixStale) {
+                // No images and only the image mode changed: the extraction is identical for
+                // every mode, so no restart is needed (one would jump back to the paragraph
+                // start for no audible change).
+                pendingTtsRestart = null
+                return@evaluateJavascriptSafe
+            }
             // The pause state is read live at commit unless overridden: resumeTts does not bump
             // the generation, so a Resume during the JS round trips must not be rolled back into
             // a paused start.
