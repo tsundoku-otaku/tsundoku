@@ -236,6 +236,23 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     return d === 'inline' || d.indexOf('inline-') === 0;
                 }
 
+                // True when the element is rendered: neither it nor any ancestor is
+                // display:none. innerText on a non-rendered element falls back to
+                // textContent, so a wrapper inside a hidden subtree would otherwise be
+                // spoken even though the page does not render it (legacy collection never
+                // saw it, because the hidden container itself was not a candidate).
+                // Deliberately no geometry here: off-screen content is rendered and must
+                // stay in the paragraph list.
+                function isRendered(el) {
+                    var n = el;
+                    while (n && n.nodeType === 1) {
+                        var d = getComputedStyle(n);
+                        if (d && d.display === 'none') return false;
+                        n = n.parentNode;
+                    }
+                    return true;
+                }
+
                 function runMember(n) {
                     if (n.nodeType === 3) return true;
                     if (n.nodeType !== 1) return false;
@@ -373,7 +390,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 }
 
                 function walk(el, out) {
-                    if (el.nodeType !== 1) return;
+                    if (el.nodeType !== 1 || !isRendered(el)) return;
                     var t = textOf(el);
                     if (!t || el.querySelector(BLOCK)) {
                         for (var i = 0; i < el.children.length; i++) walk(el.children[i], out);
@@ -406,6 +423,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     var els = [];
                     for (var i = 0; i < matched.length; i++) {
                         var el = matched[i];
+                        // innerText on a non-rendered element returns its text anyway, so the
+                        // render check must come before any innerText-based decision.
+                        if (!isRendered(el)) continue;
                         var t = textOf(el);
                         if (!t || el.querySelector(SELECTORS)) continue;
                         els.push(el);
