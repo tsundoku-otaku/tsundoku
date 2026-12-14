@@ -36,9 +36,13 @@ object HtmlAssetRewriter {
         RegexOption.IGNORE_CASE,
     )
 
+    // An unclosed string ends at the line break, so every quote is read once.
+    private const val CSS_STRING = "\"(?:[^\"\\\\\\n]++|\\\\.)*+\"?|'(?:[^'\\\\\\n]++|\\\\.)*+'?"
+    private val CSS_STRING_REGEX = Regex(CSS_STRING, RegexOption.DOT_MATCHES_ALL)
+
     // Comments and strings are matched too, so a "background:" inside one can be skipped.
     private val BG_PROPERTY_REGEX = Regex(
-        "/\\*.*?(?:\\*/|\\z)|\"(?:[^\"\\\\\\n]++|\\\\.)*+\"|'(?:[^'\\\\\\n]++|\\\\.)*+'|(background(?:-image)?\\s*:)",
+        "/\\*.*?(?:\\*/|\\z)|$CSS_STRING|(background(?:-image)?\\s*:)",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
     private val OPEN_TAG_REGEX = Regex("<[a-z](?:\"[^\"]*\"|'[^']*'|[^>\"']++)*+>", RegexOption.IGNORE_CASE)
@@ -251,7 +255,10 @@ object HtmlAssetRewriter {
             while (i < css.length && css[i] != ';' && css[i] != '}') {
                 val url = if (css[i] == 'u' || css[i] == 'U') CSS_URL_REGEX.matchAt(css, i) else null
                 if (url == null) {
-                    i++
+                    // A string is passed whole: the ";" in an inline svg doesn't end the declaration.
+                    val isQuote = css[i] == '"' || css[i] == '\''
+                    val string = if (isQuote) CSS_STRING_REGEX.matchAt(css, i) else null
+                    i = (string?.range?.last ?: i) + 1
                     continue
                 }
                 i = url.range.last + 1

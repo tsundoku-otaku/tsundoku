@@ -358,4 +358,19 @@ class HtmlAssetRewriterTest {
         val html = """<img src="blank.gif" data-src="image?id=123">"""
         assertEquals(setOf("image?id=123"), HtmlAssetRewriter.extractImageUrls(html))
     }
+
+    @Test
+    fun `backgrounds after an inline svg are found`() {
+        val html = """<style>.i{background:url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://w3.org'/%3E")}""" +
+            """.b{background:url("b.png")}.c{background-image:url("c.png")}</style>"""
+        assertEquals(setOf("b.png", "c.png"), HtmlAssetRewriter.extractImageUrls(html))
+    }
+
+    @Test
+    fun `an unclosed css string is read once`() {
+        val html = "<style>.a { content: \"${"\\\"".repeat(100_000)}\n } .b { background: url(b.png) }</style>"
+        assertTimeoutPreemptively(Duration.ofSeconds(5)) {
+            assertEquals(setOf("b.png"), HtmlAssetRewriter.extractImageUrls(html))
+        }
+    }
 }
