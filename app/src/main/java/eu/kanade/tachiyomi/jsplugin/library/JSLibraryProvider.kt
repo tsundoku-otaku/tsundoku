@@ -61,7 +61,7 @@ class JSLibraryProvider(
     // Persistent storage per plugin via SharedPreferences
     private val prefs: SharedPreferences by lazy {
         context.getSharedPreferences("jsplugin_storage_$pluginId", Context.MODE_PRIVATE)
-            .also { migrateStorageToJson(context, pluginId, it) }
+            .also { migrateStorageToJson(it) }
     }
 
     // Element cache for cheerio bridge
@@ -1196,26 +1196,30 @@ class JSLibraryProvider(
 
     private suspend fun setupStorage(runtime: QuickJs) {
         runtime.function("__storageGet") { args ->
-            runCatching { prefs.getString(args.getOrNull(0)?.toString() ?: "", null) }.getOrNull()
+            val key = args.getOrNull(0)?.toString() ?: ""
+            if (key == STORAGE_FORMAT_KEY) return@function null
+            runCatching { prefs.getString(key, null) }.getOrNull()
         }
 
         runtime.function("__storageSet") { args ->
             val key = args.getOrNull(0)?.toString() ?: ""
+            if (key == STORAGE_FORMAT_KEY) return@function null
             val value = args.getOrNull(1)?.toString() ?: ""
             prefs.edit().putString(key, value).apply()
             logcat(LogPriority.DEBUG) { "[$pluginId] storage.set('$key', '$value')" }
         }
 
         runtime.function("__storageDelete") { args ->
-            prefs.edit().remove(args.getOrNull(0)?.toString() ?: "").apply()
+            val key = args.getOrNull(0)?.toString() ?: ""
+            if (key != STORAGE_FORMAT_KEY) prefs.edit().remove(key).apply()
         }
 
         runtime.function("__storageGetAllKeys") { _ ->
-            prefs.all.keys.joinToString(",")
+            prefs.all.keys.filter { it != STORAGE_FORMAT_KEY }.joinToString(",")
         }
 
         runtime.function("__storageClearAll") { _ ->
-            prefs.edit().clear().apply()
+            prefs.edit().clear().putBoolean(STORAGE_FORMAT_KEY, true).apply()
             true
         }
     }
@@ -1342,16 +1346,17 @@ class JSLibraryProvider(
             var result = '', i = 0;
             while (i < bytes.length) {
                 var b = bytes[i++], cp, extra;
+                var min = 0;
                 if (b < 0x80) { cp = b; extra = 0; }
-                else if ((b & 0xE0) === 0xC0) { cp = b & 0x1F; extra = 1; }
-                else if ((b & 0xF0) === 0xE0) { cp = b & 0x0F; extra = 2; }
-                else if ((b & 0xF8) === 0xF0) { cp = b & 0x07; extra = 3; }
+                else if ((b & 0xE0) === 0xC0) { cp = b & 0x1F; extra = 1; min = 0x80; }
+                else if ((b & 0xF0) === 0xE0) { cp = b & 0x0F; extra = 2; min = 0x800; }
+                else if ((b & 0xF8) === 0xF0) { cp = b & 0x07; extra = 3; min = 0x10000; }
                 else { cp = 0xFFFD; extra = 0; }
                 while (extra > 0 && i < bytes.length && (bytes[i] & 0xC0) === 0x80) {
                     cp = (cp << 6) | (bytes[i++] & 0x3F);
                     extra--;
                 }
-                if (extra > 0) cp = 0xFFFD;
+                if (extra > 0 || cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
                 if (cp > 0xFFFF) {
                     cp -= 0x10000;
                     result += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
@@ -2638,22 +2643,23 @@ class JSLibraryProvider(
         private var cachedCheerioBundle: String? = null
         private val cheerioBundleLock = Any()
 
-        private const val STORAGE_MIGRATIONS = "jsplugin_storage_migrations"
+        // Kept in the same file so the values and the flag are written in one commit. Hidden from plugins.
+        private const val STORAGE_FORMAT_KEY = "__tsundoku_storage_json"
         private val storageMigrationLock = Any()
 
         // Old values were raw strings, keep them strings for plugins (switches become booleans).
-        fun migrateStorageToJson(context: Context, pluginId: String, prefs: SharedPreferences) = synchronized(
-            storageMigrationLock,
-        ) {
-            val migrations = context.getSharedPreferences(STORAGE_MIGRATIONS, Context.MODE_PRIVATE)
-            if (migrations.getBoolean(pluginId, false)) return@synchronized
+        fun migrateStorageToJson(prefs: SharedPreferences) = synchronized(storageMigrationLock) {
+            if (runCatching { prefs.getBoolean(STORAGE_FORMAT_KEY, false) }.getOrDefault(false)) {
+                return@synchronized
+            }
             val editor = prefs.edit()
             prefs.all.forEach { (key, value) ->
                 if (value !is String || value == "true" || value == "false") return@forEach
                 editor.putString(key, kotlinx.serialization.json.JsonPrimitive(value).toString())
             }
-            editor.commit()
-            migrations.edit().putBoolean(pluginId, true).apply()
+            if (!editor.putBoolean(STORAGE_FORMAT_KEY, true).commit()) {
+                logcat(LogPriority.WARN) { "Plugin storage migration was not written, retrying next start" }
+            }
         }
     }
 }

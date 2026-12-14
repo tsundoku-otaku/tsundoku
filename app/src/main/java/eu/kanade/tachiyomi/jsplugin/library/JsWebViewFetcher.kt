@@ -85,7 +85,7 @@ internal class JsWebViewFetcher(
 
     private suspend fun load(webView: WebView, target: HttpUrl, selector: String?, settleMs: Long): Result {
         val finished = CompletableDeferred<Unit>()
-        var httpStatus = 0
+        val mainFrameStatus = mutableMapOf<String, Int>()
         var blockedUrl: String? = null
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -102,7 +102,7 @@ internal class JsWebViewFetcher(
                 request: WebResourceRequest,
                 errorResponse: WebResourceResponse,
             ) {
-                if (request.isForMainFrame) httpStatus = errorResponse.statusCode
+                if (request.isForMainFrame) mainFrameStatus[request.url.toString()] = errorResponse.statusCode
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -122,17 +122,22 @@ internal class JsWebViewFetcher(
         blockedUrl?.let { return Result(url = it, error = "redirected off the plugin's site") }
         if (settleMs > 0) delay(settleMs)
 
-        val finalUrl = webView.url ?: target.toString()
+        val page = runCatching {
+            Json.parseToJsonElement(
+                decodeJsString(webView.evaluate(SNAPSHOT_SCRIPT)),
+            ).jsonObject
+        }.getOrNull()
+        val finalUrl = (page?.get("url") as? JsonPrimitive)?.contentOrNull ?: ""
         if (!sameOrigin(finalUrl.toHttpUrlOrNull(), target)) {
             return Result(url = finalUrl, error = "redirected off the plugin's site")
         }
-        val html = decodeJsString(
-            webView.evaluate("document.documentElement ? document.documentElement.outerHTML : ''"),
-        )
+        val html = (page?.get("html") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val title = (page?.get("title") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val httpStatus = mainFrameStatus[finalUrl] ?: 0
         if (httpStatus >= 400 && httpStatus !in SITE_CHECK_STATUSES) {
             return Result(url = finalUrl, error = "HTTP $httpStatus")
         }
-        return Result(ok = httpStatus < 400, url = finalUrl, html = html, title = webView.title.orEmpty())
+        return Result(ok = httpStatus < 400, url = finalUrl, html = html, title = title)
     }
 
     private suspend fun WebView.evaluate(script: String): String = suspendCancellableCoroutine { cont ->
@@ -156,6 +161,10 @@ internal class JsWebViewFetcher(
         private const val MAX_TIMEOUT_MS = 60_000L
         private const val DEFAULT_SETTLE_MS = 300L
         private const val POLL_INTERVAL_MS = 250L
+
+        // URL and HTML read in one evaluation so they always describe the same document.
+        private const val SNAPSHOT_SCRIPT = "JSON.stringify({url: location.href, title: document.title, " +
+            "html: document.documentElement ? document.documentElement.outerHTML : ''})"
 
         // A site check page comes back with one of these, the plugin gets the page to detect it.
         private val SITE_CHECK_STATUSES = setOf(403, 429, 503)

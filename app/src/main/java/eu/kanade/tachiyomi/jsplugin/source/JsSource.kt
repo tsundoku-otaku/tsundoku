@@ -750,11 +750,22 @@ class JsSource(
         }
     }
 
-    // Bounded so the main thread is never stuck behind a plugin call that needs it. A late result
-    // still fills the cache for the next call.
+    suspend fun preparePreferences() {
+        if (pluginSettingsJsonCache != null) return
+        pluginSettingsJsonCache = runCatching {
+            executePluginMethod("JSON.stringify(plugin.pluginSettings || {})")
+        }.getOrNull()
+    }
+
+    // Bounded on the main thread so it is never stuck behind a plugin call that needs it. A late
+    // result still fills the cache for the next call.
     private fun readMetadataBlocking(call: String, store: (String) -> Unit): String? = runBlocking {
         val read = metadataScope.async { executePluginMethod(call).also(store) }
-        withTimeoutOrNull(METADATA_READ_TIMEOUT_MS) { read.await() }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            withTimeoutOrNull(METADATA_READ_TIMEOUT_MS) { read.await() }
+        } else {
+            read.await()
+        }
     }
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
@@ -771,7 +782,7 @@ class JsSource(
                 "jsplugin_storage_$pluginId",
                 android.content.Context.MODE_PRIVATE,
             )
-            JSLibraryProvider.migrateStorageToJson(screen.context, pluginId, prefs)
+            JSLibraryProvider.migrateStorageToJson(prefs)
 
             settings.forEach { (key, value) ->
                 val settingObj = value as? JsonObject ?: return@forEach
@@ -1406,7 +1417,10 @@ class JsSource(
         val key: String,
         private val defaultValues: List<String> = emptyList(),
     ) : Filter.Text(name) {
-        private val defaultState = defaultValues.joinToString(", ")
+        // Entries are comma separated, a comma inside an entry is written as \,
+        private val defaultState = defaultValues.joinToString(", ") {
+            it.replace("\\", "\\\\").replace(",", "\\,")
+        }
 
         init {
             state = defaultState
@@ -1414,8 +1428,27 @@ class JsSource(
 
         fun isEdited(): Boolean = state != defaultState
 
-        fun values(): List<String> =
-            if (isEdited()) state.split(',').map { it.trim() }.filter { it.isNotEmpty() } else defaultValues
+        fun values(): List<String> = if (isEdited()) splitEntries(state) else defaultValues
+
+        private fun splitEntries(text: String): List<String> {
+            val entries = mutableListOf<String>()
+            val current = StringBuilder()
+            var i = 0
+            while (i < text.length) {
+                val c = text[i]
+                when {
+                    c == '\\' && i + 1 < text.length -> current.append(text[++i])
+                    c == ',' -> {
+                        entries += current.toString()
+                        current.clear()
+                    }
+                    else -> current.append(c)
+                }
+                i++
+            }
+            entries += current.toString()
+            return entries.map { it.trim() }.filter { it.isNotEmpty() }
+        }
     }
 
     /** Switch filter that stores the original JSON key */
