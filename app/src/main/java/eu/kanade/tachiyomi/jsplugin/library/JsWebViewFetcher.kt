@@ -90,6 +90,7 @@ internal class JsWebViewFetcher(
         val finished = CompletableDeferred<Unit>()
         val blocked = AtomicReference<String?>(null)
         var committedUrl: String? = null
+        val errorStatus = java.util.concurrent.ConcurrentHashMap<String, Int>()
         fun isBlocked(request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame || sameOrigin(request.url.toString().toHttpUrlOrNull(), target)) return false
             blocked.compareAndSet(null, request.url.toString())
@@ -102,7 +103,10 @@ internal class JsWebViewFetcher(
 
             // Also sees POST navigations, which skip shouldOverrideUrlLoading.
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (!isBlocked(request)) return null
+                if (!isBlocked(request)) {
+                    if (request.isForMainFrame) errorStatus.remove(request.url.toString())
+                    return null
+                }
                 return WebResourceResponse(
                     "text/plain",
                     "utf-8",
@@ -111,6 +115,14 @@ internal class JsWebViewFetcher(
                     emptyMap(),
                     ByteArrayInputStream(ByteArray(0)),
                 )
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: WebResourceResponse,
+            ) {
+                if (request.isForMainFrame) errorStatus[request.url.toString()] = errorResponse.statusCode
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
@@ -147,7 +159,10 @@ internal class JsWebViewFetcher(
         if (page == null) return Result(url = finalUrl, error = "could not read the page")
         val html = (page["html"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         val title = (page["title"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-        val httpStatus = (page["status"] as? JsonPrimitive)?.intOrNull ?: 0
+        // Older WebViews have no responseStatus, fall back to the error reported for the committed URL.
+        val httpStatus = (page["status"] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+            ?: committedUrl?.let { errorStatus[it] }
+            ?: 0
         if (httpStatus >= 400 && httpStatus !in SITE_CHECK_STATUSES) {
             return Result(url = finalUrl, error = "HTTP $httpStatus")
         }
@@ -178,7 +193,8 @@ internal class JsWebViewFetcher(
 
         // The status comes from the document being read, so it always matches the returned HTML.
         private const val SNAPSHOT_SCRIPT = "(function(){var n = performance.getEntriesByType('navigation')[0];" +
-            "return JSON.stringify({status: (n && n.responseStatus) || 0, title: document.title," +
+            "return JSON.stringify({status: n && typeof n.responseStatus === 'number' ? n.responseStatus : -1," +
+            "title: document.title," +
             "html: document.documentElement ? document.documentElement.outerHTML : ''})})()"
 
         // A site check page comes back with one of these, the plugin gets the page to detect it.
