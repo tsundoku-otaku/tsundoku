@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.jsplugin.source
 
 import android.content.Context
 import androidx.preference.PreferenceScreen
+import eu.kanade.tachiyomi.jsplugin.library.JSLibraryProvider
+import eu.kanade.tachiyomi.jsplugin.library.JsWebViewFetcher
 import eu.kanade.tachiyomi.jsplugin.model.InstalledJsPlugin
 import eu.kanade.tachiyomi.jsplugin.model.JsPlugin
 import eu.kanade.tachiyomi.jsplugin.resolveJsPluginSite
@@ -17,16 +19,22 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.lang.normalizeHtmlDescription
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -84,6 +92,7 @@ class JsSource(
 
     // inferHasNextPage probe result, reused when the user pages forward.
     private val browseProbeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private val settingsRevision = java.util.concurrent.atomic.AtomicInteger()
 
     // Raw JSON of plugin.filters / plugin.pluginSettings. Static per plugin version; caching it
     // limits the runBlocking JS execution in getFilterList/setupPreferenceScreen to the first call.
@@ -93,6 +102,9 @@ class JsSource(
 
     companion object {
         private const val INSTANCE_TIMEOUT_MS = 60_000L // 1 minute timeout
+        private const val MAX_CALL_WITH_WEBVIEW_MS = 120_000L
+        private const val METADATA_READ_TIMEOUT_MS = 5_000L
+        private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private const val BROWSE_PROBE_TTL_MS = 60_000L
 
         // Sentinel handed to plugin.resolveUrl to discover its base/prefix join shape.
@@ -229,6 +241,18 @@ class JsSource(
                 )
             }
 
+            // A main-thread cache miss would deadlock against fetchViaWebview, which needs the main thread.
+            if (filtersJsonCache == null) {
+                filtersJsonCache = runCatching {
+                    newInstance.execute("JSON.stringify(plugin.filters || {})") as? String
+                }.getOrNull()
+            }
+            if (pluginSettingsJsonCache == null) {
+                pluginSettingsJsonCache = runCatching {
+                    newInstance.execute("JSON.stringify(plugin.pluginSettings || {})") as? String
+                }.getOrNull()
+            }
+
             synchronized(instanceLock) {
                 lastUsed = System.currentTimeMillis()
                 cachedInstance = newInstance
@@ -356,10 +380,11 @@ class JsSource(
             // QuickJS asyncFunction needs actual time to execute Kotlin coroutines
             var attempts = 0
             val maxAttempts = 600 // 30 seconds max (600 * 50ms)
-            while (attempts < maxAttempts) {
+            val hardDeadline = System.currentTimeMillis() + MAX_CALL_WITH_WEBVIEW_MS
+            while (attempts < maxAttempts && System.currentTimeMillis() < hardDeadline) {
                 val done = instance.execute("globalThis.__tsundoku_done_$token") as? Boolean ?: false
                 if (done) break
-                attempts++
+                if (JsWebViewFetcher.inFlight.get() == 0) attempts++
                 // Give async functions time to execute their Kotlin coroutines
                 kotlinx.coroutines.delay(50)
                 // Also process JS microtasks
@@ -478,6 +503,7 @@ class JsSource(
                     is JsTriStateGroup -> filter.includedValues().isNotEmpty() || filter.excludedValues().isNotEmpty()
                     is JsSwitchFilter -> filter.state
                     is JsTextFilter -> filter.state.isNotBlank()
+                    is JsMultiTextFilter -> filter.isEdited()
                     is Filter.CheckBox -> filter.state
                     is Filter.Text -> filter.state.isNotBlank()
                     else -> false
@@ -495,7 +521,7 @@ class JsSource(
                 )
             } else if (hasActiveFilters) {
                 // Use popularNovels with user-modified filters
-                val filtersJs = convertFiltersToJs(filters)
+                val filtersJs = "Object.assign({}, plugin.filters, ${convertFiltersToJs(filters)})"
                 val currentResult =
                     executeBrowseMethod("plugin.popularNovels($page, { showLatestNovels: false, filters: $filtersJs })")
                 val parsed = parseMangasPage(currentResult, page)
@@ -580,6 +606,14 @@ class JsSource(
                         mapOf(
                             "type" to JsonPrimitive("Switch"),
                             "value" to JsonPrimitive(filter.state),
+                        ),
+                    )
+                }
+                is JsMultiTextFilter -> {
+                    filterEntries[filter.key] = JsonObject(
+                        mapOf(
+                            "type" to JsonPrimitive("MultiText"),
+                            "value" to JsonArray(filter.values().map { JsonPrimitive(it) }),
                         ),
                     )
                 }
@@ -707,8 +741,8 @@ class JsSource(
             // Synchronous interface, so the first call must runBlocking into JS. Cache the raw
             // JSON but re-parse per call; Filter instances are stateful.
             val result = filtersJsonCache
-                ?: runBlocking { executePluginMethod("plugin.filters || {}") }
-                    .also { filtersJsonCache = it }
+                ?: readMetadataBlocking("plugin.filters || {}") { filtersJsonCache = it }
+                ?: return FilterList()
             parseFiltersFromJson(result)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error getting filters for ${plugin.name}" }
@@ -716,12 +750,30 @@ class JsSource(
         }
     }
 
+    suspend fun preparePreferences() {
+        if (pluginSettingsJsonCache != null) return
+        pluginSettingsJsonCache = runCatching {
+            executePluginMethod("JSON.stringify(plugin.pluginSettings || {})")
+        }.getOrNull()
+    }
+
+    // Bounded on the main thread so it is never stuck behind a plugin call that needs it. A late
+    // result still fills the cache for the next call.
+    private fun readMetadataBlocking(call: String, store: (String) -> Unit): String? = runBlocking {
+        val read = metadataScope.async { executePluginMethod(call).also(store) }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            withTimeoutOrNull(METADATA_READ_TIMEOUT_MS) { read.await() }
+        } else {
+            read.await()
+        }
+    }
+
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         // Read plugin's pluginSettings and create preferences backed by persistent storage
         try {
             val result = pluginSettingsJsonCache
-                ?: runBlocking { executePluginMethod("JSON.stringify(plugin.pluginSettings || {})") }
-                    .also { pluginSettingsJsonCache = it }
+                ?: readMetadataBlocking("JSON.stringify(plugin.pluginSettings || {})") { pluginSettingsJsonCache = it }
+                ?: return
             val settingsJson = decodeJsonStringIfQuoted(result)
             if (settingsJson.isBlank() || settingsJson == "{}" || settingsJson == "null") return
 
@@ -730,16 +782,28 @@ class JsSource(
                 "jsplugin_storage_$pluginId",
                 android.content.Context.MODE_PRIVATE,
             )
+            JSLibraryProvider.migrateStorageToJson(prefs)
 
             settings.forEach { (key, value) ->
                 val settingObj = value as? JsonObject ?: return@forEach
                 val label = settingObj["label"]?.jsonPrimitive?.content ?: key
                 val type = settingObj["type"]?.jsonPrimitive?.content ?: "Text"
 
+                val stored = prefs.getString(key, null)?.let { raw ->
+                    runCatching { json.parseToJsonElement(raw) }.getOrElse { JsonPrimitive(raw) }
+                }
+                val default = settingObj["value"]
+                fun save(value: JsonElement) {
+                    prefs.edit().putString(key, value.toString()).apply()
+                    synchronized(browseProbeCache) {
+                        settingsRevision.incrementAndGet()
+                        browseProbeCache.clear()
+                    }
+                }
+
                 when (type) {
                     "Switch" -> {
-                        val storedValue = prefs.getString(key, "")?.toBooleanStrictOrNull() ?: false
-                        logcat(LogPriority.DEBUG) { "[$pluginId] Switch pref '$key' loaded: $storedValue" }
+                        val storedValue = ((stored ?: default) as? JsonPrimitive)?.booleanOrNull ?: false
                         val pref = androidx.preference.SwitchPreferenceCompat(screen.context).apply {
                             // Set isPersistent=false BEFORE key to prevent framework auto-load
                             this.isPersistent = false
@@ -747,9 +811,7 @@ class JsSource(
                             this.title = label
                             this.setDefaultValue(storedValue)
                             setOnPreferenceChangeListener { _, newValue ->
-                                val boolVal = newValue as? Boolean ?: false
-                                prefs.edit().putString(key, boolVal.toString()).apply()
-                                logcat(LogPriority.DEBUG) { "[$pluginId] Switch pref '$key' changed: $boolVal" }
+                                save(JsonPrimitive(newValue as? Boolean ?: false))
                                 true
                             }
                         }
@@ -758,8 +820,8 @@ class JsSource(
                         pref.isChecked = storedValue
                     }
                     "Text" -> {
-                        val defaultValue = settingObj["value"]?.jsonPrimitive?.content ?: ""
-                        val storedText = prefs.getString(key, defaultValue) ?: defaultValue
+                        val defaultValue = (default as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val storedText = (stored as? JsonPrimitive)?.contentOrNull ?: defaultValue
                         val pref = androidx.preference.EditTextPreference(screen.context).apply {
                             // Set isPersistent=false BEFORE key to prevent framework auto-load
                             this.isPersistent = false
@@ -768,7 +830,7 @@ class JsSource(
                             this.setDefaultValue(defaultValue)
                             setOnPreferenceChangeListener { p, newValue ->
                                 val strVal = newValue.toString()
-                                prefs.edit().putString(key, strVal).apply()
+                                save(JsonPrimitive(strVal))
                                 (p as? androidx.preference.EditTextPreference)?.summary = strVal
                                 true
                             }
@@ -778,12 +840,60 @@ class JsSource(
                         pref.text = storedText
                         pref.summary = storedText
                     }
+                    "Select" -> {
+                        val options = settingOptions(settingObj)
+                        val selected = (stored as? JsonPrimitive)?.contentOrNull
+                            ?: (default as? JsonPrimitive)?.contentOrNull
+                        val pref = androidx.preference.ListPreference(screen.context).apply {
+                            this.isPersistent = false
+                            this.key = key
+                            this.title = label
+                            entries = options.map { it.first }.toTypedArray()
+                            entryValues = options.map { it.second }.toTypedArray()
+                            summary = "%s"
+                            setDefaultValue(selected)
+                            setOnPreferenceChangeListener { _, newValue ->
+                                save(JsonPrimitive(newValue.toString()))
+                                true
+                            }
+                        }
+                        screen.addPreference(pref)
+                        if (selected != null) pref.value = selected
+                    }
+                    "CheckboxGroup" -> {
+                        val options = settingOptions(settingObj)
+                        val selected = ((stored ?: default) as? JsonArray)
+                            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                            .orEmpty()
+                        val pref = androidx.preference.MultiSelectListPreference(screen.context).apply {
+                            this.isPersistent = false
+                            this.key = key
+                            this.title = label
+                            entries = options.map { it.first }.toTypedArray()
+                            entryValues = options.map { it.second }.toTypedArray()
+                            setDefaultValue(selected.toSet())
+                            setOnPreferenceChangeListener { _, newValue ->
+                                val values = (newValue as? Set<*>).orEmpty().map { JsonPrimitive(it.toString()) }
+                                save(JsonArray(values))
+                                true
+                            }
+                        }
+                        screen.addPreference(pref)
+                        pref.values = selected.toSet()
+                    }
                 }
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error setting up preference screen for ${plugin.name}" }
         }
     }
+
+    private fun settingOptions(settingObj: JsonObject): List<Pair<String, String>> =
+        (settingObj["options"] as? JsonArray).orEmpty().mapNotNull { option ->
+            val obj = option as? JsonObject ?: return@mapNotNull null
+            val value = (obj["value"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            ((obj["label"] as? JsonPrimitive)?.contentOrNull ?: value) to value
+        }
 
     private fun anyToJsonElement(any: Any?): JsonElement {
         return when (any) {
@@ -979,6 +1089,7 @@ class JsSource(
         val probePage = currentPage + 1
         return try {
             val probeCall = methodCallForPage(probePage)
+            val revision = settingsRevision.get()
             val nextResult = executePluginMethod(probeCall)
             val nextParsed = parseMangasPage(nextResult, probePage)
             // Save so paging to probePage serves this result instead of refetching it.
@@ -988,7 +1099,9 @@ class JsSource(
                     val oldest = browseProbeCache.minByOrNull { it.value.second }?.key ?: break
                     browseProbeCache.remove(oldest)
                 }
-                browseProbeCache[probeCall] = nextResult to System.currentTimeMillis()
+                if (revision == settingsRevision.get()) {
+                    browseProbeCache[probeCall] = nextResult to System.currentTimeMillis()
+                }
             }
             MangasPage(current.mangas, nextParsed.mangas.isNotEmpty())
         } catch (e: CancellationException) {
@@ -1040,9 +1153,10 @@ class JsSource(
                 status = when (obj["status"]?.jsonPrimitive?.content) {
                     "Ongoing" -> SManga.ONGOING
                     "Completed" -> SManga.COMPLETED
-                    "On Hiatus", "OnHiatus" -> SManga.ON_HIATUS
+                    "On Hiatus", "OnHiatus", "Inactive" -> SManga.ON_HIATUS
                     "Cancelled" -> SManga.CANCELLED
                     "Licensed" -> SManga.LICENSED
+                    "Publishing Finished" -> SManga.PUBLISHING_FINISHED
                     else -> SManga.UNKNOWN
                 }
                 initialized = true
@@ -1298,6 +1412,45 @@ class JsSource(
         }
     }
 
+    class JsMultiTextFilter(
+        name: String,
+        val key: String,
+        private val defaultValues: List<String> = emptyList(),
+    ) : Filter.Text(name) {
+        // Entries are comma separated, a comma inside an entry is written as \,
+        private val defaultState = defaultValues.joinToString(", ") {
+            it.replace("\\", "\\\\").replace(",", "\\,")
+        }
+
+        init {
+            state = defaultState
+        }
+
+        fun isEdited(): Boolean = state != defaultState
+
+        fun values(): List<String> = if (isEdited()) splitEntries(state) else defaultValues
+
+        private fun splitEntries(text: String): List<String> {
+            val entries = mutableListOf<String>()
+            val current = StringBuilder()
+            var i = 0
+            while (i < text.length) {
+                val c = text[i]
+                when {
+                    c == '\\' && i + 1 < text.length -> current.append(text[++i])
+                    c == ',' -> {
+                        entries += current.toString()
+                        current.clear()
+                    }
+                    else -> current.append(c)
+                }
+                i++
+            }
+            entries += current.toString()
+            return entries.map { it.trim() }.filter { it.isNotEmpty() }
+        }
+    }
+
     /** Switch filter that stores the original JSON key */
     class JsSwitchFilter(
         name: String,
@@ -1313,6 +1466,13 @@ class JsSource(
             "Text" -> {
                 val defaultValue = filterObj["value"]?.jsonPrimitive?.content ?: ""
                 filters.add(JsTextFilter(label, key, defaultValue))
+            }
+
+            "MultiText" -> {
+                val defaultValues = (filterObj["value"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                    .orEmpty()
+                filters.add(JsMultiTextFilter(label, key, defaultValues))
             }
 
             "Picker" -> {

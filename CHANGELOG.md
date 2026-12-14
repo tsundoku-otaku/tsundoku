@@ -53,6 +53,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Normalize manga URLs and Remove duplicate URL entries maintenance actions [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 
 ### Fixed
+- Fix JS plugins failing with "not a function" and support the newer plugin API [@mrissaoussama](https://github.com/mrissaoussama) [#532](https://github.com/tsundoku-otaku/tsundoku/pull/532)
 - Browse keeps source URLs as returned instead of dropping the trailing slash [@mrissaoussama](https://github.com/mrissaoussama) [#507](https://github.com/tsundoku-otaku/tsundoku/pull/507)
 - Filter chips no longer start a duplicate scan before Start Analysis [@mrissaoussama](https://github.com/mrissaoussama) [#497](https://github.com/tsundoku-otaku/tsundoku/pull/497)
 - Delete in the Local novels source now removes single-file novels, not only novel folders [@RibatTRW](https://github.com/RibatTRW) [#480](https://github.com/tsundoku-otaku/tsundoku/pull/480)

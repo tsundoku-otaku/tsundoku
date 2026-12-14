@@ -36,6 +36,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.preference.SharedPreferencesDataStore
+import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.sourcePreferences
@@ -179,6 +180,7 @@ class SourcePreferencesFragment : PreferenceFragmentCompat() {
             val dataStore = SharedPreferencesDataStore(sourcePreferences)
             preferenceManager.preferenceDataStore = dataStore
 
+            if (source is JsSource) withContext(Dispatchers.IO) { source.preparePreferences() }
             source.setupPreferenceScreen(sourceScreen)
             sourceScreen.forEach { pref ->
                 pref.isIconSpaceReserved = false

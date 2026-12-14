@@ -50,6 +50,7 @@ class JSLibraryProvider(
     private val networkHelper: NetworkHelper = Injekt.get()
     private val client = networkHelper.client
     private val context: Context = Injekt.get()
+    private val webViewFetcher = JsWebViewFetcher(context, networkHelper::defaultUserAgentProvider)
 
     // Experimental: parse plugin HTML with bundled real cheerio (native JS) instead of the
     // Jsoup-backed wrapper. Read once per runtime.
@@ -60,10 +61,8 @@ class JSLibraryProvider(
     // Persistent storage per plugin via SharedPreferences
     private val prefs: SharedPreferences by lazy {
         context.getSharedPreferences("jsplugin_storage_$pluginId", Context.MODE_PRIVATE)
+            .also { migrateStorageToJson(it) }
     }
-
-    // In-memory cache backed by SharedPreferences
-    private val storage = ConcurrentHashMap<String, String>()
 
     // Element cache for cheerio bridge
     private val elementCache = ConcurrentHashMap<Int, Any>()
@@ -203,6 +202,13 @@ class JSLibraryProvider(
             val init = args.getOrNull(1) as? Map<String, Any?>
             val result = doFetch(url, init)
             // Convert to JSON string for reliable JS parsing
+            kotlinx.serialization.json.Json.encodeToString(result)
+        }
+
+        runtime.asyncFunction("__fetchViaWebview") { args ->
+            val raw = args.getOrNull(0)?.toString().orEmpty().trim()
+            val url = if (raw.toHttpUrlOrNull() != null) raw else resolveFetchUrl(raw)
+            val result = webViewFetcher.fetch(url, siteUrl, args.getOrNull(1)?.toString())
             kotlinx.serialization.json.Json.encodeToString(result)
         }
     }
@@ -1188,44 +1194,32 @@ class JSLibraryProvider(
 
     // ============ Storage API ============
 
-    private fun loadStorageFromPrefs() {
-        // Load all stored values into memory cache
-        prefs.all.forEach { (key, value) ->
-            if (value is String) storage[key] = value
-        }
-    }
-
     private suspend fun setupStorage(runtime: QuickJs) {
-        // Hydrate in-memory cache from persistent storage
-        loadStorageFromPrefs()
-
         runtime.function("__storageGet") { args ->
             val key = args.getOrNull(0)?.toString() ?: ""
-            val value = storage[key]
-            value
+            if (key == STORAGE_FORMAT_KEY) return@function null
+            runCatching { prefs.getString(key, null) }.getOrNull()
         }
 
         runtime.function("__storageSet") { args ->
             val key = args.getOrNull(0)?.toString() ?: ""
+            if (key == STORAGE_FORMAT_KEY) return@function null
             val value = args.getOrNull(1)?.toString() ?: ""
-            storage[key] = value
             prefs.edit().putString(key, value).apply()
             logcat(LogPriority.DEBUG) { "[$pluginId] storage.set('$key', '$value')" }
         }
 
         runtime.function("__storageDelete") { args ->
             val key = args.getOrNull(0)?.toString() ?: ""
-            storage.remove(key)
-            prefs.edit().remove(key).apply()
+            if (key != STORAGE_FORMAT_KEY) prefs.edit().remove(key).apply()
         }
 
         runtime.function("__storageGetAllKeys") { _ ->
-            storage.keys.joinToString(",")
+            prefs.all.keys.filter { it != STORAGE_FORMAT_KEY }.joinToString(",")
         }
 
         runtime.function("__storageClearAll") { _ ->
-            storage.clear()
-            prefs.edit().clear().apply()
+            prefs.edit().clear().putBoolean(STORAGE_FORMAT_KEY, true).apply()
             true
         }
     }
@@ -1352,14 +1346,17 @@ class JSLibraryProvider(
             var result = '', i = 0;
             while (i < bytes.length) {
                 var b = bytes[i++], cp, extra;
+                var min = 0;
                 if (b < 0x80) { cp = b; extra = 0; }
-                else if ((b & 0xE0) === 0xC0) { cp = b & 0x1F; extra = 1; }
-                else if ((b & 0xF0) === 0xE0) { cp = b & 0x0F; extra = 2; }
-                else if ((b & 0xF8) === 0xF0) { cp = b & 0x07; extra = 3; }
+                else if ((b & 0xE0) === 0xC0) { cp = b & 0x1F; extra = 1; min = 0x80; }
+                else if ((b & 0xF0) === 0xE0) { cp = b & 0x0F; extra = 2; min = 0x800; }
+                else if ((b & 0xF8) === 0xF0) { cp = b & 0x07; extra = 3; min = 0x10000; }
                 else { cp = 0xFFFD; extra = 0; }
-                while (extra-- > 0 && i < bytes.length) {
+                while (extra > 0 && i < bytes.length && (bytes[i] & 0xC0) === 0x80) {
                     cp = (cp << 6) | (bytes[i++] & 0x3F);
+                    extra--;
                 }
+                if (extra > 0 || cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
                 if (cp > 0xFFFF) {
                     cp -= 0x10000;
                     result += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
@@ -1876,6 +1873,116 @@ class JSLibraryProvider(
             };
         }
 
+        var __novelStatus = {
+            Unknown: 'Unknown', Ongoing: 'Ongoing', Completed: 'Completed', Licensed: 'Licensed',
+            PublishingFinished: 'Publishing Finished', Cancelled: 'Cancelled', OnHiatus: 'On Hiatus',
+            STUB: 'STUB', Inactive: 'Inactive'
+        };
+
+        var __pluginErrorModule = (function() {
+            var PluginError = {
+                Captcha: 'Captcha error, please open in webview',
+                Cloudflare: 'Cloudflare is blocking requests. Try again later.',
+                RateLimited: 'Too many requests (429). Please try again later.',
+                NotFound: 'Content not found (404), it may have been removed from this source.',
+                NovelNotFound: 'Novel not found (404), it may have been removed from this source.',
+                ChapterNotFound: 'Chapter not found (404), it may have been removed from this source.',
+                AuthRequired: 'Authentication required. Please log in via WebView.',
+                EmptyContent: 'No readable content was found.',
+                InvalidResponse: 'Invalid response from source.',
+                NetworkError: 'Could not reach site, please try to open in webview.'
+            };
+            var codes = Object.keys(PluginError).map(function(k) { return PluginError[k]; });
+            var statusToCode = {
+                401: PluginError.AuthRequired,
+                403: PluginError.Cloudflare,
+                404: PluginError.NotFound,
+                429: PluginError.RateLimited,
+                503: PluginError.Cloudflare
+            };
+            var challengeTitles = [
+                'bot verification', 'you are being redirected...', 'un instant...', 'one moment...',
+                'just a moment...', 'redirecting...', 'attention required! | cloudflare'
+            ];
+            var appStoreUrl = /^https?:\/\/(?:play\.google\.com|apps\.apple\.com)(?:[/?#]|${'$'})/i;
+            function isAppStoreUrl(url) { return Boolean(url && appStoreUrl.test(url)); }
+            function hostnameBase(url) {
+                var m = String(url).match(/^https?:\/\/([^/?#]+)/i);
+                var host = (m ? m[1] : '').toLowerCase().replace(/^www\./, '');
+                if (!host) return '';
+                var parts = host.split('.');
+                if (parts.length > 1) parts.pop();
+                return parts.join('.');
+            }
+            function createPluginError(code, options) {
+                var error = new Error((options && options.message) || code);
+                error.name = 'PluginError';
+                error.code = code;
+                if (options && options.status !== undefined) error.status = options.status;
+                if (options && options.url) error.url = options.url;
+                return error;
+            }
+            function httpError(status, message, url) {
+                var code = statusToCode[status] || PluginError.NetworkError;
+                var fallback = code === PluginError.NetworkError && status
+                    ? 'Could not reach site (' + status + '), please try to open in webview.'
+                    : code;
+                return createPluginError(code, { status: status, message: message || fallback, url: url });
+            }
+            function checkResponse(response, options) {
+                if (response.ok || (options && options.search && response.status === 404)) return response;
+                if (response.status === 404 && options && options.notFoundCode) {
+                    throw createPluginError(options.notFoundCode, {
+                        status: response.status,
+                        message: options.message,
+                        url: response.url || undefined
+                    });
+                }
+                throw httpError(response.status, options && options.message, response.url || undefined);
+            }
+            function isChallengeHtml(html, requestUrl, responseUrl) {
+                if (isAppStoreUrl(responseUrl)) return false;
+                if (requestUrl && responseUrl) {
+                    var a = hostnameBase(requestUrl);
+                    var b = hostnameBase(responseUrl);
+                    if (a && b && a !== b) return true;
+                }
+                var m = String(html || '').match(/<title[^>]*>([^<]*)<\/title>/i);
+                var title = m ? m[1].trim().toLowerCase() : '';
+                if (!title) return false;
+                return challengeTitles.indexOf(title) !== -1 || /\bcloudflare\b/i.test(title);
+            }
+            function assertNoChallenge(html, requestUrl, responseUrl, message) {
+                if (isAppStoreUrl(responseUrl)) {
+                    throw createPluginError(PluginError.InvalidResponse, {
+                        message: message || 'Site redirected to an app store; content is unavailable on the web.',
+                        url: responseUrl
+                    });
+                }
+                if (isChallengeHtml(html, requestUrl, responseUrl)) {
+                    throw createPluginError(PluginError.Captcha, {
+                        status: 403,
+                        message: message,
+                        url: responseUrl || requestUrl
+                    });
+                }
+            }
+            function isPluginError(error) {
+                if (!(error instanceof Error)) return false;
+                return typeof error.code === 'string' && codes.indexOf(error.code) !== -1;
+            }
+            return {
+                PluginError: PluginError,
+                NovelStatus: __novelStatus,
+                createPluginError: createPluginError,
+                httpError: httpError,
+                checkResponse: checkResponse,
+                isChallengeHtml: isChallengeHtml,
+                assertNoChallenge: assertNoChallenge,
+                isPluginError: isPluginError
+            };
+        })();
+
         // Require function - LNReader module compatibility
         function require(name) {
             switch(name) {
@@ -2008,6 +2115,11 @@ class JSLibraryProvider(
                             var r = await fetch(u, i);
                             var text = await r.text();
                             return text;
+                        },
+                        fetchViaWebview: async function(u, options) {
+                            var r = JSON.parse(await __fetchViaWebview(String(u), JSON.stringify(options || {})));
+                            if (r.error) throw new Error('fetchViaWebview: ' + r.error);
+                            return { ok: r.ok === true, url: r.url || '', html: r.html || '', title: r.title || '' };
                         },
                         fetchFile: async function(u, i) {
                             try {
@@ -2152,9 +2264,16 @@ class JSLibraryProvider(
                         }
                     };
                 case '@libs/novelStatus':
-                    return { NovelStatus: { Unknown: 'Unknown', Ongoing: 'Ongoing', Completed: 'Completed', Licensed: 'Licensed', PublishingFinished: 'Publishing Finished', Cancelled: 'Cancelled', OnHiatus: 'On Hiatus' } };
+                    return { NovelStatus: __novelStatus };
+                case '@libs/pluginError':
+                    return __pluginErrorModule;
+                case '@libs/utils':
+                    return {
+                        utf8ToBytes: function(s) { return new TextEncoder().encode(String(s)); },
+                        bytesToUtf8: function(b) { return new TextDecoder('utf-8').decode(b); }
+                    };
                 case '@libs/filterInputs':
-                    return { FilterTypes: { TextInput: 'Text', Picker: 'Picker', CheckboxGroup: 'Checkbox', Switch: 'Switch', ExcludableCheckboxGroup: 'XCheckbox' } };
+                    return { FilterTypes: { TextInput: 'Text', Picker: 'Picker', CheckboxGroup: 'Checkbox', Switch: 'Switch', ExcludableCheckboxGroup: 'XCheckbox', MultiText: 'MultiText' } };
                 case '@libs/defaultCover':
                     return { defaultCover: '' };
                 case '@libs/aes':
@@ -2199,13 +2318,13 @@ class JSLibraryProvider(
                             get: function(k, raw) {
                                 var v = __storageGet(k);
                                 if (v === null || v === undefined) return undefined;
+                                try { v = JSON.parse(v); } catch (e) {}
                                 if (raw) return { created: new Date(), value: v };
                                 return v;
                             },
                             set: function(k, v) {
                                 if (v === undefined || v === null) { __storageDelete(k); return; }
-                                if (typeof v === 'object') v = JSON.stringify(v);
-                                __storageSet(k, String(v));
+                                __storageSet(k, JSON.stringify(v));
                             },
                             delete: function(k) { __storageDelete(k); },
                             getAllKeys: function() {
@@ -2268,12 +2387,12 @@ class JSLibraryProvider(
                     };
                 case '@/types/constants':
                     return {
-                        NovelStatus: { Unknown: 'Unknown', Ongoing: 'Ongoing', Completed: 'Completed', Licensed: 'Licensed', PublishingFinished: 'Publishing Finished', Cancelled: 'Cancelled', OnHiatus: 'On Hiatus' },
+                        NovelStatus: __novelStatus,
                         defaultCover: 'https://github.com/LNReader/lnreader-plugins/blob/main/icons/src/coverNotAvailable.jpg?raw=true'
                     };
                 default:
                     console.warn('Unknown module: ' + name);
-                    return {};
+                    return undefined;
             }
         }
 
@@ -2523,5 +2642,24 @@ class JSLibraryProvider(
         @Volatile
         private var cachedCheerioBundle: String? = null
         private val cheerioBundleLock = Any()
+
+        // Kept in the same file so the values and the flag are written in one commit. Hidden from plugins.
+        private const val STORAGE_FORMAT_KEY = "__tsundoku_storage_json"
+        private val storageMigrationLock = Any()
+
+        // Old values were raw strings, keep them strings for plugins (switches become booleans).
+        fun migrateStorageToJson(prefs: SharedPreferences) = synchronized(storageMigrationLock) {
+            if (runCatching { prefs.getBoolean(STORAGE_FORMAT_KEY, false) }.getOrDefault(false)) {
+                return@synchronized
+            }
+            val editor = prefs.edit()
+            prefs.all.forEach { (key, value) ->
+                if (value !is String || value == "true" || value == "false") return@forEach
+                editor.putString(key, kotlinx.serialization.json.JsonPrimitive(value).toString())
+            }
+            if (!editor.putBoolean(STORAGE_FORMAT_KEY, true).commit()) {
+                logcat(LogPriority.WARN) { "Plugin storage migration was not written, retrying next start" }
+            }
+        }
     }
 }
