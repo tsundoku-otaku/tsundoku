@@ -21,11 +21,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 internal class JsWebViewFetcher(
@@ -85,36 +88,33 @@ internal class JsWebViewFetcher(
 
     private suspend fun load(webView: WebView, target: HttpUrl, selector: String?, settleMs: Long): Result {
         val finished = CompletableDeferred<Unit>()
-        var pendingError: Pair<String, Int>? = null
+        val blocked = AtomicReference<String?>(null)
         var committedUrl: String? = null
-        var pageStatus = 0
-        var blockedUrl: String? = null
+        fun isBlocked(request: WebResourceRequest): Boolean {
+            if (!request.isForMainFrame || sameOrigin(request.url.toString().toHttpUrlOrNull(), target)) return false
+            blocked.compareAndSet(null, request.url.toString())
+            finished.complete(Unit)
+            return true
+        }
         webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!request.isForMainFrame || sameOrigin(request.url.toString().toHttpUrlOrNull(), target)) {
-                    return false
-                }
-                blockedUrl = request.url.toString()
-                finished.complete(Unit)
-                return true
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                isBlocked(request)
+
+            // Also sees POST navigations, which skip shouldOverrideUrlLoading.
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (!isBlocked(request)) return null
+                return WebResourceResponse(
+                    "text/plain",
+                    "utf-8",
+                    403,
+                    "Blocked",
+                    emptyMap(),
+                    ByteArrayInputStream(ByteArray(0)),
+                )
             }
 
-            override fun onReceivedHttpError(
-                view: WebView,
-                request: WebResourceRequest,
-                errorResponse: WebResourceResponse,
-            ) {
-                if (!request.isForMainFrame) return
-                val url = request.url.toString()
-                pendingError = url to errorResponse.statusCode
-                if (url == committedUrl) pageStatus = errorResponse.statusCode
-            }
-
-            // Fires once per committed document, not for history.replaceState or fragment changes.
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 committedUrl = url
-                pageStatus = pendingError?.takeIf { it.first == url }?.second ?: 0
-                pendingError = null
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -127,12 +127,12 @@ internal class JsWebViewFetcher(
             finished.await()
         } else {
             val check = "location.href !== 'about:blank' && !!document.querySelector(${Json.encodeToString(selector)})"
-            while (blockedUrl == null && webView.evaluate(check) != "true") {
+            while (blocked.get() == null && webView.evaluate(check) != "true") {
                 delay(POLL_INTERVAL_MS)
             }
         }
-        blockedUrl?.let { return Result(url = it, error = "redirected off the plugin's site") }
         if (settleMs > 0) delay(settleMs)
+        blocked.get()?.let { return Result(url = it, error = "redirected off the plugin's site") }
 
         val urlBefore = webView.url
         val page = runCatching {
@@ -147,7 +147,7 @@ internal class JsWebViewFetcher(
         if (page == null) return Result(url = finalUrl, error = "could not read the page")
         val html = (page["html"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         val title = (page["title"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-        val httpStatus = pageStatus
+        val httpStatus = (page["status"] as? JsonPrimitive)?.intOrNull ?: 0
         if (httpStatus >= 400 && httpStatus !in SITE_CHECK_STATUSES) {
             return Result(url = finalUrl, error = "HTTP $httpStatus")
         }
@@ -176,8 +176,10 @@ internal class JsWebViewFetcher(
         private const val DEFAULT_SETTLE_MS = 300L
         private const val POLL_INTERVAL_MS = 250L
 
-        private const val SNAPSHOT_SCRIPT = "JSON.stringify({title: document.title, " +
-            "html: document.documentElement ? document.documentElement.outerHTML : ''})"
+        // The status comes from the document being read, so it always matches the returned HTML.
+        private const val SNAPSHOT_SCRIPT = "(function(){var n = performance.getEntriesByType('navigation')[0];" +
+            "return JSON.stringify({status: (n && n.responseStatus) || 0, title: document.title," +
+            "html: document.documentElement ? document.documentElement.outerHTML : ''})})()"
 
         // A site check page comes back with one of these, the plugin gets the page to detect it.
         private val SITE_CHECK_STATUSES = setOf(403, 429, 503)
