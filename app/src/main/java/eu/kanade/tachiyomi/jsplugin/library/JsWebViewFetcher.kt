@@ -85,7 +85,8 @@ internal class JsWebViewFetcher(
 
     private suspend fun load(webView: WebView, target: HttpUrl, selector: String?, settleMs: Long): Result {
         val finished = CompletableDeferred<Unit>()
-        val mainFrameStatus = mutableMapOf<String, Int>()
+        var pendingError: Pair<String, Int>? = null
+        var committedUrl: String? = null
         var pageStatus = 0
         var blockedUrl: String? = null
         webView.webViewClient = object : WebViewClient() {
@@ -103,15 +104,17 @@ internal class JsWebViewFetcher(
                 request: WebResourceRequest,
                 errorResponse: WebResourceResponse,
             ) {
-                if (request.isForMainFrame) {
-                    mainFrameStatus[request.url.toString()] = errorResponse.statusCode
-                    pageStatus = errorResponse.statusCode
-                }
+                if (!request.isForMainFrame) return
+                val url = request.url.toString()
+                pendingError = url to errorResponse.statusCode
+                if (url == committedUrl) pageStatus = errorResponse.statusCode
             }
 
             // Fires once per committed document, not for history.replaceState or fragment changes.
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                pageStatus = url?.let { mainFrameStatus[it] } ?: 0
+                committedUrl = url
+                pageStatus = pendingError?.takeIf { it.first == url }?.second ?: 0
+                pendingError = null
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -131,17 +134,19 @@ internal class JsWebViewFetcher(
         blockedUrl?.let { return Result(url = it, error = "redirected off the plugin's site") }
         if (settleMs > 0) delay(settleMs)
 
+        val urlBefore = webView.url
         val page = runCatching {
             Json.parseToJsonElement(
                 decodeJsString(webView.evaluate(SNAPSHOT_SCRIPT)),
             ).jsonObject
         }.getOrNull()
-        val finalUrl = (page?.get("url") as? JsonPrimitive)?.contentOrNull ?: ""
-        if (!sameOrigin(finalUrl.toHttpUrlOrNull(), target)) {
-            return Result(url = finalUrl, error = "redirected off the plugin's site")
-        }
-        val html = (page?.get("html") as? JsonPrimitive)?.contentOrNull.orEmpty()
-        val title = (page?.get("title") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        // Checked against the WebView's own state, the page can rewrite anything the snapshot returns.
+        val finalUrl = webView.url.orEmpty()
+        val committed = listOf(urlBefore, committedUrl, finalUrl).all { sameOrigin(it?.toHttpUrlOrNull(), target) }
+        if (!committed) return Result(url = finalUrl, error = "redirected off the plugin's site")
+        if (page == null) return Result(url = finalUrl, error = "could not read the page")
+        val html = (page["html"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val title = (page["title"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         val httpStatus = pageStatus
         if (httpStatus >= 400 && httpStatus !in SITE_CHECK_STATUSES) {
             return Result(url = finalUrl, error = "HTTP $httpStatus")
@@ -171,8 +176,7 @@ internal class JsWebViewFetcher(
         private const val DEFAULT_SETTLE_MS = 300L
         private const val POLL_INTERVAL_MS = 250L
 
-        // URL and HTML read in one evaluation so they always describe the same document.
-        private const val SNAPSHOT_SCRIPT = "JSON.stringify({url: location.href, title: document.title, " +
+        private const val SNAPSHOT_SCRIPT = "JSON.stringify({title: document.title, " +
             "html: document.documentElement ? document.documentElement.outerHTML : ''})"
 
         // A site check page comes back with one of these, the plugin gets the page to detect it.
