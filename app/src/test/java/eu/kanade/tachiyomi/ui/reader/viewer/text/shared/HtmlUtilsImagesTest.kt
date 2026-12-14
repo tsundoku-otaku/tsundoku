@@ -115,4 +115,13 @@ class HtmlUtilsImagesTest {
         assertTrue(HtmlUtils.promoteLazySource(saved))
         assertFalse(saved.hasAttr("srcset"))
     }
+
+    @Test
+    fun `inline lazy sizes don't cost the chapter its saved images`() {
+        val html = """<img src="https://x.com/a.jpg" data-srcset="data:image/png;base64,AA">""" +
+            """<img src="tsundoku-novel-image://image_0.jpg">"""
+        for (target in RenderTarget.entries) {
+            assertTrue(render(html, target).contains("tsundoku-novel-image://image_0.jpg"), target.name)
+        }
+    }
 }
