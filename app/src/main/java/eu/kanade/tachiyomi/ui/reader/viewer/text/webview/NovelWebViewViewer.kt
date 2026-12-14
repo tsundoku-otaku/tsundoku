@@ -316,7 +316,15 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 }
 
                 function scan(root) {
+                    // Headings must be scanned before their inline children (querySelectorAll
+                    // returns pre-order, so a heading always precedes the spans inside it): the
+                    // whole heading content is wrapped as one line and a child span is then
+                    // skipped by the td-tts-line guard below. Without the heading in this list,
+                    // the span would be wrapped alone first and the heading's loose text (e.g.
+                    // "Chapter " in <h2>Chapter <span>Seven</span></h2>) would never be wrapped,
+                    // while collect() then drops the heading for containing a wrapper.
                     var groups = [root].concat(Array.prototype.slice.call(root.querySelectorAll(
+                        'h1, h2, h3, h4, h5, h6, ' +
                         'div, span, font, center, section, article, aside, header, footer, main, ' +
                         'blockquote, li, td, th, dt, dd, figure, figcaption'
                     )));
