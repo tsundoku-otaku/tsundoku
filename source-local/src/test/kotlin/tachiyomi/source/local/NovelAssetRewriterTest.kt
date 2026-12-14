@@ -76,11 +76,11 @@ class NovelAssetRewriterTest {
     }
 
     @Test
-    fun `does not touch data-src style attributes`() {
+    fun `rewrites lazy data-src along with src`() {
         val html = """<img data-src="lazy.jpg" src="real.jpg">"""
         val out = NovelAssetRewriter.rewrite(html, "html", NovelAssetRewriter::relativeScheme)
-        assertTrue(out.contains("""data-src="lazy.jpg""""), "data-src must not be rewritten")
-        assertTrue(out.contains("""src="${scheme("real.jpg")}""""))
+        assertTrue(out.contains("""data-src="${scheme("lazy.jpg")}""""), "a lazy loader copies data-src into src")
+        assertTrue(out.contains(""" src="${scheme("real.jpg")}""""))
     }
 
     @Test

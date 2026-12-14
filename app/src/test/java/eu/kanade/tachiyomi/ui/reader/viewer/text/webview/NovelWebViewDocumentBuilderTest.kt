@@ -185,4 +185,35 @@ class NovelWebViewDocumentBuilderTest {
             ),
         )
     }
+
+    // ── chapter CSS and images ─────────────────────────────────────────────
+
+    @Test
+    fun `extractBodyOrFallback keeps chapter styles the parser moved into head`() {
+        // A chapter that starts with <style> has it hoisted into <head>, where it used to be dropped.
+        val html = "<style>.red { color: red }</style><p class=\"red\">Text</p>"
+        val body = NovelWebViewDocumentBuilder.extractBodyOrFallback(html)
+        assertTrue(body.contains(".red { color: red }"))
+        assertTrue(body.contains("<p class=\"red\">Text</p>"))
+    }
+
+    @Test
+    fun `extractBodyOrFallback keeps linked chapter stylesheets`() {
+        val html = "<html><head><link rel=\"stylesheet\" href=\"s.css\"></head><body><p>T</p></body></html>"
+        assertTrue(NovelWebViewDocumentBuilder.extractBodyOrFallback(html).contains("s.css"))
+    }
+
+    @Test
+    fun `image error script runs before the chapter content`() {
+        val html = NovelWebViewDocumentBuilder.assemble(
+            minimalInput(text = "<img src=\"x.png\">").copy(imageErrorScript = "/*td-image-errors*/"),
+        )
+        assertTrue(html.indexOf("/*td-image-errors*/") in 0 until html.indexOf("x.png"))
+    }
+
+    @Test
+    fun `paged mode limits images to one page`() {
+        val html = NovelWebViewDocumentBuilder.assemble(minimalInput())
+        assertTrue(html.contains("max-height: var(--td-page-h"))
+    }
 }

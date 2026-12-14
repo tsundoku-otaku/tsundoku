@@ -30,6 +30,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Favorite filter presets show next to Popular and Latest and apply in one tap, and presets can be reordered [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
 - Warn before saving a filter preset that already exists [@mrissaoussama](https://github.com/mrissaoussama) [#528](https://github.com/tsundoku-otaku/tsundoku/pull/528)
 - Announce images while read-aloud reads a novel chapter, with optional alt text, in the TextView and WebView readers [@Batorian](https://github.com/Batorian) [#529](https://github.com/tsundoku-otaku/tsundoku/pull/529)
+- Images that fail to load in the novel reader show an error box with the reason, the link and a retry button [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
 
 
 ### Changed
@@ -78,6 +79,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - WebView reader images load through the app's network client and are cached on disk [@mrissaoussama](https://github.com/mrissaoussama) [#520](https://github.com/tsundoku-otaku/tsundoku/pull/520)
 - EPUB 3 books with a landmarks nav before the toc nav get their table of contents [@mrissaoussama](https://github.com/mrissaoussama) [#514](https://github.com/tsundoku-otaku/tsundoku/pull/514)
 - DeepSeek and OpenAI translation failing with a missing model error [@mrissaoussama](https://github.com/mrissaoussama) [#527](https://github.com/tsundoku-otaku/tsundoku/pull/527)
+- Novel chapter, EPUB and local images, styles and fonts not loading in the WebView reader [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
+- Chapter downloads miss lazy-loaded, `srcset`, CSS background and relative images [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
+- TextView reader images cut at the sides and followed by a blank gap [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
+- Changing text settings in the TextView reader jumps to the top of the chapter [@mrissaoussama](https://github.com/mrissaoussama) [#531](https://github.com/tsundoku-otaku/tsundoku/pull/531)
 
 ### Other
 - Merged v0.21.3 from Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#526](https://github.com/tsundoku-otaku/tsundoku/pull/526)

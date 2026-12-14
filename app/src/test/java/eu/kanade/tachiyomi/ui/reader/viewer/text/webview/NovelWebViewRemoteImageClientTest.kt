@@ -202,4 +202,38 @@ class NovelWebViewRemoteImageClientTest {
         // Without a suffix list only the source host and its own subdomains match.
         assertFalse(NovelWebViewRemoteImageClient.isSourceHost("cdn.novelsite.com", "read.novelsite.com") { null })
     }
+
+    @Test
+    fun `failure reasons are short and readable`() {
+        assertEquals("Host not found", NovelWebViewRemoteImageClient.failureReason(java.net.UnknownHostException("x")))
+        assertEquals("Timed out", NovelWebViewRemoteImageClient.failureReason(java.net.SocketTimeoutException()))
+        assertEquals("HTTP 404", NovelWebViewRemoteImageClient.failureReason(java.io.IOException("HTTP 404")))
+        assertEquals(
+            "IllegalStateException",
+            NovelWebViewRemoteImageClient.failureReason(IllegalStateException("long internal detail")),
+        )
+    }
+
+    @Test
+    fun `source headers stop at a redirect to another site`() {
+        val seen = mutableMapOf<String, String?>()
+        val port = server.address.port
+        server.createContext("/hop") { exchange ->
+            seen[exchange.requestURI.path] = exchange.requestHeaders.getFirst("X-API-Key")
+            val next = when (exchange.requestURI.path) {
+                "/hop/1" -> "http://127.0.0.1:$port/hop/2"
+                "/hop/2" -> "http://localhost:$port/hop/3"
+                else -> null
+            }
+            next?.let { exchange.responseHeaders.add("Location", it) }
+            exchange.sendResponseHeaders(if (next != null) 302 else 200, -1)
+            exchange.close()
+        }
+        val client = OkHttpClient.Builder()
+            .addNetworkInterceptor(NovelWebViewRemoteImageClient.CrossSiteRedirectInterceptor)
+            .build()
+        val request = Request.Builder().url("http://127.0.0.1:$port/hop/1").header("X-API-Key", "k").build()
+        client.newCall(request).execute().close()
+        assertEquals(mapOf("/hop/1" to "k", "/hop/2" to "k", "/hop/3" to null), seen)
+    }
 }

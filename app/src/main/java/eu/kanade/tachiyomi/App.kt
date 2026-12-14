@@ -48,6 +48,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.GLUtil
 import eu.kanade.tachiyomi.util.system.WebViewUtil
@@ -257,7 +258,11 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             // rate limiting same as the other non-source consumers (see RateLimitExemptInterceptor).
             // MangaCoverFactory/MangaFactory below intentionally keep the raw, paced client since
             // covers ARE source traffic.
-            val exemptCallFactoryLazy = lazy { networkHelper.value.client.rateLimitExempt() }
+            val exemptCallFactoryLazy = lazy {
+                networkHelper.value.client.rateLimitExempt().newBuilder()
+                    .addNetworkInterceptor(NovelWebViewRemoteImageClient.CrossSiteRedirectInterceptor)
+                    .build()
+            }
             val coverCache = coverCache.value
             val sourceManager = sourceManager.value
             components {

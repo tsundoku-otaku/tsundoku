@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -23,5 +24,14 @@ class NovelWebViewHostsTest {
         assertFalse(NovelWebViewHosts.isReserved("https://eviltsundoku.invalid/x"))
         assertFalse(NovelWebViewHosts.isReserved("https://example.com/?u=https://asset.tsundoku.invalid/"))
         assertFalse(NovelWebViewHosts.isReserved("tsundoku-novel-image://x.jpg"))
+    }
+
+    @Test
+    fun `epub chapters are based in their own folder`() {
+        val base = NovelWebViewHosts.LOCAL_BASE_URL
+        assertEquals("${base}OEBPS/My%20Text/", NovelWebViewHosts.localBaseUrl("a/b.epub#OEBPS/My Text/c.xhtml#x"))
+        assertEquals(base, NovelWebViewHosts.localBaseUrl("a/b.epub#c.xhtml"))
+        assertEquals(base, NovelWebViewHosts.localBaseUrl("a/c #1.html"))
+        assertEquals(base, NovelWebViewHosts.localBaseUrl(null))
     }
 }

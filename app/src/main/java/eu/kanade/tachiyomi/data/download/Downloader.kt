@@ -797,7 +797,7 @@ class Downloader(
                 val baseUrl = page.url.takeIf { it.isNotBlank() }
                     ?: (download.source as? HttpSource)?.baseUrl
                     ?: (download.source as? JsSource)?.baseUrl
-                chapterImageEmbedder.processHtml(page.text!!, baseUrl, tmpDir)
+                chapterImageEmbedder.processHtml(page.text!!, baseUrl, tmpDir, download.source)
             } else {
                 page.text!!
             }

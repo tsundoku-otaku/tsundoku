@@ -8,6 +8,19 @@ internal object NovelWebViewHosts {
     // Origin for documents with no http(s) base (local, EPUB), so localStorage works there.
     const val LOCAL_HOST = "local.$DOMAIN"
     const val LOCAL_BASE_URL = "https://$LOCAL_HOST/"
+
+    // EPUB chapters are "<file>.epub#<entry>", and their relative paths start at the entry's folder.
+    private val EPUB_ENTRY = Regex("\\.epub#([^#]+)", RegexOption.IGNORE_CASE)
+
+    /** [LOCAL_BASE_URL], in the chapter's own folder when it's an EPUB entry. */
+    fun localBaseUrl(chapterUrl: String?): String {
+        val entry = chapterUrl?.let { EPUB_ENTRY.find(it) }?.groupValues?.get(1) ?: return LOCAL_BASE_URL
+        val folders = entry.split('/').dropLast(1).filter { it.isNotEmpty() }
+        return LOCAL_BASE_URL + folders.joinToString("") {
+            java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") + "/"
+        }
+    }
+
     const val ASSET_URL_PREFIX = "https://asset.$DOMAIN/"
     const val FONT_URL_PREFIX = "https://font.$DOMAIN/custom"
 
