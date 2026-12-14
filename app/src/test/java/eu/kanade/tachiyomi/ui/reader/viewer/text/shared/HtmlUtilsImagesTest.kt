@@ -124,4 +124,16 @@ class HtmlUtilsImagesTest {
             assertTrue(render(html, target).contains("tsundoku-novel-image://image_0.jpg"), target.name)
         }
     }
+
+    @Test
+    fun `a transparent srcset is dropped without lazy sizes`() {
+        val gif = "data:image/gif;base64,R0lG"
+        val saved =
+            img("""<img src="tsundoku-novel-image://a.jpg" srcset="$gif" data-lazy-src="https://x.com/a.jpg">""")
+        assertTrue(HtmlUtils.promoteLazySource(saved))
+        assertFalse(saved.hasAttr("srcset"))
+        assertFalse(HtmlUtils.promoteLazySource(saved))
+        val inline = img("""<img src="https://x.com/a.jpg" srcset="$gif">""")
+        assertFalse(HtmlUtils.promoteLazySource(inline))
+    }
 }

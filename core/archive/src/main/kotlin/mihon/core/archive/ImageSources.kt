@@ -16,7 +16,7 @@ fun isPlaceholderSrc(src: String): Boolean {
 }
 
 /** False for a lazy attribute used as a flag, like data-lazy="true". */
-internal fun isImageAddress(value: String): Boolean = value.any { it == '.' || it == '/' }
+internal fun isImageAddress(value: String): Boolean = value.any { it in "./?" }
 
 /** The first lazy attribute holding an address. */
 fun lazyImageSource(attr: (String) -> String?): String? =

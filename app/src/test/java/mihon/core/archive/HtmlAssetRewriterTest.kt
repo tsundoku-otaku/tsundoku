@@ -345,4 +345,17 @@ class HtmlAssetRewriterTest {
         )
         assertEquals(setOf("a.jpg"), HtmlAssetRewriter.extractImageUrls("""<img src="a.jpg" data-src="123">"""))
     }
+
+    @Test
+    fun `css strings and comments are not backgrounds`() {
+        val html = """<style>.a::before { content: 'background: url(b.png)' } /* it's background: url(c.png) */ """ +
+            """.d { background: url(d.png) }</style>"""
+        assertEquals(setOf("d.png"), HtmlAssetRewriter.extractImageUrls(html))
+    }
+
+    @Test
+    fun `lazy addresses may have no extension`() {
+        val html = """<img src="blank.gif" data-src="image?id=123">"""
+        assertEquals(setOf("image?id=123"), HtmlAssetRewriter.extractImageUrls(html))
+    }
 }

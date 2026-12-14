@@ -581,7 +581,8 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
             // The chapter's own CSS: with several chapters on one page, only these urls name the right folder.
             if (useReaderImageScheme) {
                 fun rewriteCss(css: String) = HtmlAssetRewriter.rewriteCssUrls(css) { ref ->
-                    ref.trim().takeIf(::isResolvableAssetRef)?.let {
+                    // A CSS escape is left for the browser to read.
+                    ref.trim().takeIf { isResolvableAssetRef(it) && '\\' !in it }?.let {
                         val path = decodeAssetPath(it.substringBefore("?").substringBefore("#"))
                         novelImageUrl(resolveZipPath(imageBasePath, path))
                     }

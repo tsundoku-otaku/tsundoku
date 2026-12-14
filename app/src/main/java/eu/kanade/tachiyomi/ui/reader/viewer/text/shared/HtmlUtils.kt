@@ -471,14 +471,11 @@ object HtmlUtils {
             (img.attr("src").startsWith(NOVEL_IMAGE_SCHEME) || img.hasAttr(HtmlAssetRewriter.ORIGINAL_SRC_ATTR))
         // Blank, or the transparent data: image some lazy loaders leave there.
         val placeholderSet = srcsetCandidates(img.attr("srcset")).all { it.first.startsWith("data:", true) }
-        if (lazySet.isNotEmpty() && placeholderSet && img.attr("srcset") != lazySet) {
-            if (!onlySrcSaved) {
-                img.attr("srcset", lazySet)
-                changed = true
-            } else if (img.hasAttr("srcset")) {
-                img.removeAttr("srcset")
-                changed = true
-            }
+        val newSet = if (onlySrcSaved) "" else lazySet
+        val isLazy = lazy != null || lazySet.isNotEmpty() || onlySrcSaved
+        if (isLazy && placeholderSet && img.attr("srcset") != newSet) {
+            if (newSet.isEmpty()) img.removeAttr("srcset") else img.attr("srcset", newSet)
+            changed = true
         }
         return changed
     }
