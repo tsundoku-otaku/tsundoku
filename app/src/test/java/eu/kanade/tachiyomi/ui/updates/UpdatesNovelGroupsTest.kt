@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.updates.model.UpdatesWithRelations
 import java.util.concurrent.TimeUnit
+import kotlin.time.Instant
 
 class UpdatesNovelGroupsTest {
 
@@ -25,8 +26,8 @@ class UpdatesNovelGroupsTest {
             bookmark = false,
             lastPageRead = 0,
             sourceId = 1L,
-            dateFetch = dateFetch,
-            coverData = MangaCover(mangaId, 1L, true, null, 0L),
+            dateFetch = Instant.fromEpochMilliseconds(dateFetch),
+            coverData = MangaCover(mangaId, 1L, true, null, null),
         ),
         downloadStateProvider = { Download.State.NOT_DOWNLOADED },
         downloadProgressProvider = { 0 },
@@ -99,7 +100,7 @@ class UpdatesNovelGroupsTest {
             mangaTitle = "",
             coverUrl = null,
             sourceId = 1L,
-            latestChapterDate = base + day + 1,
+            latestChapterDate = Instant.fromEpochMilliseconds(base + day + 1),
             chapters = listOf(
                 item(1, 1, base),
                 item(1, 2, base + day + 1),

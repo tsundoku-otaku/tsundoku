@@ -19,8 +19,8 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.PAGED_TRANSITION_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.PLAIN_TEXT_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.STYLE_ID_CUSTOM
-import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTERS_CONTAINER_ID
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.TSUNDOKU_CHAPTER_ATTR
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.VISIBLE_CLASS
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.htmlAttributeEscape
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.quoteForJson
@@ -33,6 +33,7 @@ internal object NovelWebViewDocumentBuilder {
         val style: NovelWebViewStyler.CustomStylePayload,
         val themeTokens: ThemeUtils.ThemeTokens,
         val tsundokuScript: String,
+        val imageErrorScript: String = "",
         val infiniteScrollEnabled: Boolean,
         val blockMedia: Boolean,
     )
@@ -41,7 +42,7 @@ internal object NovelWebViewDocumentBuilder {
         val chapterModel = input.chapter?.chapter
         val chapterId = chapterModel?.id ?: -1L
         val chapterName = chapterModel?.name.orEmpty()
-        val chapterNumber = chapterModel?.chapter_number ?: -1f
+        val chapterNumber = chapterModel?.chapterNumber ?: -1.0
         val chapterPath = chapterModel?.url.orEmpty()
 
         val chapterDivider = buildChapterDivider(chapterId, chapterName, chapterNumber, chapterPath, input)
@@ -127,6 +128,7 @@ internal object NovelWebViewDocumentBuilder {
             <head>
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <script>${input.imageErrorScript}</script>
                 <style>
                     $escapedThemeCss
                     $chapterDividerCss
@@ -158,7 +160,19 @@ internal object NovelWebViewDocumentBuilder {
                     html.$PAGED_BODY_CLASS #$TSUNDOKU_CHAPTERS_CONTAINER_ID.$PAGED_NO_TRANSITION_CLASS {
                         transition: none;
                     }
+                    /* Media taller than a page would be cut off; --td-page-h comes from the paged reader. */
                     html.$PAGED_BODY_CLASS img,
+                    html.$PAGED_BODY_CLASS svg,
+                    html.$PAGED_BODY_CLASS video,
+                    html.$PAGED_BODY_CLASS .td-img-error {
+                        max-height: var(--td-page-h, 100vh);
+                        box-sizing: border-box;
+                    }
+                    html.$PAGED_BODY_CLASS img {
+                        object-fit: contain;
+                    }
+                    html.$PAGED_BODY_CLASS img,
+                    html.$PAGED_BODY_CLASS .td-img-error,
                     html.$PAGED_BODY_CLASS table,
                     html.$PAGED_BODY_CLASS pre,
                     html.$PAGED_BODY_CLASS blockquote,
@@ -217,6 +231,30 @@ internal object NovelWebViewDocumentBuilder {
                         max-width: 100%;
                         height: auto;
                     }
+                    .td-img-error {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 6px;
+                        max-width: 100%;
+                        width: 100%;
+                        min-height: 120px;
+                        margin: 8px auto;
+                        padding: 12px;
+                        box-sizing: border-box;
+                        border: 1px dashed currentColor;
+                        border-radius: 8px;
+                        background: rgba(150, 150, 150, 0.15);
+                        text-align: center;
+                        text-indent: 0;
+                        font-size: 0.85em;
+                        line-height: 1.3;
+                        overflow: hidden;
+                        break-inside: avoid;
+                        user-select: none;
+                        -webkit-user-select: none;
+                    }
                     $hideHeadingCss
                     $mediaBlockCss
                 </style>
@@ -238,7 +276,7 @@ internal object NovelWebViewDocumentBuilder {
     private fun buildChapterDivider(
         chapterId: Long,
         chapterName: String,
-        chapterNumber: Float,
+        chapterNumber: Double,
         chapterPath: String,
         input: DocumentInput,
     ): String {
@@ -259,7 +297,7 @@ internal object NovelWebViewDocumentBuilder {
     private fun buildChapterWrapper(
         chapterId: Long,
         chapterName: String,
-        chapterNumber: Float,
+        chapterNumber: Double,
         chapterPath: String,
         input: DocumentInput,
     ): Pair<String, String> {
@@ -276,12 +314,14 @@ internal object NovelWebViewDocumentBuilder {
         return start to end
     }
 
+    // The parser moves a leading <style> or <link> into <head>, so it's carried over.
     internal fun extractBodyOrFallback(html: String): String = try {
         val doc = org.jsoup.Jsoup.parse(html)
         val body = doc.body()
+        val headStyles = doc.head().select("style, link[rel~=(?i)stylesheet]").joinToString("") { it.outerHtml() }
         when {
-            body.hasText() -> body.html()
-            body.children().isNotEmpty() -> body.html()
+            body.hasText() -> headStyles + body.html()
+            body.children().isNotEmpty() -> headStyles + body.html()
             else -> html
         }
     } catch (_: Exception) {
@@ -290,5 +330,4 @@ internal object NovelWebViewDocumentBuilder {
 
     internal fun String.escapeForStyleTag(): String =
         replace(Regex("</style>", RegexOption.IGNORE_CASE)) { "<\\/" + it.value.substring(2) }
-
 }

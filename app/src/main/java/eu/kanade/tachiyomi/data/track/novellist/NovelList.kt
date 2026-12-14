@@ -282,6 +282,8 @@ class NovelList(id: Long) : BaseTracker(id, "NovelList") {
         saveCredentials(username.ifBlank { "NovelList User" }, password)
     }
 
+    override suspend fun updateUserConfig() = Unit
+
     override suspend fun setRemoteLastChapterRead(track: Track, chapterNumber: Int) {
         if (!trackPreferences.novelListMarkChaptersAsRead.get()) return
         super.setRemoteLastChapterRead(track, chapterNumber)

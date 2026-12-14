@@ -1,10 +1,15 @@
 package tachiyomi.domain.translation.service
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import tachiyomi.core.common.preference.PreferenceStore
 
 /**
  * Preferences for translation services.
  */
+@Inject
+@SingleIn(AppScope::class)
 class TranslationPreferences(
     private val preferenceStore: PreferenceStore,
 ) {

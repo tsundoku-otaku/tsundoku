@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
@@ -65,7 +64,7 @@ import androidx.lifecycle.lifecycleScope
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import com.hippo.unifile.UniFile
-import eu.kanade.core.util.ifSourcesLoaded
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.EstimatedStatusBarHeight
@@ -89,7 +88,7 @@ import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
+import eu.kanade.tachiyomi.data.coil.ImageDecoder
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
@@ -115,12 +114,13 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ThemeUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.textview.NovelViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewViewer
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
-import eu.kanade.tachiyomi.util.system.isNightMode
 import eu.kanade.tachiyomi.util.system.openInBrowser
+import eu.kanade.tachiyomi.util.system.readerBackgroundColor
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -136,21 +136,21 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.app.di.AppGraph
+import mihon.core.metro.metroGraph
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.util.collectAsState
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 import androidx.compose.ui.graphics.Color as ComposeColor
 
 class ReaderActivity : BaseActivity() {
+
+    private val graph: AppGraph by lazy { metroGraph() }
 
     companion object {
         fun newIntent(context: Context, mangaId: Long?, chapterId: Long?, searchProgress: Int? = null): Intent {
@@ -163,12 +163,13 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
-    private val readerPreferences = Injekt.get<ReaderPreferences>()
-    private val preferences = Injekt.get<BasePreferences>()
+    @Inject private lateinit var readerPreferences: ReaderPreferences
+
+    @Inject private lateinit var preferences: BasePreferences
 
     lateinit var binding: ReaderActivityBinding
 
-    val viewModel by viewModels<ReaderViewModel>()
+    val viewModel by viewModels<ReaderViewModel> { graph.viewModelFactory }
     private var assistUrl: String? = null
 
     /**
@@ -259,6 +260,7 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is created. Initializes the presenter and configuration.
      */
     override fun onCreate(savedInstanceState: Bundle?) {
+        graph.inject(this)
         registerSecureActivity(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(
@@ -455,6 +457,7 @@ class ReaderActivity : BaseActivity() {
                 readerState = viewModel.state,
                 onChangeReadingMode = viewModel::setMangaReadingMode,
                 onChangeOrientation = viewModel::setMangaOrientationType,
+                preferences = readerPreferences,
             )
         }
 
@@ -532,13 +535,21 @@ class ReaderActivity : BaseActivity() {
                 val chapter = state.novelVisibleChapter ?: state.currentChapter?.chapter
                 val showChapterSegment = novelStatusBarShowChapterNumber || novelStatusBarShowChapterTitle
                 val chapterText: String? = chapter?.takeIf { showChapterSegment }?.let { ch ->
-                    val numStr = if (novelStatusBarShowChapterNumber && ch.chapter_number >= 0f) {
-                        "Ch. ${formatChapterNumber(ch.chapter_number.toDouble())}"
+                    val numStr = if (novelStatusBarShowChapterNumber && ch.chapterNumber >= 0f) {
+                        "Ch. ${formatChapterNumber(ch.chapterNumber)}"
                     } else {
                         null
                     }
                     val nameStr = if (novelStatusBarShowChapterTitle) {
-                        ch.name.ifBlank { if (numStr == null) chapterTitleOrNumber("", ch.chapter_number.toDouble()) else null }
+                        ch.name.ifBlank {
+                            if (numStr ==
+                                null
+                            ) {
+                                chapterTitleOrNumber("", ch.chapterNumber)
+                            } else {
+                                null
+                            }
+                        }
                     } else {
                         null
                     }
@@ -768,9 +779,7 @@ class ReaderActivity : BaseActivity() {
     override fun onPause() {
         (viewModel.state.value.viewer as? NovelReaderViewer)?.flushProgress()
 
-        lifecycleScope.launchNonCancellable {
-            viewModel.updateHistory()
-        }
+        viewModel.saveHistory()
 
         if (!isChangingConfigurations && !readerPreferences.novelTtsBackgroundPlayback.get()) {
             stopAnyActiveNovelTts()
@@ -924,11 +933,7 @@ class ReaderActivity : BaseActivity() {
         onTopBarHeight: (Int) -> Unit = {},
         onBottomBarHeight: (Int) -> Unit = {},
     ) {
-        if (!ifSourcesLoaded()) {
-            return
-        }
-
-        val source = viewModel.getSource()
+        val source = state.source
         val hasWebViewSupport = source is HttpSource || source is JsSource
         val isNovelViewer = state.viewer is NovelReaderViewer
 
@@ -1030,19 +1035,19 @@ class ReaderActivity : BaseActivity() {
                 } else {
                     when (chapterTitleDisplay) {
                         1 -> { // Number only
-                            if (chapter.chapter_number >= 0) {
-                                "Chapter ${chapter.chapter_number.let {
-                                    if (it == it.toLong().toFloat()) it.toLong().toString() else it.toString()
+                            if (chapter.chapterNumber >= 0) {
+                                "Chapter ${chapter.chapterNumber.let {
+                                    if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
                                 }}"
                             } else {
-                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
+                                chapterTitleOrNumber(chapter.name, chapter.chapterNumber)
                             }
                         }
                         2 -> { // Both name and number
-                            if (chapter.chapter_number >= 0) {
-                                val numStr = chapter.chapter_number.let {
+                            if (chapter.chapterNumber >= 0) {
+                                val numStr = chapter.chapterNumber.let {
                                     if (it ==
-                                        it.toLong().toFloat()
+                                        it.toLong().toDouble()
                                     ) {
                                         it.toLong().toString()
                                     } else {
@@ -1050,15 +1055,15 @@ class ReaderActivity : BaseActivity() {
                                     }
                                 }
                                 if (chapter.name.isBlank()) {
-                                    chapterTitleOrNumber("", chapter.chapter_number.toDouble())
+                                    chapterTitleOrNumber("", chapter.chapterNumber)
                                 } else {
                                     "Ch. $numStr: ${chapter.name}"
                                 }
                             } else {
-                                chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
+                                chapterTitleOrNumber(chapter.name, chapter.chapterNumber)
                             }
                         }
-                        else -> chapterTitleOrNumber(chapter.name, chapter.chapter_number.toDouble())
+                        else -> chapterTitleOrNumber(chapter.name, chapter.chapterNumber)
                     }
                 }
             }
@@ -1305,7 +1310,7 @@ class ReaderActivity : BaseActivity() {
 
                 mangaTitle = state.manga?.title,
                 chapterTitle = state.currentChapter?.chapter?.let {
-                    chapterTitleOrNumber(it.name, it.chapter_number.toDouble())
+                    chapterTitleOrNumber(it.name, it.chapterNumber)
                 },
                 navigateUp = onBackPressedDispatcher::onBackPressed,
                 onClickTopAppBar = ::openMangaScreen,
@@ -1465,7 +1470,7 @@ class ReaderActivity : BaseActivity() {
         val readerState = viewModel.state.value
         val novelTitle = readerState.manga?.title.orEmpty().ifBlank { "TTS playback" }
         val chapterTitle = (readerState.novelVisibleChapter ?: readerState.currentChapter?.chapter)
-            ?.let { chapterTitleOrNumber(it.name, it.chapter_number.toDouble()) }
+            ?.let { chapterTitleOrNumber(it.name, it.chapterNumber) }
             .orEmpty()
         val mangaId = readerState.manga?.id ?: -1L
         val chapterId = readerState.currentChapter?.chapter?.id ?: -1L
@@ -1588,7 +1593,7 @@ class ReaderActivity : BaseActivity() {
     private fun openChapterInWebView() {
         val manga = viewModel.manga ?: return
         assistUrl?.let {
-            val intent = WebViewActivity.newIntent(this@ReaderActivity, it, viewModel.getSource()?.id, manga.title)
+            val intent = WebViewActivity.newIntent(this@ReaderActivity, it, viewModel.source?.id, manga.title)
             startActivity(intent)
         }
     }
@@ -1640,7 +1645,7 @@ class ReaderActivity : BaseActivity() {
         binding.readerContainer.removeView(loadingIndicator)
         viewModel.state.value.viewer?.setChapters(viewerChapters)
 
-        lifecycleScope.launchIO {
+        lifecycleScope.launch(Dispatchers.IO) {
             viewModel.getChapterUrl()?.let { url ->
                 assistUrl = url
             }
@@ -1881,7 +1886,7 @@ class ReaderActivity : BaseActivity() {
      * the viewer is reaching the beginning or end of a chapter or the transition page is active.
      */
     fun requestPreloadChapter(chapter: ReaderChapter) {
-        lifecycleScope.launchIO { viewModel.preload(chapter) }
+        lifecycleScope.launch(Dispatchers.IO) { viewModel.preload(chapter) }
     }
 
     /**
@@ -2148,8 +2153,6 @@ class ReaderActivity : BaseActivity() {
             }
         }
 
-        private val grayBackgroundColor = Color.rgb(0x20, 0x21, 0x25)
-
         private var brightnessJob: Job? = null
 
         /*
@@ -2158,14 +2161,7 @@ class ReaderActivity : BaseActivity() {
         init {
             readerPreferences.readerTheme.changes()
                 .onEach { theme ->
-                    binding.readerContainer.setBackgroundColor(
-                        when (theme) {
-                            0 -> Color.WHITE
-                            2 -> grayBackgroundColor
-                            3 -> automaticBackgroundColor()
-                            else -> Color.BLACK
-                        },
-                    )
+                    binding.readerContainer.setBackgroundColor(baseContext.readerBackgroundColor(theme))
                 }
                 .launchIn(lifecycleScope)
 
@@ -2256,17 +2252,6 @@ class ReaderActivity : BaseActivity() {
         }
 
         /**
-         * Picks background color for [ReaderActivity] based on light/dark theme preference
-         */
-        private fun automaticBackgroundColor(): Int {
-            return if (baseContext.isNightMode()) {
-                grayBackgroundColor
-            } else {
-                Color.WHITE
-            }
-        }
-
-        /**
          * Sets the display profile to [path].
          */
         private fun setDisplayProfile(path: String) {
@@ -2281,7 +2266,7 @@ class ReaderActivity : BaseActivity() {
                 }
                 val data = outputStream.toByteArray()
                 SubsamplingScaleImageView.setDisplayProfile(data)
-                TachiyomiImageDecoder.displayProfile = data
+                ImageDecoder.displayProfile = data
             }
         }
 

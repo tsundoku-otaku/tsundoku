@@ -4,12 +4,15 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import coil3.imageLoader
+import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewRemoteImageClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.archive.HtmlAssetRewriter
 import mihon.core.archive.novelImageUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
@@ -22,9 +25,10 @@ import java.net.URL
 /**
  * Utility class for extracting image URLs from HTML and embedding them as base64.
  */
+@Inject
 class ChapterImageEmbedder(
-    private val networkHelper: NetworkHelper = Injekt.get(),
-    private val novelDownloadPreferences: NovelDownloadPreferences = Injekt.get(),
+    private val networkHelper: NetworkHelper,
+    private val novelDownloadPreferences: NovelDownloadPreferences,
 ) {
     private val client: OkHttpClient get() = networkHelper.client
 
@@ -39,10 +43,15 @@ class ChapterImageEmbedder(
         html: String,
         baseUrl: String?,
         tmpDir: com.hippo.unifile.UniFile? = null,
+        source: eu.kanade.tachiyomi.source.Source? = null,
     ): String = withContext(Dispatchers.IO) {
         if (!novelDownloadPreferences.downloadChapterImages().get()) {
             return@withContext html
         }
+        val sourceBaseUrl = (source as? eu.kanade.tachiyomi.source.online.HttpSource)?.baseUrl
+            ?: (source as? eu.kanade.tachiyomi.jsplugin.source.JsSource)?.baseUrl
+        // Chapter urls are usually stored relative to the site, so they're made absolute against it first.
+        val pageUrl = absoluteBase(baseUrl, sourceBaseUrl)
 
         val imageUrls = HtmlAssetRewriter.extractImageUrls(html).filterNot(::isAlreadyLocal)
 
@@ -50,10 +59,17 @@ class ChapterImageEmbedder(
 
         var imageCounter = 0
         val replacements = mutableMapOf<String, String>()
+        val originals = mutableMapOf<String, String>()
         for (imageUrl in imageUrls) {
             try {
-                val absoluteUrl = resolveUrl(imageUrl, baseUrl)
-                val imageResponse = downloadAndEncodeImage(absoluteUrl)
+                val absoluteUrl = resolveUrl(unescapeUrl(imageUrl.trim()), pageUrl)
+                if (!absoluteUrl.startsWith("http://") && !absoluteUrl.startsWith("https://")) {
+                    logcat(LogPriority.WARN) { "ChapterImageEmbedder: Can't resolve image $imageUrl against $pageUrl" }
+                    continue
+                }
+                // A failed image keeps its absolute address, so the reader can still fetch it online.
+                replacements[imageUrl] = escapeUrlLike(imageUrl, absoluteUrl)
+                val imageResponse = downloadAndEncodeImage(absoluteUrl, pageUrl, source, sourceBaseUrl)
 
                 if (imageResponse != null) {
                     val (imageBytes, mimeType) = imageResponse
@@ -81,6 +97,7 @@ class ChapterImageEmbedder(
                     }
 
                     replacements[imageUrl] = finalUrl
+                    originals[imageUrl] = absoluteUrl
                     logcat { "ChapterImageEmbedder: Embedded image $imageUrl" }
                 }
             } catch (e: Exception) {
@@ -89,7 +106,57 @@ class ChapterImageEmbedder(
         }
 
         // Attribute-aware rewrite; a plain string replace would corrupt shared-prefix srcset candidates.
-        HtmlAssetRewriter.rewriteImageUrls(html, replacements::get)
+        HtmlAssetRewriter.rewriteImageUrls(html, originalOf = originals::get, toScheme = replacements::get)
+    }
+
+    // Urls are read out of raw HTML, where an attribute's & is usually written &amp;.
+    internal fun unescapeUrl(url: String): String = org.jsoup.parser.Parser.unescapeEntities(url, true)
+
+    internal fun escapeUrlLike(rawUrl: String, url: String): String {
+        // Quotes and brackets that were entities would end the attribute.
+        val safe = url.replace("\"", "%22").replace("'", "%27").replace("<", "%3C").replace(">", "%3E")
+        return if (rawUrl.contains("&amp;")) safe.replace("&", "&amp;") else safe
+    }
+
+    /** [baseUrl] made absolute against the source's site when it's a relative chapter path. */
+    internal fun absoluteBase(baseUrl: String?, sourceBaseUrl: String?): String? {
+        val base = baseUrl?.trim().orEmpty()
+        if (base.startsWith("http://") || base.startsWith("https://")) return base
+        val root = sourceBaseUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: return base.ifEmpty { null }
+        val rootUrl = "${root.trimEnd('/')}/".toHttpUrlOrNull() ?: return root
+        if (base.isEmpty()) return rootUrl.toString()
+        return rootUrl.resolve(base)?.toString() ?: rootUrl.toString()
+    }
+
+    // Source images use its client (cookies, headers); every image gets the page as Referer for hotlink checks.
+    private fun requestFor(
+        url: String,
+        pageUrl: String?,
+        source: eu.kanade.tachiyomi.source.Source?,
+        sourceBaseUrl: String?,
+    ): Pair<OkHttpClient, Request> {
+        val httpSource = source as? eu.kanade.tachiyomi.source.online.HttpSource
+        val host = url.toHttpUrlOrNull()?.host
+        val sourceHost = sourceBaseUrl?.toHttpUrlOrNull()?.host
+        val onSourceSite = host != null && httpSource != null &&
+            NovelWebViewRemoteImageClient.isSourceHost(host, sourceHost)
+        val builder = Request.Builder().url(url)
+        if (onSourceSite) {
+            builder.headers(httpSource.headers)
+        } else {
+            builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        }
+        builder.header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+        pageUrl?.takeIf { it.startsWith("http") }?.let { builder.header("Referer", it) }
+        val imageClient = if (onSourceSite) {
+            httpSource.client.newBuilder()
+                .addNetworkInterceptor(NovelWebViewRemoteImageClient.CrossSiteRedirectInterceptor)
+                .build()
+        } else {
+            client
+        }
+        return imageClient to builder.build()
     }
 
     private fun isAlreadyLocal(url: String): Boolean =
@@ -124,7 +191,12 @@ class ChapterImageEmbedder(
     /**
      * Download an image and encode it as base64 data URI.
      */
-    private suspend fun downloadAndEncodeImage(url: String): Pair<ByteArray, String>? = withContext(Dispatchers.IO) {
+    private suspend fun downloadAndEncodeImage(
+        url: String,
+        pageUrl: String? = null,
+        source: eu.kanade.tachiyomi.source.Source? = null,
+        sourceBaseUrl: String? = null,
+    ): Pair<ByteArray, String>? = withContext(Dispatchers.IO) {
         try {
             var imageBytes: ByteArray? = null
             var mimeType = "image/jpeg"
@@ -136,18 +208,12 @@ class ChapterImageEmbedder(
                 if (snapshot != null) {
                     snapshot.use { snap ->
                         val bytes = okio.FileSystem.SYSTEM.read(snap.data) { readByteArray() }
-                        imageBytes = bytes
-                        if (bytes.size > 12) {
-                            mimeType = when {
-                                bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() -> "image/png"
-                                bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() -> "image/gif"
-                                bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
-                                bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() && bytes[8] == 0x57.toByte() &&
-                                    bytes[9] == 0x45.toByte() -> "image/webp"
-                                else -> "image/jpeg"
-                            }
+                        // The cache also keeps error pages, so only bytes known to be an image are used.
+                        imageTypeOf(bytes)?.let {
+                            imageBytes = bytes
+                            mimeType = it
+                            logcat { "ChapterImageEmbedder: Loaded image from Coil cache: $url" }
                         }
-                        logcat { "ChapterImageEmbedder: Loaded image from Coil cache: $url" }
                     }
                 }
             } catch (e: Exception) {
@@ -157,20 +223,33 @@ class ChapterImageEmbedder(
             }
 
             if (imageBytes == null) {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                    .build()
+                val (imageClient, request) = requestFor(url, pageUrl, source, sourceBaseUrl)
 
-                val response = client.newCall(request).execute()
+                // One retry for a dropped connection or a server error; client errors (403, 404) are final.
+                var response = runCatching { imageClient.newCall(request).execute() }
+                    .getOrElse {
+                        kotlinx.coroutines.delay(RETRY_DELAY_MS)
+                        imageClient.newCall(request).execute()
+                    }
+                if (response.code >= 500) {
+                    response.close()
+                    kotlinx.coroutines.delay(RETRY_DELAY_MS)
+                    response = imageClient.newCall(request).execute()
+                }
                 response.use { resp ->
                     if (!resp.isSuccessful) {
                         logcat(LogPriority.WARN) { "ChapterImageEmbedder: Failed to download $url - ${resp.code}" }
                         return@withContext null
                     }
 
+                    val bytes = resp.body.bytes()
+                    if (isHtmlPage(bytes)) {
+                        logcat(LogPriority.WARN) { "ChapterImageEmbedder: Got a web page instead of an image: $url" }
+                        return@withContext null
+                    }
+
                     val contentType = resp.header("Content-Type") ?: "image/jpeg"
-                    mimeType = when {
+                    mimeType = imageTypeOf(bytes) ?: when {
                         contentType.contains("png") -> "image/png"
                         contentType.contains("gif") -> "image/gif"
                         contentType.contains("webp") -> "image/webp"
@@ -179,7 +258,7 @@ class ChapterImageEmbedder(
                         else -> "image/jpeg"
                     }
 
-                    imageBytes = resp.body.bytes()
+                    imageBytes = bytes
                 }
             }
 
@@ -206,6 +285,29 @@ class ChapterImageEmbedder(
         }
     }
 
+    /** The image type [bytes] start with, or null when they aren't a known image. */
+    internal fun imageTypeOf(bytes: ByteArray): String? {
+        fun ascii(from: Int, to: Int) =
+            if (bytes.size >= to) String(bytes, from, to - from, Charsets.ISO_8859_1) else ""
+        return when {
+            ascii(1, 4) == "PNG" -> "image/png"
+            ascii(0, 4) == "GIF8" -> "image/gif"
+            ascii(0, 3) == "\u00FF\u00D8\u00FF" -> "image/jpeg"
+            ascii(0, 4) == "RIFF" && ascii(8, 12) == "WEBP" -> "image/webp"
+            ascii(4, 8) == "ftyp" && ascii(8, 12) in AVIF_BRANDS -> "image/avif"
+            !isHtmlPage(bytes) && textStart(bytes).let { it.startsWith("<") && "<svg" in it } -> "image/svg+xml"
+            else -> null
+        }
+    }
+
+    internal fun isHtmlPage(bytes: ByteArray): Boolean =
+        textStart(bytes).let { it.startsWith("<!doctype html") || it.startsWith("<html") }
+
+    private fun textStart(bytes: ByteArray): String =
+        String(bytes, 0, minOf(bytes.size, TEXT_START_BYTES), Charsets.UTF_8)
+            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+            .lowercase()
+
     /**
      * Compress an image to fit within the size limit.
      */
@@ -230,5 +332,11 @@ class ChapterImageEmbedder(
             logcat(LogPriority.WARN, e) { "ChapterImageEmbedder: Error compressing image" }
             imageBytes
         }
+    }
+
+    private companion object {
+        const val RETRY_DELAY_MS = 1_000L
+        const val TEXT_START_BYTES = 1024
+        val AVIF_BRANDS = setOf("avif", "avis")
     }
 }

@@ -1,6 +1,13 @@
 package eu.kanade.tachiyomi.ui.library.duplicate
 
+import android.content.Context
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -16,13 +23,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
@@ -40,26 +48,32 @@ import tachiyomi.domain.manga.model.applyFilter
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.repository.TranslatedChapterRepository
+import tachiyomi.source.local.LocalSource
 import tachiyomi.source.local.isLocal
 import tachiyomi.source.local.isLocalNovel
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class DuplicateDetectionViewModel(
-    private val findDuplicateNovels: FindDuplicateNovels = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val downloadManager: DownloadManager = Injekt.get(),
-    private val sourcePreferences: SourcePreferences = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences = Injekt.get(),
-    private val coverCache: CoverCache = Injekt.get(),
-    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
-    private val translatedChapterRepository: TranslatedChapterRepository = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-) : StateViewModel<DuplicateDetectionViewModel.State>(State()) {
+    private val appContext: Context,
+    private val findDuplicateNovels: FindDuplicateNovels,
+    private val mangaRepository: MangaRepository,
+    private val getCategories: GetCategories,
+    private val downloadManager: DownloadManager,
+    private val sourcePreferences: SourcePreferences,
+    private val sourceManager: SourceManager,
+    private val libraryPreferences: tachiyomi.domain.library.service.LibraryPreferences,
+    private val coverCache: CoverCache,
+    private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val translatedChapterRepository: TranslatedChapterRepository,
+    private val setMangaCategories: SetMangaCategories,
+) : ViewModel() {
+
+    val state: StateFlow<DuplicateDetectionViewModel.State>
+        field = MutableStateFlow<DuplicateDetectionViewModel.State>(State())
 
     private val pinnedSourceIds: Set<Long> by lazy {
         sourcePreferences.pinnedSources.get().mapNotNull { it.toLongOrNull() }.toSet()
@@ -254,7 +268,7 @@ class DuplicateDetectionViewModel(
                 SortMode.LATEST_ADDED ->
                     libraryFiltered.entries
                         .sortedByDescending { (_, novels) ->
-                            novels.maxOfOrNull { it.manga.dateAdded } ?: 0L
+                            novels.mapNotNull { it.manga.favoriteAt }.maxOrNull()
                         }
                         .associate { it.key to it.value }
                 SortMode.CHAPTER_COUNT_DESC ->
@@ -473,7 +487,7 @@ class DuplicateDetectionViewModel(
         val previous = loadJob
         previous?.cancel()
         // Set before the coroutine starts so a second request sees the load in flight.
-        mutableState.update {
+        state.update {
             it.copy(
                 isLoading = true,
                 hasStartedAnalysis = true,
@@ -487,7 +501,7 @@ class DuplicateDetectionViewModel(
 
             fun publishIfCurrent(transform: (State) -> State): Boolean = synchronized(loadLock) {
                 if (generation != loadGeneration) return false
-                mutableState.update(transform)
+                state.update(transform)
                 true
             }
             // Release the previous result before loading a new one so a near-full heap can be reclaimed
@@ -889,7 +903,7 @@ class DuplicateDetectionViewModel(
     private val pendingBulkActions = AtomicInteger(0)
 
     private inline fun updateState(transform: (State) -> State) {
-        mutableState.update { old ->
+        state.update { old ->
             transform(old).also { new ->
                 if (pendingBulkActions.get() > 0 && new.selection !== old.selection) {
                     touchedDuringBulk += (old.selection - new.selection) + (new.selection - old.selection)
@@ -908,7 +922,7 @@ class DuplicateDetectionViewModel(
         try {
             return bulkActionMutex.withLock {
                 val (result, done) = block(ids)
-                mutableState.update { it.copy(selection = it.selection - (done - touchedDuringBulk)) }
+                state.update { it.copy(selection = it.selection - (done - touchedDuringBulk)) }
                 result
             }
         } finally {
@@ -1182,7 +1196,7 @@ class DuplicateDetectionViewModel(
     /**
      * Classify a source by type: JS, KT, CUSTOM, LOCAL, or STUB.
      */
-    private fun classifySourceType(sourceId: Long): SourceType {
+    private suspend fun classifySourceType(sourceId: Long): SourceType {
         val source = sourceManager.get(sourceId) ?: return SourceType.STUB
         return when {
             source.isLocal() -> SourceType.LOCAL
@@ -1277,7 +1291,7 @@ class DuplicateDetectionViewModel(
         if (state.value.isLoading) return true
         val selectedIds = state.value.selection
         return selectionItemGroups(state.value).any { group ->
-            group.any { it.id in selectedIds && sourceManager.getOrStub(it.source).isLocal() }
+            group.any { it.id in selectedIds && it.source == LocalSource.ID }
         }
     }
 
@@ -1336,7 +1350,7 @@ class DuplicateDetectionViewModel(
                 if (clearDescriptions) add(LibraryClearJob.OP_CLEAR_DESCRIPTIONS)
                 if (clearTags) add(LibraryClearJob.OP_CLEAR_TAGS)
             }
-            val app = Injekt.get<android.app.Application>()
+            val app = appContext
             LibraryClearJob.start(app, selectedIdList, clearOperations)?.let { workId ->
                 // Selection is only released once the cleanup it asked for has actually run.
                 if (!LibraryClearJob.awaitResult(app, workId)) failedIds += selectedIdList
@@ -1349,7 +1363,7 @@ class DuplicateDetectionViewModel(
                 removable.chunked(100).forEach { batch ->
                     try {
                         val ok = mangaRepository.updateAll(
-                            batch.map { tachiyomi.domain.manga.model.MangaUpdate(id = it, favorite = false) },
+                            batch.map { tachiyomi.domain.manga.model.MangaUpdate(it) { favoriteAt = null } },
                         )
                         if (ok) unfavorited += batch else failedIds += batch
                     } catch (e: CancellationException) {

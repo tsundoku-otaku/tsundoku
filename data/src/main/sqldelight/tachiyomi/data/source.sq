@@ -1,0 +1,27 @@
+import kotlin.Boolean;
+
+CREATE TABLE source(
+    id INTEGER NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    language TEXT NOT NULL,
+    is_novel INTEGER AS Boolean NOT NULL DEFAULT 0,
+    is_js INTEGER AS Boolean NOT NULL DEFAULT 0
+);
+
+findAll:
+SELECT id, name, language, is_novel, is_js
+FROM source;
+
+findOne:
+SELECT id, name, language, is_novel, is_js
+FROM source
+WHERE id = :id;
+
+upsert:
+INSERT INTO source(id, name, language, is_novel, is_js)
+VALUES (:id, :name, :language, :isNovel, :isJs)
+ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name,
+    language = excluded.language,
+    is_novel = excluded.is_novel,
+    is_js = excluded.is_js;

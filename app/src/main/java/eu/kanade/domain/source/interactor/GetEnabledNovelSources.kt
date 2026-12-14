@@ -1,5 +1,6 @@
 package eu.kanade.domain.source.interactor
 
+import dev.zacsweers.metro.Inject
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.CatalogueSource
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +15,7 @@ import tachiyomi.domain.source.repository.SourceRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.isLocalNovel
 
+@Inject
 class GetEnabledNovelSources(
     private val repository: SourceRepository,
     private val preferences: SourcePreferences,
@@ -38,8 +40,8 @@ class GetEnabledNovelSources(
             logcat(LogPriority.DEBUG) {
                 "GetEnabledNovelSources: ${sources.size} total sources, enabledLangs=$enabledLanguages"
             }
+            // A list rather than a sequence: the source lookup below suspends.
             sources
-                .asSequence()
                 .filter { it.lang in enabledLanguages || it.isLocalNovel() }
                 .filterNot { it.id.toString() in disabledSources }
                 .filter { it.isNovelSource || it.isLocalNovel() }

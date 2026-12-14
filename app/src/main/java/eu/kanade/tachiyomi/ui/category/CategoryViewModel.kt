@@ -1,18 +1,31 @@
 package eu.kanade.tachiyomi.ui.category
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.icerock.moko.resources.StringResource
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.tachiyomi.source.isNovelSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.WhileSubscribed
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.core.viewmodel.StateViewModel
+import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
 import tachiyomi.domain.category.interactor.DeleteCategory
@@ -27,39 +40,41 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
+import kotlin.time.Duration.Companion.seconds
 
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class CategoryViewModel(
-    private val getCategories: GetCategories = Injekt.get(),
-    private val createCategoryWithName: CreateCategoryWithName = Injekt.get(),
-    private val deleteCategory: DeleteCategory = Injekt.get(),
-    private val reorderCategory: ReorderCategory = Injekt.get(),
-    private val renameCategory: RenameCategory = Injekt.get(),
-    private val setCategoryContentType: SetCategoryContentType = Injekt.get(),
-    private val getLibraryManga: GetLibraryManga = Injekt.get(),
-    private val categoryRepository: CategoryRepository = Injekt.get(),
-    private val mangaRepository: MangaRepository = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
-    private val sourceManager: SourceManager = Injekt.get(),
-) : StateViewModel<CategoryScreenState>(CategoryScreenState.Loading) {
+    @AppCoroutineScope private val appScope: CoroutineScope,
+    private val getCategories: GetCategories,
+    private val createCategoryWithName: CreateCategoryWithName,
+    private val deleteCategory: DeleteCategory,
+    private val reorderCategory: ReorderCategory,
+    private val renameCategory: RenameCategory,
+    private val setCategoryContentType: SetCategoryContentType,
+    private val getLibraryManga: GetLibraryManga,
+    private val categoryRepository: CategoryRepository,
+    private val mangaRepository: MangaRepository,
+    private val updateManga: UpdateManga,
+    private val sourceManager: SourceManager,
+) : ViewModel() {
+
+    private val dialog = MutableStateFlow<CategoryDialog?>(null)
+
+    val state: StateFlow<CategoryScreenState> = combine(
+        getCategories.subscribe(),
+        dialog,
+    ) { categories, dialog ->
+        CategoryScreenState.Success(
+            categories = categories.filterNot(Category::isSystemCategory),
+            dialog = dialog,
+        )
+    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), CategoryScreenState.Loading)
 
     private val _events: Channel<CategoryEvent> = Channel()
     val events = _events.receiveAsFlow()
-
-    init {
-        viewModelScope.launch {
-            getCategories.subscribe()
-                .collectLatest { categories ->
-                    mutableState.update {
-                        CategoryScreenState.Success(
-                            categories = categories
-                                .filterNot(Category::isSystemCategory),
-                        )
-                    }
-                }
-        }
-    }
 
     fun createCategory(name: String, contentType: Int = Category.CONTENT_TYPE_ALL) {
         viewModelScope.launch {
@@ -72,14 +87,14 @@ class CategoryViewModel(
 
     fun deleteCategory(categoryId: Long) {
         viewModelScope.launch {
-            // Get all manga-category pairs to find manga IDs for this category
             val allPairs = categoryRepository.getAllMangaCategoryPairs()
             val mangaIds = allPairs
                 .filter { it.second == categoryId }
                 .map { it.first }
                 .distinct()
 
-            when (deleteCategory.await(categoryId = categoryId)) {
+            // The deletion finishes even if the screen is left while it runs
+            when (appScope.async { deleteCategory.await(categoryId = categoryId) }.await()) {
                 is DeleteCategory.Result.InternalError -> _events.send(CategoryEvent.InternalError)
                 else -> {
                     // Refresh the manga that were in this category to update their category lists
@@ -136,7 +151,7 @@ class CategoryViewModel(
             .groupBy { it.source }
             .filterKeys { sourceManager.get(it)?.isNovelSource() == true }
             .values.flatten()
-            .map { MangaUpdate(id = it.id, isNovel = true) }
+            .map { MangaUpdate(it.id) { isNovel = true } }
         if (updates.isEmpty()) return
         check(updateManga.awaitAll(updates)) { "Could not mark ${updates.size} entries as novels" }
         getLibraryManga.applyBatchMangaDetailUpdates(updates.associate { it.id to { m -> m.copy(isNovel = true) } })
@@ -167,21 +182,11 @@ class CategoryViewModel(
     }
 
     fun showDialog(dialog: CategoryDialog) {
-        mutableState.update {
-            when (it) {
-                CategoryScreenState.Loading -> it
-                is CategoryScreenState.Success -> it.copy(dialog = dialog)
-            }
-        }
+        this.dialog.update { dialog }
     }
 
     fun dismissDialog() {
-        mutableState.update {
-            when (it) {
-                CategoryScreenState.Loading -> it
-                is CategoryScreenState.Success -> it.copy(dialog = null)
-            }
-        }
+        dialog.update { null }
     }
 }
 

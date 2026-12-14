@@ -1,11 +1,11 @@
 package eu.kanade.tachiyomi.ui.reader.model
 
-import eu.kanade.tachiyomi.data.database.models.ChapterImpl
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
 
 class ReaderChapterTest {
 
@@ -21,7 +21,7 @@ class ReaderChapterTest {
         }
     }
 
-    private fun chapter() = ReaderChapter(ChapterImpl().apply { name = "Chapter 1" })
+    private fun chapter() = ReaderChapter(Chapter.create().copy(name = "Chapter 1"))
 
     @Test
     fun `retired loader stays open while the chapter is referenced`() {

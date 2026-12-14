@@ -8,6 +8,12 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TAG_NAME
 import logcat.LogPriority
 import logcat.logcat
+import mihon.core.archive.HtmlAssetRewriter
+import mihon.core.archive.LAZY_SRC_ATTRIBUTES
+import mihon.core.archive.NOVEL_IMAGE_SCHEME
+import mihon.core.archive.isPlaceholderSrc
+import mihon.core.archive.lazyImageSource
+import mihon.core.archive.srcsetCandidates
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.html.HtmlGenerator
@@ -343,6 +349,7 @@ object HtmlUtils {
         }
         if (stripCss) removeAll("style, link[rel~=(?i)stylesheet]")
         if (blockMedia) removeAll("img, image, video, audio, source")
+        if (target == RenderTarget.TEXT_VIEW && unwrapSvgImages(body)) changed = true
 
         for (element in body.allElements) {
             for (node in element.childNodes().toList()) {
@@ -371,6 +378,9 @@ object HtmlUtils {
                 if (unsafe.isNotEmpty()) changed = true
             }
 
+            // Lazy-load scripts never run here, so their real url is moved into place.
+            if (element.normalName() == "img" && promoteLazySource(element)) changed = true
+
             // Native loading="lazy" never fires inside the custom scroll/paged-transform containers.
             if (target == RenderTarget.WEB_VIEW &&
                 (element.normalName() == "img" || element.normalName() == "iframe") &&
@@ -382,6 +392,35 @@ object HtmlUtils {
         }
 
         return SanitizeResult(body.html(), changed)
+    }
+
+    /** Saved image src to its web address, from the downloader's [HtmlAssetRewriter.ORIGINAL_SRC_ATTR]. */
+    fun savedImageOriginals(html: String): Map<String, String> {
+        val attr = HtmlAssetRewriter.ORIGINAL_SRC_ATTR
+        if (!html.contains(attr)) return emptyMap()
+        return Jsoup.parseBodyFragment(html).select("img[$attr]")
+            .flatMap { img ->
+                // The renderer may pick a srcset size over src; it's the same picture.
+                val sources = srcsetCandidates(img.attr("srcset")).map { it.first } + img.attr("src")
+                sources.map { it to img.attr(attr) }
+            }
+            .toMap()
+            .filter { (src, original) ->
+                src.isNotBlank() && (original.startsWith("http://") || original.startsWith("https://"))
+            }
+    }
+
+    // TextView can't draw SVG, so an image wrapped in one (common in EPUBs) becomes a plain <img>.
+    internal fun unwrapSvgImages(root: Element): Boolean {
+        var changed = false
+        for (svg in root.select("svg")) {
+            val image = svg.selectFirst("image") ?: continue
+            val href = image.attr("xlink:href").ifBlank { image.attr("href") }.trim()
+            if (href.isEmpty()) continue
+            svg.replaceWith(Element("img").attr("src", href))
+            changed = true
+        }
+        return changed
     }
 
     // <base> is dropped so a chapter can't repoint the reader's own URLs, but the chapter's relative
@@ -419,44 +458,33 @@ object HtmlUtils {
         return resolved
     }
 
-    // Lazy loaders copy data-src/data-srcset into place later, after <base> is gone.
-    private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "poster", "data-src")
-    private val SRCSET_ATTRIBUTES = listOf("srcset", "data-srcset")
-
-    // The HTML srcset rules: a url runs to whitespace and gives up trailing commas, and its descriptors
-    // run to the next comma outside parentheses, so "a.jpg 1x,b.jpg 2x" is two candidates while a comma
-    // inside a url stays part of it.
-    internal fun srcsetCandidates(value: String): List<Pair<String, String?>> {
-        val candidates = mutableListOf<Pair<String, String?>>()
-        var i = 0
-        while (i < value.length) {
-            while (i < value.length && (value[i].isHtmlSpace() || value[i] == ',')) i++
-            if (i >= value.length) break
-            val urlStart = i
-            while (i < value.length && !value[i].isHtmlSpace()) i++
-            var url = value.substring(urlStart, i)
-            if (url.endsWith(',')) {
-                url = url.trimEnd(',')
-                if (url.isNotEmpty()) candidates += url to null
-                continue
-            }
-            val descriptorStart = i
-            var depth = 0
-            while (i < value.length) {
-                val c = value[i]
-                if (c == '(') depth++ else if (c == ')' && depth > 0) depth-- else if (c == ',' && depth == 0) break
-                i++
-            }
-            val descriptor = value.substring(descriptorStart, i).trim { it.isHtmlSpace() }.ifEmpty { null }
-            candidates += url to descriptor
+    internal fun promoteLazySource(img: Element): Boolean {
+        val lazy = lazyImageSource(img::attr)
+        val lazySet = img.attr("data-srcset").trim()
+        var changed = false
+        if (lazy != null && lazy != img.attr("src") && isPlaceholderSrc(img.attr("src"))) {
+            img.attr("src", lazy)
+            changed = true
         }
-        return candidates
+        // A download saves one size in src; the web sizes would win over it and fail offline.
+        val onlySrcSaved = NOVEL_IMAGE_SCHEME !in lazySet &&
+            (img.attr("src").startsWith(NOVEL_IMAGE_SCHEME) || img.hasAttr(HtmlAssetRewriter.ORIGINAL_SRC_ATTR))
+        // Blank, or the transparent data: image some lazy loaders leave there.
+        val placeholderSet = srcsetCandidates(img.attr("srcset")).all { it.first.startsWith("data:", true) }
+        val newSet = if (onlySrcSaved) "" else lazySet
+        val isLazy = lazy != null || lazySet.isNotEmpty() || onlySrcSaved
+        if (isLazy && placeholderSet && img.attr("srcset") != newSet) {
+            if (newSet.isEmpty()) img.removeAttr("srcset") else img.attr("srcset", newSet)
+            changed = true
+        }
+        return changed
     }
 
-    // HTML splits srcset on ASCII whitespace only; a no-break space stays part of the url.
-    private fun Char.isHtmlSpace() = this == ' ' || this == '\t' || this == '\n' || this == '\u000C' || this == '\r'
+    // Lazy loaders copy data-src/data-srcset into place later, after <base> is gone.
+    private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "xlink:href", "poster") + LAZY_SRC_ATTRIBUTES
+    private val SRCSET_ATTRIBUTES = listOf("srcset", "data-srcset")
 
-    private const val BASE_RESOLVED_SELECTOR = "[src], [href], [poster], [data-src], [srcset], [data-srcset]"
+    private val BASE_RESOLVED_SELECTOR = (BASE_RESOLVED_ATTRIBUTES + SRCSET_ATTRIBUTES).joinToString { "[$it]" }
     private val SCHEME_PREFIX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
     private fun isUnsafeAttribute(tag: String, key: String, value: String): Boolean {

@@ -337,7 +337,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                         !src.startsWith(NOVEL_IMAGE_SCHEME)
                     ) {
                         val imagePath = resolveZipPath(imageBasePath, src)
-                        val novelUrl = "$NOVEL_IMAGE_SCHEME${java.net.URLEncoder.encode(imagePath, "UTF-8")}"
+                        val novelUrl = novelImageUrl(imagePath)
                         if (img.hasAttr("src")) {
                             img.attr("src", novelUrl)
                         } else {
@@ -557,7 +557,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                 val imagePath = resolveZipPath(imageBasePath, src)
                 val replacement = when {
                     useReaderImageScheme -> {
-                        "$NOVEL_IMAGE_SCHEME${java.net.URLEncoder.encode(imagePath, "UTF-8")}"
+                        novelImageUrl(imagePath)
                     }
                     imageCollector != null -> {
                         val bytes = runCatching {
@@ -575,6 +575,22 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
                     img.hasAttr("src") -> img.attr("src", replacement)
                     img.hasAttr("xlink:href") -> img.attr("xlink:href", replacement)
                     else -> img.attr("href", replacement)
+                }
+            }
+
+            // The chapter's own CSS: with several chapters on one page, only these urls name the right folder.
+            if (useReaderImageScheme) {
+                fun rewriteCss(css: String) = HtmlAssetRewriter.rewriteCssUrls(css) { ref ->
+                    // A CSS escape is left for the browser to read.
+                    ref.trim().takeIf { isResolvableAssetRef(it) && '\\' !in it }?.let {
+                        val path = decodeAssetPath(it.substringBefore("?").substringBefore("#"))
+                        novelImageUrl(resolveZipPath(imageBasePath, path))
+                    }
+                }
+                document.select("[style]").forEach { it.attr("style", rewriteCss(it.attr("style"))) }
+                document.select("style").forEach { style ->
+                    style.textNodes().forEach { it.text(rewriteCss(it.wholeText)) }
+                    style.dataNodes().forEach { it.setWholeData(rewriteCss(it.wholeData)) }
                 }
             }
 

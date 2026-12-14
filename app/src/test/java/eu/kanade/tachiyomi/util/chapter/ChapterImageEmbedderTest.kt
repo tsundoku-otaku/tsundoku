@@ -54,4 +54,55 @@ class ChapterImageEmbedderTest {
     fun `malformed base url falls back to the original relative url`() {
         assertEquals("images/a.jpg", embedder.resolveUrl("images/a.jpg", "not a url"))
     }
+
+    @Test
+    fun `escaped ampersands are requested plain and written back escaped`() {
+        val raw = "https://x.com/a.jpg?w=1&amp;sig=2"
+        val url = embedder.unescapeUrl(raw)
+        assertEquals("https://x.com/a.jpg?w=1&sig=2", url)
+        assertEquals(raw, embedder.escapeUrlLike(raw, url))
+        // A url in a <style> block isn't entity-escaped, so it stays as written.
+        assertEquals(url, embedder.escapeUrlLike(url, url))
+    }
+
+    @Test
+    fun `relative chapter paths resolve against the source site`() {
+        assertEquals("https://x.com/novel/ch-1", embedder.absoluteBase("/novel/ch-1", "https://x.com"))
+        assertEquals("https://x.com/ch-1", embedder.absoluteBase("ch-1", "https://x.com/"))
+    }
+
+    @Test
+    fun `absolute chapter urls are kept`() {
+        assertEquals("https://y.com/ch", embedder.absoluteBase("https://y.com/ch", "https://x.com"))
+    }
+
+    @Test
+    fun `no base without a usable url`() {
+        assertEquals(null, embedder.absoluteBase(null, null))
+    }
+
+    @Test
+    fun `images are recognized by their bytes`() {
+        fun bytes(text: String) = text.toByteArray(Charsets.ISO_8859_1)
+        assertEquals("image/png", embedder.imageTypeOf(bytes("\u0089PNG\r\n")))
+        assertEquals("image/gif", embedder.imageTypeOf(bytes("GIF89a")))
+        assertEquals("image/jpeg", embedder.imageTypeOf(bytes("\u00FF\u00D8\u00FF\u00E0")))
+        assertEquals("image/webp", embedder.imageTypeOf(bytes("RIFF1234WEBPVP8 ")))
+        assertEquals("image/avif", embedder.imageTypeOf(bytes("1234ftypavif")))
+        assertEquals("image/svg+xml", embedder.imageTypeOf(bytes("<?xml version=\"1.0\"?>\n<svg></svg>")))
+        assertEquals(null, embedder.imageTypeOf(bytes("")))
+    }
+
+    @Test
+    fun `a web page is not an image even with an svg in it`() {
+        val page = "\n<!DOCTYPE HTML>\n<html><body><svg></svg></body></html>".toByteArray()
+        assertEquals(true, embedder.isHtmlPage(page))
+        assertEquals(null, embedder.imageTypeOf(page))
+    }
+
+    @Test
+    fun `quotes in a url can't end the attribute it is written to`() {
+        val raw = "https://x.com/a.jpg?t=&quot;b&quot;&amp;c=1"
+        assertEquals("https://x.com/a.jpg?t=%22b%22&amp;c=1", embedder.escapeUrlLike(raw, embedder.unescapeUrl(raw)))
+    }
 }

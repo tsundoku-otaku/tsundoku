@@ -15,8 +15,6 @@ import okhttp3.Response
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.addSingletonFactory
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -24,24 +22,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Uses small real millisecond delays and measures actual wall-clock time rather than mocking
  * Thread.sleep - statically mocking java.lang.Thread is a JVM-wide, load-bearing class used by
  * the test runner itself, and doing so can hang or destabilize the whole test process.
- *
- * `specs` is a companion (JVM-wide) map, mutated in place rather than reassigned per test:
- * Injekt.addSingletonFactory caches the first-resolved instance for the process, so a later
- * test reassigning `specs` to a new map would be invisible to the already-cached policy
- * closure from an earlier test. Registering the factory once, against one persistent map,
- * sidesteps that entirely.
+
  */
 class PerHostDynamicRateLimitInterceptorTest {
 
-    companion object {
-        private val specs = mutableMapOf<String, RateLimitSpec>()
+    private val specs = mutableMapOf<String, RateLimitSpec>()
 
-        init {
-            Injekt.addSingletonFactory<RequestRateLimitPolicy> {
-                RequestRateLimitPolicy { host -> specs[host] ?: RateLimitSpec.NONE }
-            }
-        }
-    }
+    private val policy = RequestRateLimitPolicy { host -> specs[host] ?: RateLimitSpec.NONE }
 
     @BeforeEach
     fun setUp() {
@@ -76,7 +63,7 @@ class PerHostDynamicRateLimitInterceptorTest {
     @Test
     fun `does not delay when policy returns NONE`() {
         specs["example.com"] = RateLimitSpec.NONE
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
 
         val elapsed = measureMillis {
             interceptor.intercept(fakeChain("https://example.com/a"))
@@ -88,7 +75,7 @@ class PerHostDynamicRateLimitInterceptorTest {
 
     @Test
     fun `paces the second request to a host once the single default permit is used`() {
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
 
         specs["example.com"] = RateLimitSpec(delayMillis = 100L)
         // With the default permits=1, the very first request to a host has an empty window
@@ -106,7 +93,7 @@ class PerHostDynamicRateLimitInterceptorTest {
 
     @Test
     fun `clearState drops tracked windows so a previously-paced host goes through immediately`() {
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
         specs["example.com"] = RateLimitSpec(delayMillis = 200L)
 
         // Fill the single default permit's window so a normal call here would have to wait.
@@ -121,7 +108,7 @@ class PerHostDynamicRateLimitInterceptorTest {
 
     @Test
     fun `pruneToHosts drops state for hosts not kept but leaves kept hosts paced`() {
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
         specs["kept.com"] = RateLimitSpec(delayMillis = 200L)
         specs["dropped.com"] = RateLimitSpec(delayMillis = 200L)
 
@@ -142,7 +129,7 @@ class PerHostDynamicRateLimitInterceptorTest {
     fun `an interactively bypassed host skips throttling even with a full window`() = runBlocking<Unit> {
         val host = "example.com"
         specs[host] = RateLimitSpec(delayMillis = 200L)
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
 
         // Fill the single default permit's window so a normal call here would have to wait.
         interceptor.intercept(fakeChain("https://$host/a"))
@@ -159,7 +146,7 @@ class PerHostDynamicRateLimitInterceptorTest {
         runBlocking<Unit> {
             val host = "example.com"
             specs[host] = RateLimitSpec(delayMillis = 200L)
-            val interceptor = PerHostDynamicRateLimitInterceptor()
+            val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
 
             // Fill the single default permit's window so a normal call here would have to wait.
             interceptor.intercept(fakeChain("https://$host/a"))
@@ -177,7 +164,7 @@ class PerHostDynamicRateLimitInterceptorTest {
 
     @Test
     fun `allows a burst of permits before enforcing the delay`() {
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
 
         specs["warmup.example.com"] = RateLimitSpec(delayMillis = 1L)
         interceptor.intercept(fakeChain("https://warmup.example.com/w"))
@@ -199,7 +186,7 @@ class PerHostDynamicRateLimitInterceptorTest {
     fun `different hosts are not serialized against each other`() {
         specs["a.example.com"] = RateLimitSpec(delayMillis = 300L)
         specs["b.example.com"] = RateLimitSpec.NONE
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
 
         interceptor.intercept(fakeChain("https://a.example.com/x"))
         // b.example.com has no configured delay and must not wait on a's gate, even though
@@ -212,7 +199,7 @@ class PerHostDynamicRateLimitInterceptorTest {
     @Test
     fun `www-prefixed and bare host share the same throttling window`() {
         specs["example.com"] = RateLimitSpec(delayMillis = 100L)
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
 
         interceptor.intercept(fakeChain("https://www.example.com/a"))
         val elapsed = measureMillis { interceptor.intercept(fakeChain("https://example.com/b")) }
@@ -223,7 +210,7 @@ class PerHostDynamicRateLimitInterceptorTest {
     @Test
     fun `cancelling the call interrupts an in-progress wait instead of running the full delay`() {
         specs["example.com"] = RateLimitSpec(delayMillis = 2000L)
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
         val canceled = AtomicBoolean(false)
 
         interceptor.intercept(fakeChain("https://example.com/a", isCanceled = { canceled.get() }))
@@ -250,7 +237,7 @@ class PerHostDynamicRateLimitInterceptorTest {
     fun `two concurrent waiters on the same host do not dispatch back-to-back`() {
         val host = "example.com"
         specs[host] = RateLimitSpec(delayMillis = 300L)
-        val interceptor = PerHostDynamicRateLimitInterceptor()
+        val interceptor = PerHostDynamicRateLimitInterceptor(lazyOf(policy))
 
         // Real elapsed time for this test - the race only reproduces when the clock actually
         // advances between dispatches, unlike the frozen-clock setup the other tests use.

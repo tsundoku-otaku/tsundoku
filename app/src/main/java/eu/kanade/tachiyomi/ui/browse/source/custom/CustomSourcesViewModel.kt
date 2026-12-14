@@ -1,8 +1,13 @@
 package eu.kanade.tachiyomi.ui.browse.source.custom
 
-import android.app.Application
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.binding
+import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.tachiyomi.source.custom.CustomNovelSource
 import eu.kanade.tachiyomi.source.custom.CustomSourceConfig
 import eu.kanade.tachiyomi.source.custom.CustomSourceManager
@@ -15,14 +20,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.novel.TDMR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 
 /**
  * ViewModel for managing custom sources
  */
+@Inject
+@ViewModelKey
+@ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class CustomSourcesViewModel(
-    private val customSourceManager: CustomSourceManager = Injekt.get(),
+    private val customSourceManager: CustomSourceManager,
+    private val context: Context,
 ) : ViewModel() {
 
     private val _customSources = MutableStateFlow<List<CustomNovelSource>>(emptyList())
@@ -46,7 +53,6 @@ class CustomSourcesViewModel(
                     _customSources.value = sources
                 }
             } catch (e: Exception) {
-                val context = Injekt.get<Application>()
                 _errorMessage.value = context.stringResource(TDMR.strings.custom_source_load_failed, e.message ?: "")
             } finally {
                 _isLoading.value = false
@@ -123,7 +129,6 @@ class CustomSourcesViewModel(
             try {
                 customSourceManager.deleteSource(sourceId)
             } catch (e: Exception) {
-                val context = Injekt.get<Application>()
                 _errorMessage.value = context.stringResource(TDMR.strings.custom_source_delete_failed, e.message ?: "")
             }
         }
@@ -136,7 +141,6 @@ class CustomSourcesViewModel(
         return try {
             customSourceManager.exportSource(sourceId)
         } catch (e: Exception) {
-            val context = Injekt.get<Application>()
             _errorMessage.value = context.stringResource(TDMR.strings.custom_source_export_failed, e.message ?: "")
             null
         }
@@ -166,7 +170,6 @@ class CustomSourcesViewModel(
         return try {
             customSourceManager.exportAllSources()
         } catch (e: Exception) {
-            val context = Injekt.get<Application>()
             _errorMessage.value = context.stringResource(TDMR.strings.custom_source_export_failed, e.message ?: "")
             null
         }

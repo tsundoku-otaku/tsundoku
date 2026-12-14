@@ -1,11 +1,16 @@
 package tachiyomi.domain.download.service
 
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
 import tachiyomi.core.common.preference.PreferenceStore
 
 /**
  * Preferences for novel download throttling and rate limiting.
  * These settings help avoid getting rate-limited by novel sources.
  */
+@Inject
+@SingleIn(AppScope::class)
 class NovelDownloadPreferences(
     private val preferenceStore: PreferenceStore,
 ) {

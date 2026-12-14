@@ -3,6 +3,7 @@ package tachiyomi.domain.library.model
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import kotlinx.serialization.json.JsonObject
 import mihon.core.common.extensions.EMPTY
+import kotlin.time.Instant
 
 /**
  * Lightweight library manga model for update checks.
@@ -15,9 +16,9 @@ data class LibraryMangaForUpdate(
     val url: String,
     val title: String,
     val status: Long,
-    val favorite: Boolean,
-    val lastUpdate: Long,
-    val nextUpdate: Long,
+    val favoriteAt: Instant?,
+    val lastUpdate: Instant?,
+    val nextUpdate: Instant?,
     val updateStrategy: UpdateStrategy,
     val totalChapters: Long,
     val readCount: Long,
@@ -34,14 +35,13 @@ data class LibraryMangaForUpdate(
         return tachiyomi.domain.manga.model.Manga(
             id = id,
             source = source,
-            favorite = favorite,
+            favoriteAt = favoriteAt,
             lastUpdate = lastUpdate,
             nextUpdate = nextUpdate,
             fetchInterval = 0,
-            dateAdded = 0,
             viewerFlags = 0,
             chapterFlags = 0,
-            coverLastModified = 0,
+            coverLastModified = null,
             url = url,
             title = title,
             artist = null,
@@ -52,9 +52,6 @@ data class LibraryMangaForUpdate(
             thumbnailUrl = null,
             updateStrategy = updateStrategy,
             initialized = false,
-            lastModifiedAt = 0,
-            favoriteModifiedAt = null,
-            version = 0,
             notes = "",
             alternativeTitles = emptyList(),
             memo = JsonObject.EMPTY,
@@ -70,9 +67,9 @@ data class LibraryMangaForUpdate(
             totalChapters = totalChapters,
             readCount = readCount,
             bookmarkCount = 0,
-            latestUpload = 0,
-            chapterFetchedAt = 0,
-            lastRead = 0,
+            latestUpload = null,
+            chapterFetchedAt = null,
+            lastRead = null,
         )
     }
 }

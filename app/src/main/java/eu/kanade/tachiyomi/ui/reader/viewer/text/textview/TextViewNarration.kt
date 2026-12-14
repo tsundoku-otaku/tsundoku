@@ -8,10 +8,11 @@ import eu.kanade.tachiyomi.ui.reader.narration.epubNarrationController
 import eu.kanade.tachiyomi.ui.reader.narration.toastNarrationFailure
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.core.archive.Par
 import org.jsoup.Jsoup
-import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.source.local.LocalNovelSource
 
 /** EPUB media overlay narration for the TextView reader, locating each par's fragment text in the rendered text. */
@@ -139,7 +140,7 @@ internal class TextViewNarration(
                 endSession()
                 return@launch
             }
-            val texts = withIOContext { fragmentTexts(html, info.overlay.pars) }
+            val texts = withContext(Dispatchers.IO) { fragmentTexts(html, info.overlay.pars) }
             if (token != playToken || !sessionActive) return@launch
             releaseController()
             switching = false

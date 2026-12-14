@@ -23,8 +23,6 @@ import org.junit.jupiter.api.Test
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.source.local.image.LocalNovelCoverManager
 import tachiyomi.source.local.io.LocalNovelSourceFileSystem
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.addSingleton
 import kotlin.coroutines.cancellation.CancellationException
 
 class LocalNovelEntryResolverTest {
@@ -32,16 +30,10 @@ class LocalNovelEntryResolverTest {
     private companion object {
         val baseFolder = mutableListOf<UniFile>()
         val context = mockk<Context>()
-
-        init {
-            Injekt.addSingleton<Context>(context)
-            Injekt.addSingleton(
-                mockk<LocalNovelSourceFileSystem> {
-                    every { getFilesInBaseDirectory() } answers { baseFolder.toList() }
-                },
-            )
-            Injekt.addSingleton(mockk<LocalNovelCoverManager> { every { find(any()) } returns null })
+        val fileSystem = mockk<LocalNovelSourceFileSystem> {
+            every { getFilesInBaseDirectory() } answers { baseFolder.toList() }
         }
+        val coverManager = mockk<LocalNovelCoverManager> { every { find(any()) } returns null }
     }
 
     private val deleteCalls = mutableListOf<UniFile>()
@@ -52,7 +44,7 @@ class LocalNovelEntryResolverTest {
         mockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
         return try {
             every { context.stringResource(any<StringResource>()) } returns ""
-            LocalNovelSource()
+            LocalNovelSource(context, fileSystem, coverManager)
         } finally {
             unmockkStatic("tachiyomi.core.common.i18n.LocalizeKt")
         }

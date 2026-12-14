@@ -20,7 +20,7 @@ fun relativeAssetPath(ref: String): String? {
     return decoded.ifBlank { null }
 }
 
-private fun decodeAssetPath(path: String): String =
+internal fun decodeAssetPath(path: String): String =
     runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrDefault(path)
 
 /** Maps a flat/relative asset reference to a [NOVEL_IMAGE_SCHEME] URI, or null if already absolute. */

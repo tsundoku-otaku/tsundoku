@@ -208,14 +208,38 @@ internal object NovelWebViewChapterMeta {
             val c = inner[i]
             if (c == '\\' && i + 1 < inner.length) {
                 when (inner[i + 1]) {
-                    '\\' -> { sb.append('\\'); i += 2 }
-                    'n' -> { sb.append('\n'); i += 2 }
-                    't' -> { sb.append('\t'); i += 2 }
-                    'r' -> { sb.append('\r'); i += 2 }
-                    '"' -> { sb.append('"'); i += 2 }
-                    '/' -> { sb.append('/'); i += 2 }
-                    'b' -> { sb.append('\b'); i += 2 }
-                    'f' -> { sb.append('\u000C'); i += 2 }
+                    '\\' -> {
+                        sb.append('\\')
+                        i += 2
+                    }
+                    'n' -> {
+                        sb.append('\n')
+                        i += 2
+                    }
+                    't' -> {
+                        sb.append('\t')
+                        i += 2
+                    }
+                    'r' -> {
+                        sb.append('\r')
+                        i += 2
+                    }
+                    '"' -> {
+                        sb.append('"')
+                        i += 2
+                    }
+                    '/' -> {
+                        sb.append('/')
+                        i += 2
+                    }
+                    'b' -> {
+                        sb.append('\b')
+                        i += 2
+                    }
+                    'f' -> {
+                        sb.append('\u000C')
+                        i += 2
+                    }
                     'u' -> {
                         val hex = inner.substring(i + 2, minOf(i + 6, inner.length))
                         val code = hex.takeIf { it.length == 4 }?.toIntOrNull(16)
@@ -227,7 +251,10 @@ internal object NovelWebViewChapterMeta {
                             i += 1
                         }
                     }
-                    else -> { sb.append(c); i += 1 }
+                    else -> {
+                        sb.append(c)
+                        i += 1
+                    }
                 }
             } else {
                 sb.append(c)
@@ -281,7 +308,7 @@ internal object NovelWebViewChapterMeta {
         val chapterModel = chapter?.chapter
         val chapterId = chapterModel?.id ?: -1L
         val chapterTitle = quoteForJson(chapterModel?.name.orEmpty())
-        val chapterNumber = chapterModel?.chapter_number ?: -1f
+        val chapterNumber = chapterModel?.chapterNumber ?: -1.0
         val chapterPath = quoteForJson(chapterModel?.url.orEmpty())
         val chapterUrl = quoteForJson(toAbsoluteChapterUrl(chapterModel?.url, novelUrl))
         return buildString {

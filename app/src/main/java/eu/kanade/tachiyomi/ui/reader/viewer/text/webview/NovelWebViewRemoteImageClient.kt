@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.text.webview
 
+import eu.kanade.tachiyomi.network.interceptor.rateLimitExempt
 import okhttp3.Cache
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -45,6 +46,35 @@ internal object NovelWebViewRemoteImageClient {
             .followSslRedirects(false)
             .addNetworkInterceptor(ForceImageCacheInterceptor)
             .build()
+
+    // Matched by class name: extensions bundle their own copies of the rate limit interceptors.
+    fun withoutRateLimit(base: OkHttpClient): OkHttpClient = base.newBuilder()
+        .apply {
+            interceptors().removeAll(::isRateLimiter)
+            networkInterceptors().removeAll(::isRateLimiter)
+        }
+        .build()
+        .rateLimitExempt()
+
+    private fun isRateLimiter(interceptor: Interceptor): Boolean =
+        interceptor.javaClass.name.contains("RateLimit", ignoreCase = true) &&
+            !interceptor.javaClass.name.contains("Exempt", ignoreCase = true)
+
+    // Transfer headers describe OkHttp's response, not the decoded body; WebView drops the image on a stale one.
+    private val DROPPED_RESPONSE_HEADERS = setOf(
+        "content-encoding",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "keep-alive",
+        "set-cookie",
+        "content-type",
+    )
+
+    fun forwardedHeaders(headers: okhttp3.Headers): Map<String, String> =
+        headers.names()
+            .filter { it.lowercase() !in DROPPED_RESPONSE_HEADERS }
+            .associateWith { headers.values(it).joinToString(", ") }
 
     class ProxiedImage(
         val mimeType: String,
@@ -120,6 +150,21 @@ internal object NovelWebViewRemoteImageClient {
     fun hasCredentials(request: Request): Boolean =
         request.headers.names().any { it.lowercase() !in PLAIN_REQUEST_HEADERS }
 
+    // For clients that follow redirects: OkHttp only drops Authorization on a new host, so a source's own
+    // headers (keys, cookies) are removed here before they reach another site.
+    object CrossSiteRedirectInterceptor : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val original = chain.call().request()
+            val request = chain.request()
+            if (isSourceHost(request.url.host, original.url.host)) return chain.proceed(request)
+            val builder = request.newBuilder()
+            original.headers.names()
+                .filter { it.lowercase() !in PLAIN_REQUEST_HEADERS && request.header(it) == original.header(it) }
+                .forEach(builder::removeHeader)
+            return chain.proceed(builder.build())
+        }
+    }
+
     // Image hosts often send no-cache or nothing at all; images rarely change, so keep them for a week.
     // Responses to requests carrying credentials are never stored, so a gated image can't be served
     // from disk after its credentials are cleared or to a request without them.
@@ -138,5 +183,14 @@ internal object NovelWebViewRemoteImageClient {
                 .removeHeader("Expires")
                 .build()
         }
+    }
+
+    /** Short reason for a failed image request, for the reader's error box. */
+    fun failureReason(e: Throwable): String = when (e) {
+        is java.net.UnknownHostException -> "Host not found"
+        is java.net.SocketTimeoutException -> "Timed out"
+        is java.net.ConnectException -> "Connection refused"
+        is javax.net.ssl.SSLException -> "Secure connection failed"
+        else -> e.message?.takeIf { it.startsWith("HTTP ") } ?: e.javaClass.simpleName
     }
 }

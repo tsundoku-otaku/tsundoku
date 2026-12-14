@@ -1,18 +1,20 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
+import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
-import tachiyomi.core.common.util.lang.withIOContext
 
 /**
  * Loader used to load pages for a local novel source.
@@ -34,7 +36,7 @@ class LocalNovelPageLoader(
             source is HttpSource && source.isNovelSource -> {
                 listOf(Page(0, chapter.chapter.url))
             }
-            else -> (source as? CatalogueSource)?.getPageList(chapter.chapter)
+            else -> (source as? CatalogueSource)?.getPageList(chapter.chapter.toSChapter())
                 ?: listOf(Page(0, chapter.chapter.url))
         }
 
@@ -50,16 +52,16 @@ class LocalNovelPageLoader(
         }
     }
     override suspend fun getPageDataStream(url: String): java.io.InputStream? {
-        val sChapter = chapter.chapter
+        val sChapter = chapter.chapter.toSChapter()
         return (source as? tachiyomi.source.local.LocalNovelSource)?.getChapterImage(sChapter, url)
     }
 
-    override suspend fun loadPage(page: ReaderPage) = withIOContext {
+    override suspend fun loadPage(page: ReaderPage) = withContext(Dispatchers.IO) {
         // Claim the page so concurrent callers share one fetch instead of each starting their own.
         var attempt: Int? = null
         while (attempt == null) {
             when (val status = page.status) {
-                Page.State.Ready -> return@withIOContext
+                Page.State.Ready -> return@withContext
                 Page.State.LoadPage -> {
                     // Another caller's fetch ended; only its cancellation (back to Queue) needs a new attempt.
                     // One that never ends is taken over instead of waited on forever.
@@ -69,13 +71,13 @@ class LocalNovelPageLoader(
                     if (next == null) {
                         attempt = page.takeOverLoad()
                     } else if (next != Page.State.Queue) {
-                        return@withIOContext
+                        return@withContext
                     }
                 }
                 else -> attempt = page.claimLoad(status)
             }
         }
-        val owned: Int = attempt ?: return@withIOContext
+        val owned: Int = attempt ?: return@withContext
         try {
             if (source.isNovelSource) {
                 val text = source.fetchPageText(Page(page.index, page.url, page.imageUrl))

@@ -47,7 +47,9 @@ class NarrationTimeline(val pars: List<Par>) {
     fun clipEndMs(segmentIndex: Int): Long? {
         val segment = segments[segmentIndex]
         if (pars[segment.lastPar].clipEndMs < 0) return null
-        return (segment.firstPar..segment.lastPar).maxOf { pars[it].clipEndMs }.takeIf { it >= clipStartMs(segmentIndex) }
+        return (segment.firstPar..segment.lastPar).maxOf {
+            pars[it].clipEndMs
+        }.takeIf { it >= clipStartMs(segmentIndex) }
     }
 
     /** Index of the par playing at [positionMs] from the clip start of [segmentIndex], clamped to its bounds. */

@@ -7,10 +7,8 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import tachiyomi.domain.category.repository.CategoryRepository
+import mihon.app.di.appGraph
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.manga.repository.MangaRepository
-import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -64,8 +62,9 @@ object LibraryExporter {
         options: ExportOptions,
         onProgress: (ExportProgress) -> Unit = {},
     ) {
-        val sourceManager = Injekt.get<SourceManager>()
-        val getCategories = Injekt.get<tachiyomi.domain.category.interactor.GetCategories>()
+        val appGraph = Injekt.get<Context>().appGraph
+        val sourceManager = appGraph.sourceManager
+        val getCategories = appGraph.getCategories
         val sourceById = mutableMapOf<Long, Source?>()
 
         val categoryIdToName: Map<Long, String> = if (options.includeCategory) {
@@ -80,7 +79,7 @@ object LibraryExporter {
 
         val mangaCategoryMap: Map<Long, List<Long>> = if (options.includeCategory) {
             try {
-                val categoryRepo = Injekt.get<CategoryRepository>()
+                val categoryRepo = appGraph.categoryRepository
                 categoryRepo.getAllMangaCategoryPairs()
                     .groupBy({ it.first }, { it.second })
             } catch (_: Exception) {
@@ -92,7 +91,7 @@ object LibraryExporter {
 
         val chapterCountMap: Map<Long, Long> = if (options.includeChapterCount) {
             try {
-                val mangaRepo = Injekt.get<MangaRepository>()
+                val mangaRepo = appGraph.mangaRepository
                 mangaRepo.getFavoriteIdAndTotalCount().toMap()
             } catch (_: Exception) {
                 emptyMap()
