@@ -297,6 +297,24 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     return true;
                 }
 
+                // Collapsed text of a run, the way TTS will see it.
+                function runTextOf(run) {
+                    var s = '';
+                    for (var i = 0; i < run.length; i++) s += ' ' + (run[i].textContent || '');
+                    return s.replace(/\s+/g, ' ').trim();
+                }
+
+                // True when the next non-whitespace sibling after children[i] is another br,
+                // i.e. this br starts a paragraph gap rather than a soft line break.
+                function nextIsBreak(children, i) {
+                    for (var k = i + 1; k < children.length; k++) {
+                        var n = children[k];
+                        if (n.nodeType === 3 && !(n.textContent || '').replace(/\u00A0/g, ' ').trim()) continue;
+                        return n.nodeType === 1 && n.tagName === 'BR';
+                    }
+                    return false;
+                }
+
                 function scan(root) {
                     var groups = [root].concat(Array.prototype.slice.call(root.querySelectorAll(
                         'div, span, font, center, section, article, aside, header, footer, main, ' +
@@ -312,11 +330,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                             var child = children[i];
                             if (child.nodeType === 1 && child.tagName === 'BR') {
                                 // The source br always stays in the DOM: removing it would reflow
-                                // the lines it separates. It also ends the current run, so the
-                                // next line becomes its own paragraph instead of merging across
-                                // the break.
-                                flush(current);
-                                current = [];
+                                // the lines it separates. A single br that continues the current
+                                // run's sentence is kept inside the run, so the wrapped paragraph
+                                // spans the break and TTS does not pause mid-sentence; a br that
+                                // starts a gap (another br follows, the run ends a sentence, or
+                                // the run is empty) ends the paragraph here and stays where it is.
+                                var runText = runTextOf(current);
+                                var joinsBreak = current.length > 0 && !nextIsBreak(children, i) &&
+                                    runText.length > 0 && !endsSentence(runText) && runText.length < MERGE_LIMIT;
+                                if (joinsBreak) {
+                                    current.push(child);
+                                } else {
+                                    flush(current);
+                                    current = [];
+                                }
                                 continue;
                             }
                             if (runMember(child)) {
@@ -4626,6 +4653,9 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 }
             } else {
                 logcat(LogPriority.WARN) { "TTS (WebView): No text to speak" }
+                // Autoplay was set above but nothing was queued: publish the stopped state
+                // instead of leaving the UI waiting on a session that can never start.
+                stopTts()
             }
         }
     }
@@ -5044,11 +5074,10 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 dispatchTtsState()
             } else {
                 logcat(LogPriority.WARN) { "TTS (WebView): No text available for viewport start" }
-                if (ttsController.isSpeaking() || ttsController.isPaused()) {
-                    // A replacement extraction with no spoken text (e.g. the document changed
-                    // underneath a restart) must not leave old audio running on stale chunks.
-                    stopTts()
-                }
+                // A start/restart whose extraction came back empty must leave the session
+                // stopped - no old audio running on stale chunks, and no "starting" state
+                // stuck on autoplay with nothing queued.
+                stopTts()
             }
         }
     }
