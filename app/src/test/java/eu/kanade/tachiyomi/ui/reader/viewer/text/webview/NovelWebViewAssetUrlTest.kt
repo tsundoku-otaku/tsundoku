@@ -79,4 +79,14 @@ class NovelWebViewAssetUrlTest {
         assertEquals("images/a b+c.png", NovelWebViewImageCache.parseLocalUrl("${base}images/a%20b+c.png?v=1#x"))
         assertEquals(null, NovelWebViewImageCache.parseLocalUrl(base))
     }
+
+    @Test
+    fun `escaped quotes and srcset commas end a path`() {
+        val html = """<p style="background:url(&quot;tsundoku-novel-image://a.png&quot;)"></p>""" +
+            """<img srcset="tsundoku-novel-image://b.png, tsundoku-novel-image://c.png 2x">"""
+        val web = NovelWebViewImageCache.toWebUrls(html, 3)
+        val prefix = "${NovelWebViewImageCache.ASSET_URL_PREFIX}c3/"
+        assertEquals(html.replace("tsundoku-novel-image://", prefix), web)
+        assertEquals(html, NovelWebViewImageCache.fromWebUrls(web))
+    }
 }

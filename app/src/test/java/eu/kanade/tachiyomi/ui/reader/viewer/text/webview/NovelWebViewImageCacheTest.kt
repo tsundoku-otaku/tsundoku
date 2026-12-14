@@ -213,4 +213,11 @@ class NovelWebViewImageCacheTest {
         assertNotNull(response, "Prefetched image must be served from cache")
         assert(loadCount == 0) { "Counting loader must not be called when cache is warm" }
     }
+
+    @Test
+    fun `paths can't leave the chapter's files`(@TempDir tempDir: Path) {
+        val cache = makeCache(tempDir.toFile())
+        val loader = fakeLoader("../../secret.png" to byteArrayOf(1))
+        assertNull(cache.intercept("${NovelWebViewImageCache.ASSET_URL_PREFIX}x/..%2F..%2Fsecret.png", 1L, loader))
+    }
 }

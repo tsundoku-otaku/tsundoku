@@ -1,5 +1,7 @@
 package mihon.core.archive
 
+import org.jsoup.parser.Parser
+
 /** Shared HTML resource-URL discovery and rewriting for the embedder and local-novel resolver. */
 object HtmlAssetRewriter {
 
@@ -8,7 +10,7 @@ object HtmlAssetRewriter {
         RegexOption.IGNORE_CASE,
     )
     private val URL_ATTR_REGEX = Regex(
-        "(?<![\\w:-])(data-srcset|data-src|src|href|poster|data|srcset|xlink:href)(\\s*=\\s*)(?:([\"'])(.*?)\\3|([^\\s\"'>]+))",
+        "(?<![\\w:-])(data-srcset|data-src|data-lazy-src|data-original|data-lazy|src|href|poster|data|srcset|xlink:href)(\\s*=\\s*)(?:([\"'])(.*?)\\3|([^\\s\"'>]+))",
         RegexOption.IGNORE_CASE,
     )
     private val CSS_URL_REGEX = Regex(
@@ -19,10 +21,6 @@ object HtmlAssetRewriter {
         "(<style\\b[^>]*>)(.*?)(</style>)",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
-    private val STYLE_ATTR_REGEX = Regex(
-        "(style\\s*=\\s*)([\"'])(.*?)\\2",
-        RegexOption.IGNORE_CASE,
-    )
 
     private val IMAGE_TAG_REGEX = Regex(
         "<img\\b(?:\"[^\"]*\"|'[^']*'|[^>])*>",
@@ -32,17 +30,19 @@ object HtmlAssetRewriter {
         "(?<![\\w:-])(src|srcset)(\\s*=\\s*)(?:([\"'])(.*?)\\3|([^\\s\"'>]+))",
         RegexOption.IGNORE_CASE,
     )
-    private val DATA_SRC_ATTR_REGEX = Regex(
-        "(?<![\\w:-])data-src(\\s*=\\s*)(?:([\"'])(.*?)\\2|([^\\s\"'>]+))",
+    private val LAZY_ATTR_REGEX = Regex(
+        "(?<![\\w:-])(data-srcset|${LAZY_SRC_ATTRIBUTES.joinToString("|")})(\\s*=\\s*)" +
+            "(?:([\"'])(.*?)\\3|([^\\s\"'>]+))",
         RegexOption.IGNORE_CASE,
     )
 
     private val BG_PROPERTY_REGEX = Regex("background(?:-image)?\\s*:", RegexOption.IGNORE_CASE)
     private val OPEN_TAG_REGEX = Regex("<[a-z](?:\"[^\"]*\"|'[^']*'|[^>\"']++)*+>", RegexOption.IGNORE_CASE)
 
-    // Every attribute with its value, so a "style=" inside another attribute's value isn't taken for one.
+    // Every attribute, with its value if any, so a "style=" inside another attribute's value isn't taken
+    // for one. Possessive, so a long name without a value is read once.
     private val TAG_ATTR_REGEX = Regex(
-        "([^\\s\"'<>/=]+)(\\s*=\\s*)(?:([\"'])(.*?)\\3|([^\\s\"'>]+))",
+        "([^\\s\"'<>/=]++)(?:(\\s*+=\\s*+)(?:([\"'])(.*?)\\3|([^\\s\"'>]+)))?",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
 
@@ -61,8 +61,19 @@ object HtmlAssetRewriter {
         return if (groupValues[quoteGroup].isNotEmpty()) groupValues[quotedGroup] else groupValues[bareGroup]
     }
 
-    private fun lazyLoadSrc(tag: String): String? =
-        DATA_SRC_ATTR_REGEX.find(tag)?.attrValue(quoteGroup = 2)?.takeIf { it.isNotBlank() }
+    // The image a lazy loader would show. data-src always wins; the others only stand in for a placeholder.
+    private fun lazyLoadSrc(tag: String): String? {
+        val attrs = LAZY_ATTR_REGEX.findAll(tag)
+            .associate { it.groupValues[1].lowercase() to it.attrValue(quoteGroup = 3) }
+        if (attrs.isEmpty()) return null
+        attrs["data-src"]?.takeIf { it.isNotBlank() && !it.startsWith("data:", ignoreCase = true) }?.let { return it }
+        val src = IMAGE_ATTR_REGEX.findAll(tag)
+            .firstOrNull { it.groupValues[1].equals("src", ignoreCase = true) }?.attrValue(quoteGroup = 3)
+        if (!isPlaceholderSrc(src.orEmpty())) return null
+        return lazyImageSource(attrs::get)
+            ?: srcsetCandidates(attrs["data-srcset"].orEmpty())
+                .maxByOrNull { (_, size) -> size?.dropLast(1)?.toDoubleOrNull() ?: 0.0 }?.first
+    }
 
     fun rewriteHtml(content: String, toScheme: (String) -> String?): String {
         val withTags = RESOURCE_TAG_REGEX.replace(content) { tagMatch ->
@@ -82,11 +93,7 @@ object HtmlAssetRewriter {
         val withStyleBlocks = STYLE_BLOCK_REGEX.replace(withTags) { m ->
             "${m.groupValues[1]}${rewriteCssUrls(m.groupValues[2], toScheme)}${m.groupValues[3]}"
         }
-        return STYLE_ATTR_REGEX.replace(withStyleBlocks) { m ->
-            val eqAndQuote = m.groupValues[1]
-            val quote = m.groupValues[2]
-            "$eqAndQuote$quote${rewriteCssUrls(m.groupValues[3], toScheme)}$quote"
-        }
+        return mapStyleAttributes(withStyleBlocks) { rewriteCssUrls(it, toScheme) }
     }
 
     fun rewriteCssUrls(css: String, toScheme: (String) -> String?): String {
@@ -98,13 +105,8 @@ object HtmlAssetRewriter {
     }
 
     fun rewriteSrcset(srcset: String, toScheme: (String) -> String?): String {
-        return srcset.split(',').joinToString(", ") { candidate ->
-            val trimmed = candidate.trim()
-            if (trimmed.isEmpty()) return@joinToString candidate
-            val spaceIdx = trimmed.indexOf(' ')
-            val url = if (spaceIdx >= 0) trimmed.substring(0, spaceIdx) else trimmed
-            val descriptor = if (spaceIdx >= 0) trimmed.substring(spaceIdx) else ""
-            "${toScheme(url) ?: url}$descriptor"
+        return srcsetCandidates(srcset).joinToString(", ") { (url, descriptor) ->
+            listOfNotNull(toScheme(url) ?: url, descriptor).joinToString(" ")
         }
     }
 
@@ -119,13 +121,7 @@ object HtmlAssetRewriter {
                 val name = attr.groupValues[1]
                 val value = attr.attrValue(quoteGroup = 3)
                 if (name.equals("srcset", ignoreCase = true)) {
-                    value.split(',').forEach { candidate ->
-                        val trimmed = candidate.trim()
-                        if (trimmed.isNotEmpty()) {
-                            val spaceIdx = trimmed.indexOf(' ')
-                            addIfFetchable(if (spaceIdx >= 0) trimmed.substring(0, spaceIdx) else trimmed)
-                        }
-                    }
+                    srcsetCandidates(value).forEach { addIfFetchable(it.first) }
                 } else if (lazySrc == null) {
                     addIfFetchable(value)
                 }
@@ -167,14 +163,14 @@ object HtmlAssetRewriter {
 
         fun rewriteAttrs(tag: String): String {
             val lazySrc = lazyLoadSrc(tag)
-            // A lazy loader copies data-src into src later, so it must point at the saved copy too.
+            // A lazy loader copies its attribute into src later, so it must point at the saved copy too.
             val withLazy = if (lazySrc == null) {
                 tag
             } else {
-                DATA_SRC_ATTR_REGEX.replace(tag) { attr ->
-                    val eq = attr.groupValues[1]
-                    val quote = attr.groupValues[2]
-                    "data-src$eq$quote${toScheme(lazySrc) ?: lazySrc}$quote"
+                LAZY_ATTR_REGEX.replace(tag) { attr ->
+                    val (name, eq, quote) = attr.destructured
+                    val mapped = toScheme(attr.attrValue(quoteGroup = 3))
+                    if (mapped == null) attr.value else "$name$eq$quote$mapped$quote"
                 }
             }
             return IMAGE_ATTR_REGEX.replace(withLazy) { attr ->
@@ -206,14 +202,26 @@ object HtmlAssetRewriter {
         val withStyleBlocks = STYLE_BLOCK_REGEX.replace(html) { m ->
             "${m.groupValues[1]}${mapCssBackgroundUrls(m.groupValues[2], map)}${m.groupValues[3]}"
         }
-        return OPEN_TAG_REGEX.replace(withStyleBlocks) { tag ->
+        return mapStyleAttributes(withStyleBlocks) { mapCssBackgroundUrls(it, map) }
+    }
+
+    // The css is unescaped for [map], since serializers write a quote in url("a.png") as &quot;.
+    private fun mapStyleAttributes(html: String, map: (String) -> String): String =
+        OPEN_TAG_REGEX.replace(html) { tag ->
+            if (!tag.value.contains("url(", ignoreCase = true)) return@replace tag.value
             TAG_ATTR_REGEX.replace(tag.value) { m ->
                 val (name, eq, quote) = m.destructured
                 if (!name.equals("style", ignoreCase = true)) return@replace m.value
-                "$name$eq$quote${mapCssBackgroundUrls(m.attrValue(quoteGroup = 3), map)}$quote"
+                val css = Parser.unescapeEntities(m.attrValue(quoteGroup = 3), true)
+                val mapped = map(css)
+                if (mapped == css) return@replace m.value
+                var value = mapped.replace("&", "&amp;")
+                if (quote != "'") value = value.replace("\"", "&quot;")
+                if (quote != "\"") value = value.replace("'", "&#39;")
+                val newQuote = if (quote.isEmpty() && value.any { it.isWhitespace() }) "\"" else quote
+                "$name$eq$newQuote$value$newQuote"
             }
         }
-    }
 
     // Every url() in background-image and the background shorthand, reading each declaration once.
     private fun mapCssBackgroundUrls(css: String, map: (String) -> String?): String {

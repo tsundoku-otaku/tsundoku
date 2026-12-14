@@ -96,4 +96,12 @@ class HtmlUtilsImagesTest {
         val html = """<base href="https://cdn.com/a/"><svg><image xlink:href="p.jpg"/></svg>"""
         assertTrue(render(html, RenderTarget.TEXT_VIEW).contains("""<img src="https://cdn.com/a/p.jpg">"""))
     }
+
+    @Test
+    fun `a downloaded image isn't replaced by its web sizes`() {
+        val saved = img("""<img src="tsundoku-novel-image://image_0.jpg" data-srcset="https://x.com/a.jpg 800w">""")
+        assertFalse(HtmlUtils.promoteLazySource(saved))
+        val local = img("""<img src="tsundoku-novel-image://a.jpg" data-srcset="tsundoku-novel-image://b.jpg 2x">""")
+        assertTrue(HtmlUtils.promoteLazySource(local))
+    }
 }

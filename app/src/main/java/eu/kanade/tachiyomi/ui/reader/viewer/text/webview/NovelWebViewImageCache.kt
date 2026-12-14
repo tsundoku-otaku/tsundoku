@@ -97,6 +97,8 @@ internal class NovelWebViewImageCache(
     }
 
     private fun serve(chapterId: Long?, imagePath: String, fallbackLoader: PageLoader?): WebResourceResponse? {
+        // Chapter scripts can ask for any path; keep them inside the chapter's own files.
+        if (imagePath.split('/', '\\').any { it == ".." }) return null
         val loader = chapterId?.let { chapterLoaderMap[it] } ?: fallbackLoader
         val cacheKey = buildCacheKey(chapterId, imagePath)
         // Opened under the lock publish and clear retire files under, so the hit can't be deleted in between;
@@ -323,7 +325,9 @@ internal class NovelWebViewImageCache(
         const val ASSET_HOST = "img.${NovelWebViewHosts.DOMAIN}"
         const val ASSET_URL_PREFIX = "https://$ASSET_HOST/"
         private const val NO_CHAPTER = "x"
-        private val SCHEME_REF = Regex("${Regex.escape(NOVEL_IMAGE_SCHEME)}(?:(\\d+)/)?([^\"'<>\\s)]+)")
+
+        // "&" and "," are always encoded in a path, so they end it: "a.png&quot;)" or the next srcset entry.
+        private val SCHEME_REF = Regex("${Regex.escape(NOVEL_IMAGE_SCHEME)}(?:(\\d+)/)?([^\"'<>\\s)&,]+)")
 
         /** Rewrites tsundoku-novel-image:// references to [ASSET_URL_PREFIX] urls tagged with [chapterId]. */
         fun toWebUrls(html: String, chapterId: Long?): String {
@@ -345,7 +349,7 @@ internal class NovelWebViewImageCache(
             return "$ASSET_URL_PREFIX${chapterId?.takeIf { it >= 0 }?.let { "c$it" } ?: NO_CHAPTER}/$segments"
         }
 
-        private val ASSET_REF = Regex("${Regex.escape(ASSET_URL_PREFIX)}(?:c\\d+|$NO_CHAPTER)/[^\"'<>\\s)\\\\]+")
+        private val ASSET_REF = Regex("${Regex.escape(ASSET_URL_PREFIX)}(?:c\\d+|$NO_CHAPTER)/[^\"'<>\\s)&,\\\\]+")
 
         /** Reverses [toWebUrls], for chapter HTML saved back from the page (content editing). */
         fun fromWebUrls(html: String): String {
@@ -382,6 +386,6 @@ internal class NovelWebViewImageCache(
         private const val STALE_FILE_AGE_MS = 60 * 60 * 1000L
         private const val FILE_PREFIX = "novel-image-"
         const val URL_SCHEME_NOVEL_IMAGE = NOVEL_IMAGE_SCHEME
-        private val IMAGE_URL_PATTERN = Regex("${Regex.escape(URL_SCHEME_NOVEL_IMAGE)}([^\"'<>\\s]+)")
+        private val IMAGE_URL_PATTERN = Regex("${Regex.escape(URL_SCHEME_NOVEL_IMAGE)}([^\"'<>\\s)&,]+)")
     }
 }

@@ -56,9 +56,9 @@ class HtmlAssetRewriterTest {
     }
 
     @Test
-    fun `blank srcset candidates from stray commas are preserved as-is`() {
+    fun `blank srcset candidates from stray commas are dropped`() {
         val out = HtmlAssetRewriter.rewriteHtml("""<img srcset="a.jpg 1x, , b.jpg 2x">""", ::toLocal)
-        assertEquals("""<img srcset="local://a.jpg 1x,  , local://b.jpg 2x">""", out)
+        assertEquals("""<img srcset="local://a.jpg 1x, local://b.jpg 2x">""", out)
     }
 
     @Test
@@ -246,5 +246,45 @@ class HtmlAssetRewriterTest {
         val html = """<div title="style=background:url(fake.png)" data-style="background:url(b.png)"></div>"""
         assertTrue(HtmlAssetRewriter.extractImageUrls(html).isEmpty())
         assertEquals(html, HtmlAssetRewriter.rewriteImageUrls(html) { "local" })
+    }
+
+    @Test
+    fun `lazy attributes are used like the reader uses them`() {
+        fun urls(html: String) = HtmlAssetRewriter.extractImageUrls(html)
+        assertEquals(setOf("real.jpg"), urls("""<img src="loading.gif" data-lazy-src="real.jpg">"""))
+        assertEquals(setOf("a.jpg"), urls("""<img src="a.jpg" data-lazy="true">"""))
+        assertEquals(setOf("a.jpg"), urls("""<img src="a.jpg" data-original="b.jpg">"""))
+        assertEquals(setOf("b.jpg"), urls("""<img src="blank.gif" data-srcset="a.jpg 300w, b.jpg 800w">"""))
+        assertEquals(
+            """<img src="local" data-lazy-src="local">""",
+            HtmlAssetRewriter.rewriteImageUrls("""<img src="loading.gif" data-lazy-src="real.jpg">""") { "local" },
+        )
+    }
+
+    @Test
+    fun `srcset urls may contain commas`() {
+        val html = """<img srcset="https://x.com/w_1,c_2/a.png 1x, https://x.com/w_3,c_4/a.png 2x">"""
+        assertEquals(
+            setOf("https://x.com/w_1,c_2/a.png", "https://x.com/w_3,c_4/a.png"),
+            HtmlAssetRewriter.extractImageUrls(html),
+        )
+    }
+
+    @Test
+    fun `escaped quotes are not part of a background url`() {
+        val html = """<div style="background:url(&quot;https://x.com/a.png?b=1&amp;c=2&quot;)"></div>"""
+        assertEquals(setOf("https://x.com/a.png?b=1&c=2"), HtmlAssetRewriter.extractImageUrls(html))
+        val expected = """<div style="background:url(&quot;local&quot;)"></div>"""
+        assertEquals(expected, HtmlAssetRewriter.rewriteImageUrls(html) { "local" })
+        assertEquals(expected, HtmlAssetRewriter.rewriteHtml(html) { "local" })
+        assertEquals(html, HtmlAssetRewriter.rewriteImageUrls(html) { null })
+    }
+
+    @Test
+    fun `a long attribute without a value is read once`() {
+        val html = "<div ${"a".repeat(200_000)} style=\"background:url(a.png)\">"
+        assertTimeoutPreemptively(Duration.ofSeconds(5)) {
+            assertEquals(setOf("a.png"), HtmlAssetRewriter.extractImageUrls(html))
+        }
     }
 }

@@ -169,7 +169,6 @@ internal object NovelWebViewDocumentBuilder {
                         box-sizing: border-box;
                     }
                     html.$PAGED_BODY_CLASS img {
-                        width: auto;
                         object-fit: contain;
                     }
                     html.$PAGED_BODY_CLASS img,

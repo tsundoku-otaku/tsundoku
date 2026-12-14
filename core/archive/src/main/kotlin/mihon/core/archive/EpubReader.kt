@@ -582,7 +582,7 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
             if (useReaderImageScheme) {
                 fun rewriteCss(css: String) = HtmlAssetRewriter.rewriteCssUrls(css) { ref ->
                     ref.trim().takeIf(::isResolvableAssetRef)?.let {
-                        val path = it.substringBefore("?").substringBefore("#").urlDecoded()
+                        val path = decodeAssetPath(it.substringBefore("?").substringBefore("#"))
                         novelImageUrl(resolveZipPath(imageBasePath, path))
                     }
                 }

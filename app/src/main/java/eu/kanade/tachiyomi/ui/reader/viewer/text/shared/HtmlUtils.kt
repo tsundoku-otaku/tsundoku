@@ -8,6 +8,12 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewChapterMeta.CHAPTER_TAG_NAME
 import logcat.LogPriority
 import logcat.logcat
+import mihon.core.archive.HtmlAssetRewriter
+import mihon.core.archive.LAZY_SRC_ATTRIBUTES
+import mihon.core.archive.NOVEL_IMAGE_SCHEME
+import mihon.core.archive.isPlaceholderSrc
+import mihon.core.archive.lazyImageSource
+import mihon.core.archive.srcsetCandidates
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.html.HtmlGenerator
@@ -390,7 +396,7 @@ object HtmlUtils {
 
     /** Saved image src to its web address, from the downloader's [HtmlAssetRewriter.ORIGINAL_SRC_ATTR]. */
     fun savedImageOriginals(html: String): Map<String, String> {
-        val attr = mihon.core.archive.HtmlAssetRewriter.ORIGINAL_SRC_ATTR
+        val attr = HtmlAssetRewriter.ORIGINAL_SRC_ATTR
         if (!html.contains(attr)) return emptyMap()
         return Jsoup.parseBodyFragment(html).select("img[$attr]")
             .flatMap { img ->
@@ -452,76 +458,27 @@ object HtmlUtils {
         return resolved
     }
 
-    // The src a lazy loader leaves until it swaps the real one in: missing, a data: placeholder or a spinner.
-    private fun isPlaceholderSrc(src: String): Boolean {
-        val value = src.trim()
-        return value.isEmpty() || value.startsWith("data:", ignoreCase = true) ||
-            LAZY_PLACEHOLDER_NAME.containsMatchIn(value.substringAfterLast('/'))
-    }
-
     internal fun promoteLazySource(img: Element): Boolean {
-        val lazy = LAZY_SRC_ATTRIBUTES.firstNotNullOfOrNull { key -> img.attr(key).trim().takeIf { it.isNotEmpty() } }
+        val lazy = lazyImageSource(img::attr)
         val lazySet = img.attr("data-srcset").trim()
         var changed = false
-        if (lazy != null && !lazy.startsWith("data:", ignoreCase = true) && lazy != img.attr("src") &&
-            isPlaceholderSrc(img.attr("src"))
-        ) {
+        if (lazy != null && lazy != img.attr("src") && isPlaceholderSrc(img.attr("src"))) {
             img.attr("src", lazy)
             changed = true
         }
-        if (lazySet.isNotEmpty() && img.attr("srcset").isBlank()) {
+        // A download saves one size in src; the web sizes would win over it and fail offline.
+        val onlySrcSaved = NOVEL_IMAGE_SCHEME !in lazySet &&
+            (img.attr("src").startsWith(NOVEL_IMAGE_SCHEME) || img.hasAttr(HtmlAssetRewriter.ORIGINAL_SRC_ATTR))
+        if (lazySet.isNotEmpty() && !onlySrcSaved && img.attr("srcset").isBlank()) {
             img.attr("srcset", lazySet)
             changed = true
         }
         return changed
     }
 
-    private val LAZY_SRC_ATTRIBUTES = listOf("data-src", "data-lazy-src", "data-original", "data-lazy")
-    private val LAZY_PLACEHOLDER_NAME =
-        Regex("(?i)(blank|placeholder|lazy|loading|spacer|pixel|1x1)[^/]*\\.(gif|png|svg|jpe?g|webp)")
-
     // Lazy loaders copy data-src/data-srcset into place later, after <base> is gone.
     private val BASE_RESOLVED_ATTRIBUTES = listOf("src", "href", "xlink:href", "poster") + LAZY_SRC_ATTRIBUTES
     private val SRCSET_ATTRIBUTES = listOf("srcset", "data-srcset")
-
-    // The HTML srcset rules: a url runs to whitespace and gives up trailing commas, and its descriptors
-    // run to the next comma outside parentheses, so "a.jpg 1x,b.jpg 2x" is two candidates while a comma
-    // inside a url stays part of it.
-    internal fun srcsetCandidates(value: String): List<Pair<String, String?>> {
-        val candidates = mutableListOf<Pair<String, String?>>()
-        var i = 0
-        while (i < value.length) {
-            while (i < value.length && (value[i].isHtmlSpace() || value[i] == ',')) i++
-            if (i >= value.length) break
-            val urlStart = i
-            while (i < value.length && !value[i].isHtmlSpace()) i++
-            var url = value.substring(urlStart, i)
-            if (url.endsWith(',')) {
-                url = url.trimEnd(',')
-                if (url.isNotEmpty()) candidates += url to null
-                continue
-            }
-            val descriptorStart = i
-            var depth = 0
-            while (i < value.length) {
-                val c = value[i]
-                if (c == '(') {
-                    depth++
-                } else if (c == ')' && depth > 0) {
-                    depth--
-                } else if (c == ',' && depth == 0) {
-                    break
-                }
-                i++
-            }
-            val descriptor = value.substring(descriptorStart, i).trim { it.isHtmlSpace() }.ifEmpty { null }
-            candidates += url to descriptor
-        }
-        return candidates
-    }
-
-    // HTML splits srcset on ASCII whitespace only; a no-break space stays part of the url.
-    private fun Char.isHtmlSpace() = this == ' ' || this == '\t' || this == '\n' || this == '\u000C' || this == '\r'
 
     private val BASE_RESOLVED_SELECTOR = (BASE_RESOLVED_ATTRIBUTES + SRCSET_ATTRIBUTES).joinToString { "[$it]" }
     private val SCHEME_PREFIX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
