@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.jsplugin.library
 
 import android.content.Context
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import eu.kanade.tachiyomi.util.system.WebViewUtil
@@ -68,7 +70,7 @@ internal class JsWebViewFetcher(
                             if (userAgent.isNotBlank()) setUserAgent(userAgent)
                         }
                         try {
-                            load(webView, target.toString(), selector, settleMs)
+                            load(webView, target, selector, settleMs)
                         } finally {
                             webView.stopLoading()
                             webView.destroy()
@@ -81,32 +83,56 @@ internal class JsWebViewFetcher(
         }
     }
 
-    private suspend fun load(webView: WebView, url: String, selector: String?, settleMs: Long): Result {
+    private suspend fun load(webView: WebView, target: HttpUrl, selector: String?, settleMs: Long): Result {
         val finished = CompletableDeferred<Unit>()
+        var httpStatus = 0
+        var blockedUrl: String? = null
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame || sameOrigin(request.url.toString().toHttpUrlOrNull(), target)) {
+                    return false
+                }
+                blockedUrl = request.url.toString()
+                finished.complete(Unit)
+                return true
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: WebResourceResponse,
+            ) {
+                if (request.isForMainFrame) httpStatus = errorResponse.statusCode
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
                 finished.complete(Unit)
             }
         }
-        webView.loadUrl(url)
+        webView.loadUrl(target.toString())
 
         if (selector == null) {
             finished.await()
         } else {
-            val check = "!!document.querySelector(${Json.encodeToString(selector)})"
-            while (webView.evaluate(check) != "true") {
+            val check = "location.href !== 'about:blank' && !!document.querySelector(${Json.encodeToString(selector)})"
+            while (blockedUrl == null && webView.evaluate(check) != "true") {
                 delay(POLL_INTERVAL_MS)
             }
         }
+        blockedUrl?.let { return Result(url = it, error = "redirected off the plugin's site") }
         if (settleMs > 0) delay(settleMs)
 
-        val html = webView.evaluate("document.documentElement ? document.documentElement.outerHTML : ''")
-        return Result(
-            ok = true,
-            url = webView.url ?: url,
-            html = decodeJsString(html),
-            title = webView.title.orEmpty(),
+        val finalUrl = webView.url ?: target.toString()
+        if (!sameOrigin(finalUrl.toHttpUrlOrNull(), target)) {
+            return Result(url = finalUrl, error = "redirected off the plugin's site")
+        }
+        val html = decodeJsString(
+            webView.evaluate("document.documentElement ? document.documentElement.outerHTML : ''"),
         )
+        if (httpStatus >= 400 && httpStatus !in SITE_CHECK_STATUSES) {
+            return Result(url = finalUrl, error = "HTTP $httpStatus")
+        }
+        return Result(ok = httpStatus < 400, url = finalUrl, html = html, title = webView.title.orEmpty())
     }
 
     private suspend fun WebView.evaluate(script: String): String = suspendCancellableCoroutine { cont ->
@@ -118,10 +144,11 @@ internal class JsWebViewFetcher(
 
     private fun validateSameOrigin(url: String, siteUrl: String?): HttpUrl? {
         val target = url.toHttpUrlOrNull() ?: return null
-        val site = siteUrl?.toHttpUrlOrNull() ?: return null
-        val sameOrigin = target.scheme == site.scheme && target.host == site.host && target.port == site.port
-        return target.takeIf { sameOrigin }
+        return target.takeIf { sameOrigin(it, siteUrl?.toHttpUrlOrNull()) }
     }
+
+    private fun sameOrigin(a: HttpUrl?, b: HttpUrl?): Boolean =
+        a != null && b != null && a.scheme == b.scheme && a.host == b.host && a.port == b.port
 
     companion object {
         private const val DEFAULT_TIMEOUT_MS = 15_000L
@@ -129,6 +156,9 @@ internal class JsWebViewFetcher(
         private const val MAX_TIMEOUT_MS = 60_000L
         private const val DEFAULT_SETTLE_MS = 300L
         private const val POLL_INTERVAL_MS = 250L
+
+        // A site check page comes back with one of these, the plugin gets the page to detect it.
+        private val SITE_CHECK_STATUSES = setOf(403, 429, 503)
 
         private val mutex = Mutex()
 

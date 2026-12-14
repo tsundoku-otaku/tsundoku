@@ -19,11 +19,15 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.lang.normalizeHtmlDescription
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -88,6 +92,7 @@ class JsSource(
 
     // inferHasNextPage probe result, reused when the user pages forward.
     private val browseProbeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private val settingsRevision = java.util.concurrent.atomic.AtomicInteger()
 
     // Raw JSON of plugin.filters / plugin.pluginSettings. Static per plugin version; caching it
     // limits the runBlocking JS execution in getFilterList/setupPreferenceScreen to the first call.
@@ -98,6 +103,8 @@ class JsSource(
     companion object {
         private const val INSTANCE_TIMEOUT_MS = 60_000L // 1 minute timeout
         private const val MAX_CALL_WITH_WEBVIEW_MS = 120_000L
+        private const val METADATA_READ_TIMEOUT_MS = 5_000L
+        private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private const val BROWSE_PROBE_TTL_MS = 60_000L
 
         // Sentinel handed to plugin.resolveUrl to discover its base/prefix join shape.
@@ -238,12 +245,12 @@ class JsSource(
             if (filtersJsonCache == null) {
                 filtersJsonCache = runCatching {
                     newInstance.execute("JSON.stringify(plugin.filters || {})") as? String
-                }.getOrNull() ?: "{}"
+                }.getOrNull()
             }
             if (pluginSettingsJsonCache == null) {
                 pluginSettingsJsonCache = runCatching {
                     newInstance.execute("JSON.stringify(plugin.pluginSettings || {})") as? String
-                }.getOrNull() ?: "{}"
+                }.getOrNull()
             }
 
             synchronized(instanceLock) {
@@ -496,7 +503,7 @@ class JsSource(
                     is JsTriStateGroup -> filter.includedValues().isNotEmpty() || filter.excludedValues().isNotEmpty()
                     is JsSwitchFilter -> filter.state
                     is JsTextFilter -> filter.state.isNotBlank()
-                    is JsMultiTextFilter -> filter.values().isNotEmpty()
+                    is JsMultiTextFilter -> filter.isEdited()
                     is Filter.CheckBox -> filter.state
                     is Filter.Text -> filter.state.isNotBlank()
                     else -> false
@@ -734,8 +741,8 @@ class JsSource(
             // Synchronous interface, so the first call must runBlocking into JS. Cache the raw
             // JSON but re-parse per call; Filter instances are stateful.
             val result = filtersJsonCache
-                ?: runBlocking { executePluginMethod("plugin.filters || {}") }
-                    .also { filtersJsonCache = it }
+                ?: readMetadataBlocking("plugin.filters || {}") { filtersJsonCache = it }
+                ?: return FilterList()
             parseFiltersFromJson(result)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error getting filters for ${plugin.name}" }
@@ -743,12 +750,19 @@ class JsSource(
         }
     }
 
+    // Bounded so the main thread is never stuck behind a plugin call that needs it. A late result
+    // still fills the cache for the next call.
+    private fun readMetadataBlocking(call: String, store: (String) -> Unit): String? = runBlocking {
+        val read = metadataScope.async { executePluginMethod(call).also(store) }
+        withTimeoutOrNull(METADATA_READ_TIMEOUT_MS) { read.await() }
+    }
+
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         // Read plugin's pluginSettings and create preferences backed by persistent storage
         try {
             val result = pluginSettingsJsonCache
-                ?: runBlocking { executePluginMethod("JSON.stringify(plugin.pluginSettings || {})") }
-                    .also { pluginSettingsJsonCache = it }
+                ?: readMetadataBlocking("JSON.stringify(plugin.pluginSettings || {})") { pluginSettingsJsonCache = it }
+                ?: return
             val settingsJson = decodeJsonStringIfQuoted(result)
             if (settingsJson.isBlank() || settingsJson == "{}" || settingsJson == "null") return
 
@@ -757,7 +771,7 @@ class JsSource(
                 "jsplugin_storage_$pluginId",
                 android.content.Context.MODE_PRIVATE,
             )
-            JSLibraryProvider.migrateStorageToJson(prefs)
+            JSLibraryProvider.migrateStorageToJson(screen.context, pluginId, prefs)
 
             settings.forEach { (key, value) ->
                 val settingObj = value as? JsonObject ?: return@forEach
@@ -768,7 +782,13 @@ class JsSource(
                     runCatching { json.parseToJsonElement(raw) }.getOrElse { JsonPrimitive(raw) }
                 }
                 val default = settingObj["value"]
-                fun save(value: JsonElement) = prefs.edit().putString(key, value.toString()).apply()
+                fun save(value: JsonElement) {
+                    prefs.edit().putString(key, value.toString()).apply()
+                    synchronized(browseProbeCache) {
+                        settingsRevision.incrementAndGet()
+                        browseProbeCache.clear()
+                    }
+                }
 
                 when (type) {
                     "Switch" -> {
@@ -1058,6 +1078,7 @@ class JsSource(
         val probePage = currentPage + 1
         return try {
             val probeCall = methodCallForPage(probePage)
+            val revision = settingsRevision.get()
             val nextResult = executePluginMethod(probeCall)
             val nextParsed = parseMangasPage(nextResult, probePage)
             // Save so paging to probePage serves this result instead of refetching it.
@@ -1067,7 +1088,9 @@ class JsSource(
                     val oldest = browseProbeCache.minByOrNull { it.value.second }?.key ?: break
                     browseProbeCache.remove(oldest)
                 }
-                browseProbeCache[probeCall] = nextResult to System.currentTimeMillis()
+                if (revision == settingsRevision.get()) {
+                    browseProbeCache[probeCall] = nextResult to System.currentTimeMillis()
+                }
             }
             MangasPage(current.mangas, nextParsed.mangas.isNotEmpty())
         } catch (e: CancellationException) {
@@ -1381,13 +1404,18 @@ class JsSource(
     class JsMultiTextFilter(
         name: String,
         val key: String,
-        defaultValues: List<String> = emptyList(),
+        private val defaultValues: List<String> = emptyList(),
     ) : Filter.Text(name) {
+        private val defaultState = defaultValues.joinToString(", ")
+
         init {
-            state = defaultValues.joinToString(", ")
+            state = defaultState
         }
 
-        fun values(): List<String> = state.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        fun isEdited(): Boolean = state != defaultState
+
+        fun values(): List<String> =
+            if (isEdited()) state.split(',').map { it.trim() }.filter { it.isNotEmpty() } else defaultValues
     }
 
     /** Switch filter that stores the original JSON key */

@@ -61,7 +61,7 @@ class JSLibraryProvider(
     // Persistent storage per plugin via SharedPreferences
     private val prefs: SharedPreferences by lazy {
         context.getSharedPreferences("jsplugin_storage_$pluginId", Context.MODE_PRIVATE)
-            .also { migrateStorageToJson(it) }
+            .also { migrateStorageToJson(context, pluginId, it) }
     }
 
     // Element cache for cheerio bridge
@@ -206,7 +206,8 @@ class JSLibraryProvider(
         }
 
         runtime.asyncFunction("__fetchViaWebview") { args ->
-            val url = resolveFetchUrl(args.getOrNull(0)?.toString().orEmpty())
+            val raw = args.getOrNull(0)?.toString().orEmpty().trim()
+            val url = if (raw.toHttpUrlOrNull() != null) raw else resolveFetchUrl(raw)
             val result = webViewFetcher.fetch(url, siteUrl, args.getOrNull(1)?.toString())
             kotlinx.serialization.json.Json.encodeToString(result)
         }
@@ -1210,11 +1211,11 @@ class JSLibraryProvider(
         }
 
         runtime.function("__storageGetAllKeys") { _ ->
-            prefs.all.keys.filter { it != STORAGE_JSON_MARKER }.joinToString(",")
+            prefs.all.keys.joinToString(",")
         }
 
         runtime.function("__storageClearAll") { _ ->
-            prefs.edit().clear().putBoolean(STORAGE_JSON_MARKER, true).apply()
+            prefs.edit().clear().apply()
             true
         }
     }
@@ -1346,9 +1347,11 @@ class JSLibraryProvider(
                 else if ((b & 0xF0) === 0xE0) { cp = b & 0x0F; extra = 2; }
                 else if ((b & 0xF8) === 0xF0) { cp = b & 0x07; extra = 3; }
                 else { cp = 0xFFFD; extra = 0; }
-                while (extra-- > 0 && i < bytes.length) {
+                while (extra > 0 && i < bytes.length && (bytes[i] & 0xC0) === 0x80) {
                     cp = (cp << 6) | (bytes[i++] & 0x3F);
+                    extra--;
                 }
+                if (extra > 0) cp = 0xFFFD;
                 if (cp > 0xFFFF) {
                     cp -= 0x10000;
                     result += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
@@ -2635,20 +2638,22 @@ class JSLibraryProvider(
         private var cachedCheerioBundle: String? = null
         private val cheerioBundleLock = Any()
 
-        private const val STORAGE_JSON_MARKER = "__tsundoku_storage_json"
+        private const val STORAGE_MIGRATIONS = "jsplugin_storage_migrations"
         private val storageMigrationLock = Any()
 
         // Old values were raw strings, keep them strings for plugins (switches become booleans).
-        fun migrateStorageToJson(prefs: SharedPreferences) = synchronized(storageMigrationLock) {
-            if (runCatching { prefs.getBoolean(STORAGE_JSON_MARKER, false) }.getOrDefault(false)) {
-                return@synchronized
-            }
+        fun migrateStorageToJson(context: Context, pluginId: String, prefs: SharedPreferences) = synchronized(
+            storageMigrationLock,
+        ) {
+            val migrations = context.getSharedPreferences(STORAGE_MIGRATIONS, Context.MODE_PRIVATE)
+            if (migrations.getBoolean(pluginId, false)) return@synchronized
             val editor = prefs.edit()
             prefs.all.forEach { (key, value) ->
                 if (value !is String || value == "true" || value == "false") return@forEach
                 editor.putString(key, kotlinx.serialization.json.JsonPrimitive(value).toString())
             }
-            editor.putBoolean(STORAGE_JSON_MARKER, true).apply()
+            editor.commit()
+            migrations.edit().putBoolean(pluginId, true).apply()
         }
     }
 }
