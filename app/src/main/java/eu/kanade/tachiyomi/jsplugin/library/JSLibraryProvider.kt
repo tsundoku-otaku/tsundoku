@@ -2119,7 +2119,7 @@ class JSLibraryProvider(
                         fetchViaWebview: async function(u, options) {
                             var r = JSON.parse(await __fetchViaWebview(String(u), JSON.stringify(options || {})));
                             if (r.error) throw new Error('fetchViaWebview: ' + r.error);
-                            return { ok: r.ok, url: r.url, html: r.html, title: r.title };
+                            return { ok: r.ok === true, url: r.url || '', html: r.html || '', title: r.title || '' };
                         },
                         fetchFile: async function(u, i) {
                             try {

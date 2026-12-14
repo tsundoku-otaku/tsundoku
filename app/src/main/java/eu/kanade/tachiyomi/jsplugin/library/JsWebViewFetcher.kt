@@ -86,6 +86,7 @@ internal class JsWebViewFetcher(
     private suspend fun load(webView: WebView, target: HttpUrl, selector: String?, settleMs: Long): Result {
         val finished = CompletableDeferred<Unit>()
         val mainFrameStatus = mutableMapOf<String, Int>()
+        var pageStatus = 0
         var blockedUrl: String? = null
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -102,7 +103,15 @@ internal class JsWebViewFetcher(
                 request: WebResourceRequest,
                 errorResponse: WebResourceResponse,
             ) {
-                if (request.isForMainFrame) mainFrameStatus[request.url.toString()] = errorResponse.statusCode
+                if (request.isForMainFrame) {
+                    mainFrameStatus[request.url.toString()] = errorResponse.statusCode
+                    pageStatus = errorResponse.statusCode
+                }
+            }
+
+            // Fires once per committed document, not for history.replaceState or fragment changes.
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                pageStatus = url?.let { mainFrameStatus[it] } ?: 0
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -133,7 +142,7 @@ internal class JsWebViewFetcher(
         }
         val html = (page?.get("html") as? JsonPrimitive)?.contentOrNull.orEmpty()
         val title = (page?.get("title") as? JsonPrimitive)?.contentOrNull.orEmpty()
-        val httpStatus = mainFrameStatus[finalUrl] ?: 0
+        val httpStatus = pageStatus
         if (httpStatus >= 400 && httpStatus !in SITE_CHECK_STATUSES) {
             return Result(url = finalUrl, error = "HTTP $httpStatus")
         }
