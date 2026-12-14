@@ -104,4 +104,15 @@ class HtmlUtilsImagesTest {
         val local = img("""<img src="tsundoku-novel-image://a.jpg" data-srcset="tsundoku-novel-image://b.jpg 2x">""")
         assertTrue(HtmlUtils.promoteLazySource(local))
     }
+
+    @Test
+    fun `a transparent srcset gives way to the lazy sizes`() {
+        val attrs = """srcset="data:image/gif;base64,R0lG" data-srcset="https://x.com/a.jpg 300w""""
+        val online = img("""<img src="https://x.com/a.jpg" $attrs>""")
+        assertTrue(HtmlUtils.promoteLazySource(online))
+        assertEquals("https://x.com/a.jpg 300w", online.attr("srcset"))
+        val saved = img("""<img src="tsundoku-novel-image://image_0.jpg" $attrs>""")
+        assertTrue(HtmlUtils.promoteLazySource(saved))
+        assertFalse(saved.hasAttr("srcset"))
+    }
 }

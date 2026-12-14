@@ -469,9 +469,16 @@ object HtmlUtils {
         // A download saves one size in src; the web sizes would win over it and fail offline.
         val onlySrcSaved = NOVEL_IMAGE_SCHEME !in lazySet &&
             (img.attr("src").startsWith(NOVEL_IMAGE_SCHEME) || img.hasAttr(HtmlAssetRewriter.ORIGINAL_SRC_ATTR))
-        if (lazySet.isNotEmpty() && !onlySrcSaved && img.attr("srcset").isBlank()) {
-            img.attr("srcset", lazySet)
-            changed = true
+        // Blank, or the transparent data: image some lazy loaders leave there.
+        val placeholderSet = srcsetCandidates(img.attr("srcset")).all { it.first.startsWith("data:", true) }
+        if (lazySet.isNotEmpty() && placeholderSet) {
+            if (!onlySrcSaved) {
+                img.attr("srcset", lazySet)
+                changed = true
+            } else if (img.hasAttr("srcset")) {
+                img.removeAttr("srcset")
+                changed = true
+            }
         }
         return changed
     }

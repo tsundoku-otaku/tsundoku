@@ -73,7 +73,9 @@ object HtmlAssetRewriter {
         val src = srcOf(tag).orEmpty()
         // Already saved: an edit must not swap it for the web address again.
         if (src.startsWith(NOVEL_IMAGE_SCHEME) || tag.contains(ORIGINAL_SRC_ATTR, ignoreCase = true)) return null
-        attrs["data-src"]?.takeIf { it.isNotBlank() && !it.startsWith("data:", ignoreCase = true) }?.let { return it }
+        attrs["data-src"]?.takeIf {
+            isImageAddress(it) && !it.startsWith("data:", ignoreCase = true)
+        }?.let { return it }
         if (!isPlaceholderSrc(src)) return null
         lazyImageSource(attrs::get)?.let { return it }
         if (!tag.startsWith("<img", ignoreCase = true)) return null
@@ -168,6 +170,9 @@ object HtmlAssetRewriter {
 
         fun rewriteAttrs(tag: String): String {
             val lazySrc = lazyLoadSrc(tag)
+            // A lazy image that couldn't be saved only has its web address, which is no better than a real src.
+            val lazyTarget = lazySrc?.let(toScheme)
+                ?.takeIf { !it.startsWith("http", ignoreCase = true) || isPlaceholderSrc(srcOf(tag).orEmpty()) }
             // A lazy loader copies its attribute into src later, so it must point at the saved copy too.
             val withLazy = if (lazySrc == null) {
                 tag
@@ -185,14 +190,13 @@ object HtmlAssetRewriter {
                 val value = attr.attrValue(quoteGroup = 3)
                 val newValue = when {
                     name.equals("srcset", ignoreCase = true) -> rewriteSrcset(value, toScheme)
-                    lazySrc != null -> toScheme(lazySrc) ?: value
+                    lazySrc != null -> lazyTarget ?: value
                     else -> toScheme(value) ?: value
                 }
                 "$name$eq$quote$newValue$quote"
             }
-            val saved = lazySrc?.let(toScheme)
-            if (saved == null || srcOf(tag) != null || !tag.startsWith("<img", ignoreCase = true)) return rewritten
-            return "<img src=\"$saved\"" + rewritten.substring(4)
+            if (lazyTarget == null || srcOf(tag) != null || !tag.startsWith("<img", ignoreCase = true)) return rewritten
+            return "<img src=\"$lazyTarget\"" + rewritten.substring(4)
         }
 
         fun rewriteTag(tag: String): String = withOriginal(tag, rewriteAttrs(tag))

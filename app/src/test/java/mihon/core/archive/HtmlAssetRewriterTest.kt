@@ -329,4 +329,20 @@ class HtmlAssetRewriterTest {
             },
         )
     }
+
+    @Test
+    fun `a lazy image that fails to save leaves a working src alone`() {
+        val failed = "https://x.com/full.jpg"
+        val real = """<img src="real.jpg" data-src="full.jpg">"""
+        assertEquals(
+            """<img src="real.jpg" data-src="$failed">""",
+            HtmlAssetRewriter.rewriteImageUrls(real) { failed },
+        )
+        val placeholder = """<img src="blank.gif" data-src="full.jpg">"""
+        assertEquals(
+            """<img src="$failed" data-src="$failed">""",
+            HtmlAssetRewriter.rewriteImageUrls(placeholder) { failed },
+        )
+        assertEquals(setOf("a.jpg"), HtmlAssetRewriter.extractImageUrls("""<img src="a.jpg" data-src="123">"""))
+    }
 }
