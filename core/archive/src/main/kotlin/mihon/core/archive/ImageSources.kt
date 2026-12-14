@@ -15,12 +15,13 @@ fun isPlaceholderSrc(src: String): Boolean {
         LAZY_PLACEHOLDER_NAME.containsMatchIn(value.substringAfterLast('/'))
 }
 
-/** The first lazy attribute holding an address; some sites use these names for flags like "true". */
+/** False for a lazy attribute used as a flag, like data-lazy="true". */
+internal fun isImageAddress(value: String): Boolean = value.any { it == '.' || it == '/' }
+
+/** The first lazy attribute holding an address. */
 fun lazyImageSource(attr: (String) -> String?): String? =
     LAZY_SRC_ATTRIBUTES.firstNotNullOfOrNull { key ->
-        attr(key)?.trim()?.takeIf { value ->
-            !value.startsWith("data:", ignoreCase = true) && value.any { it == '.' || it == '/' }
-        }
+        attr(key)?.trim()?.takeIf { !it.startsWith("data:", ignoreCase = true) && isImageAddress(it) }
     }
 
 // The HTML srcset rules: a url runs to whitespace and gives up trailing commas, and its descriptors

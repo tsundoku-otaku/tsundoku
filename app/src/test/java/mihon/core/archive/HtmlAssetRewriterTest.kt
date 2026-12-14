@@ -287,4 +287,46 @@ class HtmlAssetRewriterTest {
             assertEquals(setOf("a.png"), HtmlAssetRewriter.extractImageUrls(html))
         }
     }
+
+    @Test
+    fun `a lazy image without src gets the saved one`() {
+        val html = """<img class="l" data-srcset="a.jpg 300w, b.jpg 800w">"""
+        assertEquals(setOf("b.jpg"), HtmlAssetRewriter.extractImageUrls(html))
+        assertEquals(
+            """<img data-td-original="https://x.com/b.jpg" src="local" class="l" data-srcset="a.jpg 300w, b.jpg 800w">""",
+            HtmlAssetRewriter.rewriteImageUrls(html, originalOf = { "https://x.com/$it" }) {
+                "local".takeIf { _ -> it == "b.jpg" }
+            },
+        )
+    }
+
+    @Test
+    fun `an image that is already saved keeps its file`() {
+        val html = """<img src="tsundoku-novel-image://image_0.jpg" data-src="https://x.com/a.jpg">"""
+        assertEquals(setOf("tsundoku-novel-image://image_0.jpg"), HtmlAssetRewriter.extractImageUrls(html))
+        val out = HtmlAssetRewriter.rewriteImageUrls(html) {
+            "https://x.com/a.jpg".takeIf { _ ->
+                it ==
+                    "https://x.com/a.jpg"
+            }
+        }
+        assertEquals(html, out)
+    }
+
+    @Test
+    fun `lazy sizes of a picture source are not downloaded`() {
+        val html = """<picture><source data-srcset="a.webp 300w, b.webp 800w"><img src="c.jpg"></picture>"""
+        assertEquals(setOf("c.jpg"), HtmlAssetRewriter.extractImageUrls(html))
+    }
+
+    @Test
+    fun `lazy flags are not addresses`() {
+        val html = """<img src="data:image/png;base64,AA" data-lazy="true">"""
+        assertEquals(
+            html,
+            HtmlAssetRewriter.rewriteHtml(html) {
+                "local://$it".takeIf { _ -> !it.startsWith("data:") }
+            },
+        )
+    }
 }

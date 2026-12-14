@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mihon.core.archive.srcsetCandidates
 
 internal class NovelTextRenderer(
     private val activity: ReaderActivity,
@@ -245,13 +246,8 @@ internal class NovelTextRenderer(
 
     private fun applySrcsetCandidate(img: org.jsoup.nodes.Element, targetWidth: Int) {
         val srcset = img.attr("srcset").takeIf { it.isNotBlank() } ?: return
-        val candidates = srcset.split(',').mapNotNull { entry ->
-            val parts = entry.trim().split(Regex("\\s+"), limit = 2)
-            val url = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val width = parts.getOrNull(1)?.trim()
-                ?.let { Regex("^(\\d+)w$").find(it) }
-                ?.groupValues?.get(1)?.toIntOrNull()
-            url to width
+        val candidates = srcsetCandidates(srcset).map { (url, descriptor) ->
+            url to descriptor?.let { Regex("^(\\d+)w$").find(it) }?.groupValues?.get(1)?.toIntOrNull()
         }
         if (candidates.isEmpty()) return
         val withWidth = candidates.filter { it.second != null }

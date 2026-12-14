@@ -61,18 +61,24 @@ object HtmlAssetRewriter {
         return if (groupValues[quoteGroup].isNotEmpty()) groupValues[quotedGroup] else groupValues[bareGroup]
     }
 
+    private fun srcOf(tag: String): String? =
+        IMAGE_ATTR_REGEX.findAll(tag)
+            .firstOrNull { it.groupValues[1].equals("src", ignoreCase = true) }?.attrValue(quoteGroup = 3)
+
     // The image a lazy loader would show. data-src always wins; the others only stand in for a placeholder.
     private fun lazyLoadSrc(tag: String): String? {
         val attrs = LAZY_ATTR_REGEX.findAll(tag)
             .associate { it.groupValues[1].lowercase() to it.attrValue(quoteGroup = 3) }
         if (attrs.isEmpty()) return null
+        val src = srcOf(tag).orEmpty()
+        // Already saved: an edit must not swap it for the web address again.
+        if (src.startsWith(NOVEL_IMAGE_SCHEME) || tag.contains(ORIGINAL_SRC_ATTR, ignoreCase = true)) return null
         attrs["data-src"]?.takeIf { it.isNotBlank() && !it.startsWith("data:", ignoreCase = true) }?.let { return it }
-        val src = IMAGE_ATTR_REGEX.findAll(tag)
-            .firstOrNull { it.groupValues[1].equals("src", ignoreCase = true) }?.attrValue(quoteGroup = 3)
-        if (!isPlaceholderSrc(src.orEmpty())) return null
-        return lazyImageSource(attrs::get)
-            ?: srcsetCandidates(attrs["data-srcset"].orEmpty())
-                .maxByOrNull { (_, size) -> size?.dropLast(1)?.toDoubleOrNull() ?: 0.0 }?.first
+        if (!isPlaceholderSrc(src)) return null
+        lazyImageSource(attrs::get)?.let { return it }
+        if (!tag.startsWith("<img", ignoreCase = true)) return null
+        return srcsetCandidates(attrs["data-srcset"].orEmpty())
+            .maxByOrNull { (_, size) -> size?.dropLast(1)?.toDoubleOrNull() ?: 0.0 }?.first
     }
 
     fun rewriteHtml(content: String, toScheme: (String) -> String?): String {
@@ -82,10 +88,11 @@ object HtmlAssetRewriter {
                 val eq = attr.groupValues[2]
                 val quote = attr.groupValues[3]
                 val value = attr.attrValue(quoteGroup = 3)
-                val newValue = if (name.endsWith("srcset", ignoreCase = true)) {
-                    rewriteSrcset(value, toScheme)
-                } else {
-                    toScheme(value) ?: value
+                val isFlag = LAZY_SRC_ATTRIBUTES.any { it.equals(name, ignoreCase = true) } && !isImageAddress(value)
+                val newValue = when {
+                    name.endsWith("srcset", ignoreCase = true) -> rewriteSrcset(value, toScheme)
+                    isFlag -> value
+                    else -> toScheme(value) ?: value
                 }
                 "$name$eq$quote$newValue$quote"
             }
@@ -153,9 +160,7 @@ object HtmlAssetRewriter {
             if (!tag.startsWith("<img", ignoreCase = true) || tag.contains(ORIGINAL_SRC_ATTR, ignoreCase = true)) {
                 return newTag
             }
-            val src = lazyLoadSrc(tag) ?: IMAGE_ATTR_REGEX.findAll(tag)
-                .firstOrNull { it.groupValues[1].equals("src", ignoreCase = true) }?.attrValue(quoteGroup = 3)
-                ?: return newTag
+            val src = lazyLoadSrc(tag) ?: srcOf(tag) ?: return newTag
             if (toScheme(src) == null) return newTag
             val original = originalOf(src)?.replace("&", "&amp;")?.replace("\"", "&quot;") ?: return newTag
             return "<img $ORIGINAL_SRC_ATTR=\"$original\"" + newTag.substring(4)
@@ -173,7 +178,7 @@ object HtmlAssetRewriter {
                     if (mapped == null) attr.value else "$name$eq$quote$mapped$quote"
                 }
             }
-            return IMAGE_ATTR_REGEX.replace(withLazy) { attr ->
+            val rewritten = IMAGE_ATTR_REGEX.replace(withLazy) { attr ->
                 val name = attr.groupValues[1]
                 val eq = attr.groupValues[2]
                 val quote = attr.groupValues[3]
@@ -185,6 +190,9 @@ object HtmlAssetRewriter {
                 }
                 "$name$eq$quote$newValue$quote"
             }
+            val saved = lazySrc?.let(toScheme)
+            if (saved == null || srcOf(tag) != null || !tag.startsWith("<img", ignoreCase = true)) return rewritten
+            return "<img src=\"$saved\"" + rewritten.substring(4)
         }
 
         fun rewriteTag(tag: String): String = withOriginal(tag, rewriteAttrs(tag))
