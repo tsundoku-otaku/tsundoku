@@ -7,11 +7,13 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import logcat.logcat
 
@@ -68,17 +70,33 @@ object NovelPageLoader {
             state is Page.State.Error ||
             (restartOnQueue && state is Page.State.Queue && loadJob?.isActive != true)
 
+        // settled() also depends on loadJob, so a load ending has to be looked at as well: one that leaves
+        // the page in Queue changes no status.
+        suspend fun awaitSettled(): Page.State {
+            val job = loadJob ?: return page.statusFlow.first(::settled)
+            val jobEnded = flow {
+                emit(false)
+                job.join()
+                emit(true)
+            }
+            return combine(page.statusFlow, jobEnded) { _, _ -> page.status }.first(::settled)
+        }
+
         return try {
             val finalState = withTimeout(timeoutMs) {
-                var state = page.statusFlow.first(::settled)
+                var state = awaitSettled()
                 // Bounded: a loader that returns without leaving Queue would otherwise be relaunched
                 // in a tight loop until the timeout.
                 var restarts = 0
                 while (state is Page.State.Queue && restarts++ < MAX_QUEUE_RESTARTS) {
                     scope.ensureActive()
-                    delay(QUEUE_RESTART_DELAY_MS)
-                    loadJob = launchLoad()
-                    state = page.statusFlow.first(::settled)
+                    // A loader can return before the job it handed the page to has started, so only
+                    // restart a page that stays in Queue.
+                    val started = withTimeoutOrNull(QUEUE_RESTART_DELAY_MS) {
+                        page.statusFlow.first { it !is Page.State.Queue }
+                    }
+                    if (started == null) loadJob = launchLoad()
+                    state = awaitSettled()
                 }
                 state
             }

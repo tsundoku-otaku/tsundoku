@@ -5,8 +5,10 @@ import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -80,5 +82,42 @@ class NovelPageLoaderTest {
 
         assertTrue(NovelPageLoader.awaitPageText("test", page, loader, 5_000, this@runBlocking))
         assertEquals(1, loader.loads.get())
+    }
+
+    @Test
+    fun `gives up on a loader that returns without starting the page`() = runBlocking {
+        val loader = object : PageLoader() {
+            override var isLocal = false
+            override suspend fun getPages(): List<ReaderPage> = emptyList()
+
+            // Outlasts the first look at the status, so only the load ending can settle the page
+            override suspend fun loadPage(page: ReaderPage) = delay(100)
+        }
+        val page = ReaderPage(0, "/c")
+
+        assertFalse(NovelPageLoader.awaitPageText("test", page, loader, 10_000, this@runBlocking))
+    }
+
+    @Test
+    fun `does not restart a page the loader starts after returning`() = runBlocking {
+        val loads = AtomicInteger()
+        val loader = object : PageLoader() {
+            override var isLocal = false
+            override suspend fun getPages(): List<ReaderPage> = emptyList()
+            override suspend fun loadPage(page: ReaderPage) {
+                loads.incrementAndGet()
+                this@runBlocking.launch {
+                    delay(50)
+                    page.status = Page.State.LoadPage
+                    delay(500)
+                    page.text = "text"
+                    page.status = Page.State.Ready
+                }
+            }
+        }
+        val page = ReaderPage(0, "/c")
+
+        assertTrue(NovelPageLoader.awaitPageText("test", page, loader, 10_000, this@runBlocking))
+        assertEquals(1, loads.get())
     }
 }

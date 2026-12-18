@@ -39,4 +39,18 @@ class HttpPageLoaderTest {
         assertFalse(withTimeout(5_000) { result.await() })
         assertTrue(page.status is Page.State.Error)
     }
+
+    @Test
+    fun `a recycled loader leaves an errored page alone`() = runBlocking {
+        val chapter = ReaderChapter(Chapter.create().copy(id = 1, name = "c", url = "/c"))
+        val source = mockk<HttpSource> { every { isNovelSource } returns true }
+        val loader = HttpPageLoader(chapter, source, mockk(relaxed = true), CoroutineScope(SupervisorJob()), { false })
+        val page = ReaderPage(0, "/c").also { it.chapter = chapter }
+        loader.recycle()
+        page.status = Page.State.Error(Exception())
+
+        loader.loadPage(page)
+
+        assertTrue(page.status is Page.State.Error)
+    }
 }
