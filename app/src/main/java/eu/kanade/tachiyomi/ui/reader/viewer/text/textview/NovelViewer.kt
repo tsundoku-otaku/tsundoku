@@ -2372,9 +2372,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             clearChapters()
         }
 
-        // The baseline still holds the outgoing chapter's position, which its debounced save already carries,
-        // and only a restore clears it. A load that fails never restores, so a later flush (onPause, destroy)
-        // would save that position onto the failed chapter and could mark it read.
+        // Otherwise a failed load keeps the previous chapter's progress, which a later flush saves onto this one.
         if (previousChapterId != null && previousChapterId != newChapterId) {
             lastSavedProgress = 0f
             awaitingFirstScrollSample = false
@@ -3096,7 +3094,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         shownLoadError = error
     }
 
-    // The error view on screen and the error it shows; the view leaves the container once anything replaces it.
+    // The error is on screen while its view is in contentContainer.
     private var shownErrorView: View? = null
     private var shownLoadError: Throwable? = null
 

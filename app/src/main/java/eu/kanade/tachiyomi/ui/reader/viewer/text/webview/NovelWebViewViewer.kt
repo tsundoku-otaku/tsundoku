@@ -433,7 +433,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     )
     private var loadJob: Job? = null
 
-    // The page loadJob loads to show on its own, which it replaces with its content or error page; null for a prepend.
+    // The page loadJob shows itself; null for a prepend, whose errors are inline.
     private var loadJobPage: ReaderPage? = null
     private var contentJob: Job? = null
     private var appendJob: Job? = null
@@ -1894,7 +1894,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    // Starts a chapter from no progress, as a new document does, and holds scroll reports until it restores.
     private fun resetProgressBaseline() {
         isRestoringScroll = true
         ++scrollRestoreToken
@@ -2106,7 +2105,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 loadingPage = loadJobPage.takeIf { loadJob?.isActive == true },
             )
         ) {
-            // The error page releases a pending paged chapter switch when it shows.
             currentChapters = chapters
             return
         }
@@ -2154,9 +2152,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
 
-        // The progress baseline still holds the outgoing chapter's position, and only a loaded document
-        // clears it. A load that fails never gets there, so a later flush (onPause, destroy) would save that
-        // position onto the failed chapter and could mark it read. Its unsaved tail goes to its own chapter.
+        // Otherwise a failed load keeps the previous chapter's progress, which a later flush saves onto this one.
         if (!isPrepend && previousPage != null && previousChapterId != chapterId) {
             flushProgress(previousPage)
             resetProgressBaseline()
@@ -2923,7 +2919,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     private fun hideLoadingIndicator() {
     }
 
-    // The error the error page shows, valid while docState is ERROR.
+    // Valid while docState is ERROR.
     private var shownLoadError: Throwable? = null
 
     private fun displayError(error: Throwable) {
