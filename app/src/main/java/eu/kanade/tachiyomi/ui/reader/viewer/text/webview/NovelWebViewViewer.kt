@@ -2152,7 +2152,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
 
-        // Otherwise a failed load keeps the previous chapter's progress, which a later flush saves onto this one.
         if (!isPrepend && previousPage != null && previousChapterId != chapterId) {
             flushProgress(previousPage)
             resetProgressBaseline()

@@ -2372,7 +2372,6 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             clearChapters()
         }
 
-        // Otherwise a failed load keeps the previous chapter's progress, which a later flush saves onto this one.
         if (previousChapterId != null && previousChapterId != newChapterId) {
             lastSavedProgress = 0f
             awaitingFirstScrollSample = false
