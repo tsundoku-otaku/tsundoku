@@ -2107,6 +2107,7 @@ class JSLibraryProvider(
                         var voidElements = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
                         return voidElements.indexOf(tagName.toLowerCase()) !== -1;
                     };
+                    HtmlParser.prototype.pause = function() {};
                     return { Parser: HtmlParser };
                 case '@libs/fetch':
                     return {
