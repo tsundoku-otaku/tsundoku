@@ -44,6 +44,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentPipeline
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContextMenuUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ErrorFormatter
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelChapterLoadError
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelPageLoader
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ProcessedContent
@@ -2304,6 +2305,15 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
 
     override fun setChapters(chapters: ViewerChapters) {
+        if (NovelChapterLoadError.isHandled(
+                chapters.currChapter,
+                shown = shownLoadError.takeIf { shownErrorView?.parent === contentContainer },
+                loadingPage = currentPage.takeIf { loadJob?.isActive == true },
+            )
+        ) {
+            currentChapters = chapters
+            return
+        }
         renderGeneration++
         val newChapterId = chapters.currChapter.chapter.id
         // A move to another chapter abandons a link target still loading. A re-render of the shown
@@ -2347,6 +2357,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
 
         loadJob?.cancel()
+        val previousChapterId = currentPage?.chapter?.chapter?.id
         currentPage = page
         currentChapters = chapters
         activity.dismissFindBar()
@@ -2359,6 +2370,14 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
         if (clearsQueue) {
             clearChapters()
+        }
+
+        // The baseline still holds the outgoing chapter's position, which its debounced save already carries,
+        // and only a restore clears it. A load that fails never restores, so a later flush (onPause, destroy)
+        // would save that position onto the failed chapter and could mark it read.
+        if (previousChapterId != null && previousChapterId != newChapterId) {
+            lastSavedProgress = 0f
+            awaitingFirstScrollSample = false
         }
 
         if (page.status == Page.State.Ready && !page.text.isNullOrEmpty()) {
@@ -3073,7 +3092,13 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         resetScrollGestureState()
         contentContainer.removeAllViews()
         contentContainer.addView(errorContainer)
+        shownErrorView = errorContainer
+        shownLoadError = error
     }
+
+    // The error view on screen and the error it shows; the view leaves the container once anything replaces it.
+    private var shownErrorView: View? = null
+    private var shownLoadError: Throwable? = null
 
     fun startAutoScroll() {
         // Pref is half-steps (speed x2); level is 1.0..10.0 in 0.5 increments.
