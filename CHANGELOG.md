@@ -87,6 +87,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Novel chapter load waiting for its full timeout when the chapter is closed while loading [@mrissaoussama](https://github.com/mrissaoussama) [#533](https://github.com/tsundoku-otaku/tsundoku/pull/533)
 - A novel chapter that fails to load loading a second time after showing its error [@mrissaoussama](https://github.com/mrissaoussama)
 - A novel chapter that fails to load after finishing the previous one being marked read when leaving the reader [@mrissaoussama](https://github.com/mrissaoussama)
+- The novel reader's title showing the previous chapter when the next one fails to load [@mrissaoussama](https://github.com/mrissaoussama)
 
 ### Other
 - Merged v0.21.3 from Mihon [@mrissaoussama](https://github.com/mrissaoussama) [#526](https://github.com/tsundoku-otaku/tsundoku/pull/526)
