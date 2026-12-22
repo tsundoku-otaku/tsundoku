@@ -2028,7 +2028,40 @@ class JSLibraryProvider(
                         this.options = options || {};
                     };
                     HtmlParser.prototype.write = function(html) {
+                        // Paused, or called from a callback: queue behind the current input
+                        if (this.paused || this.writing) {
+                            this.pending = (this.pending || '') + html;
+                            return this;
+                        }
+                        // Input left over by a callback that threw goes first
+                        html = (this.pending || '') + html;
+                        this.pending = '';
+                        this.writing = true;
+                        try {
+                            this.parseChunk(html);
+                            while (!this.paused && this.pending) {
+                                var next = this.pending;
+                                this.pending = '';
+                                this.parseChunk(next);
+                            }
+                        } finally {
+                            this.writing = false;
+                        }
+                        if (this.ended && !this.paused) this.end();
+                        return this;
+                    };
+                    HtmlParser.prototype.parseChunk = function(html) {
                         var self = this;
+                        // Synthetic close deferred by pause() in onopentag
+                        if (self.pendingClose) {
+                            var closing = self.pendingClose;
+                            self.pendingClose = null;
+                            if (self.handlers.onclosetag) self.handlers.onclosetag(closing);
+                            if (self.paused) {
+                                self.pending = html + (self.pending || '');
+                                return this;
+                            }
+                        }
                         // Use a simple regex-based HTML parser
                         var tagRegex = /<(\/?)(\w+)([^>]*)>/g;
                         var lastIndex = 0;
@@ -2040,6 +2073,10 @@ class JSLibraryProvider(
                                 var text = html.substring(lastIndex, match.index);
                                 if (text && self.handlers.ontext) {
                                     self.handlers.ontext(text);
+                                }
+                                if (self.paused) {
+                                    self.pending = html.substring(match.index) + (self.pending || '');
+                                    return this;
                                 }
                             }
 
@@ -2071,12 +2108,18 @@ class JSLibraryProvider(
                                 var selfClosing = ['br', 'hr', 'img', 'input', 'meta', 'link', 'area', 'base', 'col', 'embed', 'param', 'source', 'track', 'wbr'];
                                 var isSelfClose = selfClosing.indexOf(tagName) !== -1 || /\/\s*${'$'}/.test(attrStr);
                                 if (isSelfClose) {
-                                    if (self.handlers.onclosetag) {
+                                    if (self.paused) {
+                                        self.pendingClose = tagName;
+                                    } else if (self.handlers.onclosetag) {
                                         self.handlers.onclosetag(tagName);
                                     }
                                 }
                             }
                             lastIndex = tagRegex.lastIndex;
+                            if (self.paused) {
+                                self.pending = html.substring(lastIndex) + (self.pending || '');
+                                return this;
+                            }
                         }
 
                         // Remaining text
@@ -2088,16 +2131,25 @@ class JSLibraryProvider(
                         }
                         return this;
                     };
-                    HtmlParser.prototype.end = function() {
-                        if (this.handlers.onend) {
+                    HtmlParser.prototype.end = function(html) {
+                        if (html) this.write(html);
+                        this.ended = true;
+                        if (!this.paused && !this.writing && !this.completed && this.handlers.onend) {
+                            this.completed = true;
                             this.handlers.onend();
                         }
                         return this;
                     };
                     HtmlParser.prototype.reset = function() {
+                        this.paused = false;
+                        this.ended = false;
+                        this.completed = false;
+                        this.pending = '';
+                        this.pendingClose = null;
                         return this;
                     };
                     HtmlParser.prototype.parseComplete = function(html) {
+                        this.reset();
                         this.write(html);
                         this.end();
                         return this;
@@ -2106,6 +2158,18 @@ class JSLibraryProvider(
                     HtmlParser.prototype.isVoidElement = function(tagName) {
                         var voidElements = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
                         return voidElements.indexOf(tagName.toLowerCase()) !== -1;
+                    };
+                    HtmlParser.prototype.pause = function() {
+                        this.paused = true;
+                    };
+                    HtmlParser.prototype.resume = function() {
+                        if (!this.paused) return;
+                        this.paused = false;
+                        // Inside a callback, the running write() carries on
+                        if (this.writing) return;
+                        var rest = this.pending || '';
+                        this.pending = '';
+                        this.write(rest);
                     };
                     return { Parser: HtmlParser };
                 case '@libs/fetch':
