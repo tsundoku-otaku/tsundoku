@@ -44,6 +44,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContentPipeline
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ContextMenuUtils
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ErrorFormatter
+import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelChapterLoadError
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelPageLoader
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelProgress
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.ProcessedContent
@@ -2304,6 +2305,16 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
 
     override fun setChapters(chapters: ViewerChapters) {
+        if (NovelChapterLoadError.isHandled(
+                chapters.currChapter,
+                shown = shownLoadError.takeIf { shownErrorView?.parent === contentContainer },
+                loadingPage = currentPage.takeIf { loadJob?.isActive == true },
+            )
+        ) {
+            currentChapters = chapters
+            return
+        }
+        loadJob?.cancel()
         renderGeneration++
         val newChapterId = chapters.currChapter.chapter.id
         // A move to another chapter abandons a link target still loading. A re-render of the shown
@@ -2346,7 +2357,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             stopTts()
         }
 
-        loadJob?.cancel()
+        val previousChapterId = currentPage?.chapter?.chapter?.id
         currentPage = page
         currentChapters = chapters
         activity.dismissFindBar()
@@ -2359,6 +2370,11 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
         if (clearsQueue) {
             clearChapters()
+        }
+
+        if (previousChapterId != null && previousChapterId != newChapterId) {
+            lastSavedProgress = 0f
+            awaitingFirstScrollSample = false
         }
 
         if (page.status == Page.State.Ready && !page.text.isNullOrEmpty()) {
@@ -2392,11 +2408,12 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 hideLoadingIndicator()
                 abortPendingTtsOnLoadFailure()
                 displayError(e)
-                return@launch
+                page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
             }
             when (state) {
                 Page.State.Ready -> {
                     hideLoadingIndicator()
+                    shownErrorView?.let(contentContainer::removeView)
                     displayChapter(chapters.currChapter, page)
                     restoreProgress(page)
                     activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)
@@ -3073,7 +3090,13 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         resetScrollGestureState()
         contentContainer.removeAllViews()
         contentContainer.addView(errorContainer)
+        shownErrorView = errorContainer
+        shownLoadError = error
     }
+
+    // The error is on screen while its view is in contentContainer.
+    private var shownErrorView: View? = null
+    private var shownLoadError: Throwable? = null
 
     fun startAutoScroll() {
         // Pref is half-steps (speed x2); level is 1.0..10.0 in 0.5 increments.

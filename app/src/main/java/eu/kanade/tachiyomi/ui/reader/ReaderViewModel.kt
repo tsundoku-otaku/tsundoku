@@ -602,6 +602,9 @@ class ReaderViewModel(
                 it.copy(
                     viewerChapters = newChapters,
                     bookmarked = newChapters.currChapter.chapter.bookmark,
+                    novelVisibleChapter = it.novelVisibleChapter?.takeIf { visible ->
+                        visible.id == newChapters.currChapter.chapter.id
+                    },
                 )
             }
         }
