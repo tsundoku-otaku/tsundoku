@@ -2033,6 +2033,9 @@ class JSLibraryProvider(
                             this.pending = (this.pending || '') + html;
                             return this;
                         }
+                        // Input left over by a callback that threw goes first
+                        html = (this.pending || '') + html;
+                        this.pending = '';
                         this.writing = true;
                         try {
                             this.parseChunk(html);
@@ -2146,6 +2149,11 @@ class JSLibraryProvider(
                         return this;
                     };
                     HtmlParser.prototype.parseComplete = function(html) {
+                        // Called from a callback: a separate parser keeps both documents apart
+                        if (this.writing) {
+                            new HtmlParser(this.handlers, this.options).parseComplete(html);
+                            return this;
+                        }
                         this.reset();
                         this.write(html);
                         this.end();
