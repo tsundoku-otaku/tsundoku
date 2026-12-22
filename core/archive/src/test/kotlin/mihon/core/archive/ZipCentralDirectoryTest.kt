@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.CRC32
@@ -98,8 +100,49 @@ class ZipCentralDirectoryTest {
     fun `an entry whose local header is not where the central directory says is not opened`() {
         val bytes = zip { deflated("a.txt", chapter) }
         val record = ZipCentralDirectory.read(ByteBuffer.wrap(bytes))!!.single()
-        val moved = ZipEntryRecord(record.name, record.method, record.compressedSize, record.size, 5)
+        val moved = ZipEntryRecord(record.name, record.method, record.crc, record.compressedSize, record.size, 5)
 
         assertNull(ZipCentralDirectory.open(ByteBuffer.wrap(bytes), moved))
+    }
+
+    @Test
+    fun `an entry whose local header names another entry is not opened`() {
+        val bytes = zip {
+            deflated("a.txt", chapter)
+            deflated("b.txt", "other".toByteArray())
+        }
+        val (a, b) = ZipCentralDirectory.read(ByteBuffer.wrap(bytes))!!
+        val swapped = ZipEntryRecord(a.name, b.method, b.crc, b.compressedSize, b.size, b.localHeaderOffset)
+
+        assertNull(ZipCentralDirectory.open(ByteBuffer.wrap(bytes), swapped))
+    }
+
+    @Test
+    fun `changed entry data fails its CRC check`() {
+        val data = "stored chapter text".toByteArray()
+        val bytes = zip { stored("a.txt", data) }
+        val record = ZipCentralDirectory.read(ByteBuffer.wrap(bytes))!!.single()
+        val at = (0 until bytes.size - data.size).first { i -> data.indices.all { bytes[i + it] == data[it] } }
+        bytes[at] = 'S'.code.toByte()
+
+        assertThrows<IOException> { read(bytes, record) }
+    }
+
+    @Test
+    fun `data longer or shorter than the listed size fails`() {
+        val bytes = zip { deflated("a.txt", chapter) }
+        val record = ZipCentralDirectory.read(ByteBuffer.wrap(bytes))!!.single()
+        fun sized(size: Long) =
+            ZipEntryRecord(
+                record.name,
+                record.method,
+                record.crc,
+                record.compressedSize,
+                size,
+                record.localHeaderOffset,
+            )
+
+        assertThrows<IOException> { read(bytes, sized(record.size - 1)) }
+        assertThrows<IOException> { read(bytes, sized(record.size + 1)) }
     }
 }

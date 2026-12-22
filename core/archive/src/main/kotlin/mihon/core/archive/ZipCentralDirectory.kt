@@ -1,8 +1,11 @@
 package mihon.core.archive
 
+import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.CRC32
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
 
@@ -10,6 +13,7 @@ import java.util.zip.InflaterInputStream
 internal class ZipEntryRecord(
     val name: String,
     val method: Int,
+    val crc: Long,
     val compressedSize: Long,
     val size: Long,
     val localHeaderOffset: Long,
@@ -59,6 +63,7 @@ internal object ZipCentralDirectory {
             if (at + CENTRAL_HEADER_SIZE > eocd || buffer.getInt(at) != CENTRAL_SIGNATURE) return null
             val flags = buffer.getShort(at + 8).toUShort().toInt()
             val method = buffer.getShort(at + 10).toUShort().toInt()
+            val crc = buffer.getInt(at + 16).toUInt().toLong()
             val compressedSize = buffer.getInt(at + 20).toUInt().toLong()
             val size = buffer.getInt(at + 24).toUInt().toLong()
             val nameLength = buffer.getShort(at + 28).toUShort().toInt()
@@ -74,15 +79,16 @@ internal object ZipCentralDirectory {
             nameReader.position(nameStart)
             nameReader.get(nameBytes)
             val name = nameBytes.decodeToString()
-            records += ZipEntryRecord(name, method, compressedSize, size, localOffset + shift)
+            records += ZipEntryRecord(name, method, crc, compressedSize, size, localOffset + shift)
             at = nameStart + nameLength + extraLength + commentLength
         }
         return records.takeIf { at <= end }
     }
 
     /**
-     * The data of [record] in [bytes], or null when it cannot be read directly: its local header is not
-     * where the central directory says, or it uses a compression method other than stored or deflated.
+     * The data of [record] in [bytes], or null when it cannot be read directly: its local header does not
+     * match the central directory, or it uses a compression method other than stored or deflated. The
+     * stream throws an [IOException] at the end of data whose length or CRC differs from the record's.
      */
     fun open(bytes: ByteBuffer, record: ZipEntryRecord): InputStream? {
         val buffer = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
@@ -90,19 +96,29 @@ internal object ZipCentralDirectory {
         if (header < 0 || header + LOCAL_HEADER_SIZE > buffer.limit()) return null
         val at = header.toInt()
         if (buffer.getInt(at) != LOCAL_SIGNATURE) return null
+        val flags = buffer.getShort(at + 6).toUShort().toInt()
+        val method = buffer.getShort(at + 8).toUShort().toInt()
         val nameLength = buffer.getShort(at + 26).toUShort().toInt()
         val extraLength = buffer.getShort(at + 28).toUShort().toInt()
+        if (flags and FLAG_ENCRYPTED != 0 || method != record.method) return null
+        if (header + LOCAL_HEADER_SIZE + nameLength > buffer.limit()) return null
+        val nameBytes = ByteArray(nameLength)
+        val nameReader = buffer.duplicate()
+        nameReader.position(at + LOCAL_HEADER_SIZE)
+        nameReader.get(nameBytes)
+        if (nameBytes.decodeToString() != record.name) return null
         val dataStart = header + LOCAL_HEADER_SIZE + nameLength + extraLength
         val dataEnd = dataStart + record.compressedSize
         if (dataEnd > buffer.limit()) return null
         buffer.limit(dataEnd.toInt())
         buffer.position(dataStart.toInt())
         val data = buffer.slice()
-        return when (record.method) {
+        val stream = when (record.method) {
             METHOD_STORED -> if (record.compressedSize == record.size) ByteBufferInputStream(data) else null
             METHOD_DEFLATED -> InflatingStream(ByteBufferInputStream(data))
             else -> null
-        }
+        } ?: return null
+        return VerifyingStream(stream, record)
     }
 
     private fun findEndOfCentralDirectory(buffer: ByteBuffer): Int? {
@@ -136,6 +152,57 @@ internal object ZipCentralDirectory {
         }
 
         override fun available(): Int = buffer.remaining()
+    }
+
+    /** Fails when the data runs past or ends short of the record's size, or its CRC differs from the record's. */
+    private class VerifyingStream(input: InputStream, private val record: ZipEntryRecord) : FilterInputStream(input) {
+        private val crc = CRC32()
+        private var count = 0L
+
+        override fun read(): Int {
+            val byte = super.read()
+            if (byte < 0) {
+                verifyEnd()
+            } else {
+                crc.update(byte)
+                count(1)
+            }
+            return byte
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val read = super.read(b, off, len)
+            if (read < 0) {
+                verifyEnd()
+            } else {
+                crc.update(b, off, read)
+                count(read)
+            }
+            return read
+        }
+
+        override fun skip(n: Long): Long {
+            val buffer = ByteArray(8192)
+            var skipped = 0L
+            while (skipped < n) {
+                val read = read(buffer, 0, minOf(buffer.size.toLong(), n - skipped).toInt())
+                if (read < 0) break
+                skipped += read
+            }
+            return skipped
+        }
+
+        override fun markSupported(): Boolean = false
+
+        private fun count(read: Int) {
+            count += read
+            if (count > record.size) throw IOException("${record.name} is longer than its ${record.size} bytes")
+        }
+
+        private fun verifyEnd() {
+            if (count != record.size) throw IOException("${record.name} ended at $count of ${record.size} bytes")
+            if (crc.value != record.crc) throw IOException("${record.name} failed its CRC check")
+        }
     }
 
     /** Raw deflate data; releases its inflater on close, which [InflaterInputStream] leaves to its caller. */
