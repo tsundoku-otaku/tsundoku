@@ -479,7 +479,7 @@
     <string name="novel_snippets_enabled_first">Move enabled snippets first</string>
     <string name="novel_snippet_move_up">Move up</string>
     <string name="novel_snippet_move_down">Move down</string>
-    <string name="novel_regex_find_replace">Regex Find &amp; Replace</string>
+    <string name="novel_regex_find_replace">Find &amp; Replace</string>
     <string name="novel_add_rule">Add rule</string>
     <string name="novel_tag_regex">regex</string>
     <string name="novel_tag_text">text</string>

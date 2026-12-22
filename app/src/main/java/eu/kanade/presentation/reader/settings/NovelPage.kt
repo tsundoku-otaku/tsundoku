@@ -1266,7 +1266,7 @@ private fun RegexEditDialog(
     var title by remember { mutableStateOf(initialRule?.title ?: "") }
     var pattern by remember { mutableStateOf(initialRule?.pattern ?: "") }
     var replacement by remember { mutableStateOf(initialRule?.replacement ?: "") }
-    var isRegex by remember { mutableStateOf(initialRule?.isRegex ?: true) }
+    var isRegex by remember { mutableStateOf(initialRule?.isRegex ?: false) }
     var matchWholeWord by remember { mutableStateOf(initialRule?.matchWholeWord ?: false) }
     var caseSensitive by remember { mutableStateOf(initialRule?.caseSensitive ?: false) }
     var categoryId by remember { mutableStateOf(initialRule?.categoryId ?: initialCategoryId) }
