@@ -2028,12 +2028,27 @@ class JSLibraryProvider(
                         this.options = options || {};
                     };
                     HtmlParser.prototype.write = function(html) {
-                        var self = this;
-                        // Paused: keep the input until resume()
-                        if (self.paused) {
-                            self.pending = (self.pending || '') + html;
+                        // Paused, or called from a callback: queue behind the current input
+                        if (this.paused || this.writing) {
+                            this.pending = (this.pending || '') + html;
                             return this;
                         }
+                        this.writing = true;
+                        try {
+                            this.parseChunk(html);
+                            while (!this.paused && this.pending) {
+                                var next = this.pending;
+                                this.pending = '';
+                                this.parseChunk(next);
+                            }
+                        } finally {
+                            this.writing = false;
+                        }
+                        if (this.ended && !this.paused) this.end();
+                        return this;
+                    };
+                    HtmlParser.prototype.parseChunk = function(html) {
+                        var self = this;
                         // Synthetic close deferred by pause() in onopentag
                         if (self.pendingClose) {
                             var closing = self.pendingClose;
@@ -2113,9 +2128,10 @@ class JSLibraryProvider(
                         }
                         return this;
                     };
-                    HtmlParser.prototype.end = function() {
+                    HtmlParser.prototype.end = function(html) {
+                        if (html) this.write(html);
                         this.ended = true;
-                        if (!this.paused && !this.completed && this.handlers.onend) {
+                        if (!this.paused && !this.writing && !this.completed && this.handlers.onend) {
                             this.completed = true;
                             this.handlers.onend();
                         }
@@ -2145,11 +2161,12 @@ class JSLibraryProvider(
                     };
                     HtmlParser.prototype.resume = function() {
                         if (!this.paused) return;
-                        var rest = this.pending || '';
                         this.paused = false;
+                        // Inside a callback, the running write() carries on
+                        if (this.writing) return;
+                        var rest = this.pending || '';
                         this.pending = '';
                         this.write(rest);
-                        if (this.ended) this.end();
                     };
                     return { Parser: HtmlParser };
                 case '@libs/fetch':
