@@ -433,7 +433,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     )
     private var loadJob: Job? = null
 
-    // The page loadJob shows itself; null for a prepend, whose errors are inline.
+    // The page loadJob is loading and showing. The job outlives the load, as it keeps watching the page.
     private var loadJobPage: ReaderPage? = null
     private var contentJob: Job? = null
     private var appendJob: Job? = null
@@ -487,8 +487,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
 
     private var lastSavedProgress = 0f
 
-    private var isInfiniteScrollNavigation = false
-    private var isInfiniteScrollPrepend = false
     private val chapterQueue = ChapterQueue<ReaderChapter> { it.chapter.id }
 
     // Suppresses JS scroll callbacks while a full-document load + scroll restore is in flight, so a
@@ -2138,10 +2136,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         lastPreloadRequestedNextChapterId = null
         lastPreloadRequestedPrevChapterId = null
 
-        val isPrepend = isInfiniteScrollPrepend
-        isInfiniteScrollPrepend = false
-        isInfiniteScrollNavigation = false
-
         if (loadedChapterIds.contains(chapterId)) {
             logcat(LogPriority.DEBUG) { "NovelWebViewViewer: Chapter $chapterId already loaded, skipping" }
             val index = chapterQueue.indexOf(chapterId)
@@ -2152,14 +2146,14 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             return
         }
 
-        if (!isPrepend && previousPage != null && previousChapterId != chapterId) {
+        if (previousPage != null && previousChapterId != chapterId) {
             flushProgress(previousPage)
             resetProgressBaseline()
         }
 
         if (!keepPausedTtsOnReload) ttsController.stop()
         // A chapter the user picked replaces the narrated one; only a handoff carries narration over.
-        if (!isPrepend && narration.sessionActive && chapterId != narration.boundChapterId && !narration.handoffArmed) {
+        if (narration.sessionActive && chapterId != narration.boundChapterId && !narration.handoffArmed) {
             narration.stop()
         }
 
@@ -2171,20 +2165,20 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
 
         if (page.status == Page.State.Ready && !page.text.isNullOrEmpty()) {
-            if (!isPrepend) hideLoadingIndicator()
-            displayContent(chapters.currChapter, page, isPrepend, isPrepend)
-            if (!isPrepend) activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)
+            hideLoadingIndicator()
+            displayContent(chapters.currChapter, page)
+            activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)
             return
         }
 
-        if (!isPrepend) showLoadingIndicator()
+        showLoadingIndicator()
 
-        loadJobPage = page.takeIf { !isPrepend }
+        loadJobPage = page
         loadJob = scope.launch {
             val loader = page.chapter.pageLoader
             if (loader == null) {
                 logcat(LogPriority.ERROR) { "NovelWebViewViewer: No page loader available" }
-                if (!isPrepend) hideLoadingIndicator()
+                hideLoadingIndicator()
                 releasePagedChapterSwitchIfPending()
                 return@launch
             }
@@ -2196,27 +2190,16 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             page.statusFlow.collectLatest { state ->
                 when (state) {
                     Page.State.Queue, Page.State.LoadPage -> {
-                        if (!isPrepend) showLoadingIndicator()
+                        showLoadingIndicator()
                     }
                     Page.State.Ready -> {
-                        if (!isPrepend) hideLoadingIndicator()
-                        displayContent(chapters.currChapter, page, isPrepend, isPrepend)
-                        if (!isPrepend) activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)
+                        hideLoadingIndicator()
+                        displayContent(chapters.currChapter, page)
+                        activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)
                     }
                     is Page.State.Error -> {
-                        if (isPrepend) {
-                            // A prepend fetch failing must not replace the whole multi-chapter DOM
-                            // (and scroll position) with a full-page error; surface it inline and
-                            // leave the document (and docState) intact.
-                            inlineFeedback.hideInlineLoading(isPrepend = true)
-                            inlineFeedback.showInlineError(
-                                ErrorFormatter.format(state.error).summary,
-                                isPrepend = true,
-                            )
-                        } else {
-                            hideLoadingIndicator()
-                            displayError(state.error)
-                        }
+                        hideLoadingIndicator()
+                        displayError(state.error)
                     }
                     else -> {}
                 }
@@ -3574,7 +3557,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         fun retryChapterLoad() {
             activity.runOnUiThread {
                 if (docState != DocState.ERROR) return@runOnUiThread
-                isInfiniteScrollPrepend = false
                 // The view model's chapters point at the failed chapter even when its page list failed.
                 val page = activity.viewModel.state.value.viewerChapters?.currChapter?.pages?.firstOrNull()
                 // The error page replaced every chapter, so none may be skipped as already loaded.
