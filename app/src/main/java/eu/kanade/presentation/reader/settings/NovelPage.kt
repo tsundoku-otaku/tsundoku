@@ -812,6 +812,25 @@ internal fun ColumnScope.NovelControlsTab(viewModel: ReaderSettingsViewModel, re
 
 @Composable
 internal fun ColumnScope.NovelAdvancedTab(viewModel: ReaderSettingsViewModel, renderingMode: String) {
+    if (renderingMode == "webview") {
+        // Show embedded CSS/JS toggles even when not an EPUB source — these control embedded styles/scripts
+        CheckboxItem(
+            label = "Embedded CSS",
+            pref = viewModel.preferences.enableEpubStyles,
+        )
+
+        CheckboxItem(
+            label = "Embedded JS",
+            pref = viewModel.preferences.enableEpubJs,
+        )
+
+        // Allow user to choose whether source CSS has priority over reader theme
+        CheckboxItem(
+            label = "Source CSS priority",
+            pref = viewModel.preferences.novelSourceCssPriority,
+        )
+    }
+
     RegexReplacementSection(viewModel)
 
     if (renderingMode != "webview") {
@@ -843,23 +862,6 @@ internal fun ColumnScope.NovelAdvancedTab(viewModel: ReaderSettingsViewModel, re
         }
         return
     }
-
-    // Show embedded CSS/JS toggles even when not an EPUB source — these control embedded styles/scripts
-    CheckboxItem(
-        label = "Enable embedded CSS",
-        pref = viewModel.preferences.enableEpubStyles,
-    )
-
-    CheckboxItem(
-        label = "Enable embedded JS",
-        pref = viewModel.preferences.enableEpubJs,
-    )
-
-    // Allow user to choose whether source CSS has priority over reader theme
-    CheckboxItem(
-        label = "Source CSS priority",
-        pref = viewModel.preferences.novelSourceCssPriority,
-    )
 
     SnippetSection(
         title = stringResource(TDMR.strings.pref_novel_css_snippets),

@@ -34,6 +34,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 
 ### Changed
+- Novel reader Advanced tab shows the embedded CSS/JS and source CSS priority checkboxes above the regex rules [@mrissaoussama](https://github.com/mrissaoussama)
 - Novel reader ids, classes, attributes and CSS variables now all use the `td-` prefix (`tsundoku-chapter` is now `td-chapter`) [@mrissaoussama](https://github.com/mrissaoussama) [#508](https://github.com/tsundoku-otaku/tsundoku/pull/508)
 - Novel reader events and `TsundokuTheme` keys now use the `td` prefix (`tsundoku:*` is now `td:*`, `tsundokuReader*` and `tsundokuApp*` are now `tdReader*` and `tdApp*`) [@mrissaoussama](https://github.com/mrissaoussama) [#525](https://github.com/tsundoku-otaku/tsundoku/pull/525)
 - Increase chapter title marquee scroll speed [@mrissaoussama](https://github.com/mrissaoussama) [#472](https://github.com/tsundoku-otaku/tsundoku/pull/472)
