@@ -333,6 +333,11 @@ class ReaderPreferences(
     // Applied to chapter HTML content before rendering in both WebView and TextView modes
     val novelRegexReplacements: Preference<String> = preferenceStore.getString("pref_novel_regex_replacements", "[]")
 
+    val novelRegexEnabled: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_regex_enabled", true)
+    val novelCssSnippetsEnabled: Preference<Boolean> =
+        preferenceStore.getBoolean("pref_novel_css_snippets_enabled", true)
+    val novelJsSnippetsEnabled: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_js_snippets_enabled", true)
+
     // Infinite scroll - automatically load next/previous chapters
     val novelInfiniteScroll: Preference<Boolean> = preferenceStore.getBoolean("pref_novel_infinite_scroll", false)
 

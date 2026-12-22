@@ -631,6 +631,8 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
     // restoreScrollPosition() pushes the new chapter's progress as soon as its document loads.
     override val reportsChapterProgressOnLoad: Boolean get() = true
     private var docState = DocState.LOADING
+    private var styleGeneration = 0
+    private var loadedStyleGeneration = 0
 
     // Real content or an error placeholder is committed. Error counts as ready so a failed load
     // can't block infinite-scroll appends forever; webChapterIsError then suppresses the append.
@@ -1501,6 +1503,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
                     if (docState != DocState.LOADING_REAL) return
                     docState = DocState.READY
                     pagedChapterSwitchPending = false
+                    if (loadedStyleGeneration != styleGeneration) styler.injectStyles()
 
                     styler.injectScript(beforeSnippets = ::injectNarrationScript) { buildTsundokuScript() }
                     styler.injectScrollTracking()
@@ -1670,6 +1673,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             preferences = preferences,
             scope = scope,
             onStyleChanged = { keepPosition ->
+                styleGeneration++
                 val paged = isPagedModeActive()
                 styler.injectStyles(keepPosition = keepPosition && !paged)
                 if (paged) {
@@ -2490,6 +2494,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
         findRequestGeneration++
         activity.dismissFindBar()
 
+        loadedStyleGeneration = styleGeneration
         val stylePayload = styler.buildPayload()
         webView.setBackgroundColor(stylePayload.backgroundColor)
         container.setBackgroundColor(stylePayload.backgroundColor)

@@ -26,12 +26,14 @@ private fun CountDownLatch.awaitUninterruptibly() {
 
 class RegexReplacementsProcessorTest {
 
-    private fun prefs(rulesJson: String, categoriesJson: String = "[]"): ReaderPreferences {
+    private fun prefs(rulesJson: String, categoriesJson: String = "[]", enabled: Boolean = true): ReaderPreferences {
         val pref: Preference<String> = mockk { every { get() } returns rulesJson }
         val categoriesPref: Preference<String> = mockk { every { get() } returns categoriesJson }
+        val enabledPref: Preference<Boolean> = mockk { every { get() } returns enabled }
         return mockk<ReaderPreferences>().apply {
             every { novelRegexReplacements } returns pref
             every { novelRegexCategories } returns categoriesPref
+            every { novelRegexEnabled } returns enabledPref
         }
     }
 
@@ -64,6 +66,13 @@ class RegexReplacementsProcessorTest {
         assertEquals("blue cat", result)
         val reenabled = categories.replace("false", "true")
         assertEquals("blue dog", RegexReplacementsProcessor.apply("red cat", prefs(rulesJson(off, on), reenabled)))
+    }
+
+    @Test
+    fun `rules leave the content unchanged while regex is off`() {
+        val rules = rulesJson(rule("cat", "dog"))
+        assertEquals("red cat", RegexReplacementsProcessor.apply("red cat", prefs(rules, enabled = false)))
+        assertEquals("red dog", RegexReplacementsProcessor.apply("red cat", prefs(rules)))
     }
 
     @Test

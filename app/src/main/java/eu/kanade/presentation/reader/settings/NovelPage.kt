@@ -21,8 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.outlined.FormatAlignRight
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.FormatAlignCenter
 import androidx.compose.material.icons.outlined.FormatAlignJustify
 import androidx.compose.material.icons.outlined.Palette
@@ -812,6 +810,25 @@ internal fun ColumnScope.NovelControlsTab(viewModel: ReaderSettingsViewModel, re
 
 @Composable
 internal fun ColumnScope.NovelAdvancedTab(viewModel: ReaderSettingsViewModel, renderingMode: String) {
+    if (renderingMode == "webview") {
+        // Show embedded CSS/JS toggles even when not an EPUB source — these control embedded styles/scripts
+        CheckboxItem(
+            label = "Embedded CSS",
+            pref = viewModel.preferences.enableEpubStyles,
+        )
+
+        CheckboxItem(
+            label = "Embedded JS",
+            pref = viewModel.preferences.enableEpubJs,
+        )
+
+        // Allow user to choose whether source CSS has priority over reader theme
+        CheckboxItem(
+            label = "Source CSS priority",
+            pref = viewModel.preferences.novelSourceCssPriority,
+        )
+    }
+
     RegexReplacementSection(viewModel)
 
     if (renderingMode != "webview") {
@@ -844,33 +861,18 @@ internal fun ColumnScope.NovelAdvancedTab(viewModel: ReaderSettingsViewModel, re
         return
     }
 
-    // Show embedded CSS/JS toggles even when not an EPUB source — these control embedded styles/scripts
-    CheckboxItem(
-        label = "Enable embedded CSS",
-        pref = viewModel.preferences.enableEpubStyles,
-    )
-
-    CheckboxItem(
-        label = "Enable embedded JS",
-        pref = viewModel.preferences.enableEpubJs,
-    )
-
-    // Allow user to choose whether source CSS has priority over reader theme
-    CheckboxItem(
-        label = "Source CSS priority",
-        pref = viewModel.preferences.novelSourceCssPriority,
-    )
-
     SnippetSection(
         title = stringResource(TDMR.strings.pref_novel_css_snippets),
         snippetsPref = viewModel.preferences.novelCustomCssSnippets,
         categoriesPref = viewModel.preferences.novelCssCategories,
+        enabledPref = viewModel.preferences.novelCssSnippetsEnabled,
         isJs = false,
     )
     SnippetSection(
         title = stringResource(TDMR.strings.pref_novel_js_snippets),
         snippetsPref = viewModel.preferences.novelCustomJsSnippets,
         categoriesPref = viewModel.preferences.novelJsCategories,
+        enabledPref = viewModel.preferences.novelJsSnippetsEnabled,
         isJs = true,
     )
 }
@@ -932,8 +934,10 @@ private fun SnippetSection(
     title: String,
     snippetsPref: Preference<String>,
     categoriesPref: Preference<String>,
+    enabledPref: Preference<Boolean>,
     isJs: Boolean,
 ) {
+    val sectionEnabled by enabledPref.collectAsState()
     val snippetsJson by snippetsPref.collectAsState()
     val categoriesJson by categoriesPref.collectAsState()
     val decoded = remember(snippetsJson) { decodeSnippetsOrNull(snippetsJson) }
@@ -979,7 +983,8 @@ private fun SnippetSection(
     CategorizedSection(
         stateKey = if (isJs) "js" else "css",
         title = title,
-        icon = Icons.Outlined.Code,
+        enabled = sectionEnabled,
+        onEnabledChange = enabledPref::set,
         entries = entries,
         categories = categories,
         emptyText = stringResource(TDMR.strings.novel_no_snippets),
@@ -1146,6 +1151,7 @@ private fun SnippetEditDialog(
 private fun RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
     val rulesPref = viewModel.preferences.novelRegexReplacements
     val categoriesPref = viewModel.preferences.novelRegexCategories
+    val regexEnabled by viewModel.preferences.novelRegexEnabled.collectAsState()
     val rulesJson by rulesPref.collectAsState()
     val categoriesJson by categoriesPref.collectAsState()
     val decoded = remember(rulesJson) { decodeRegexRulesOrNull(rulesJson) }
@@ -1208,7 +1214,8 @@ private fun RegexReplacementSection(viewModel: ReaderSettingsViewModel) {
     CategorizedSection(
         stateKey = "regex",
         title = stringResource(TDMR.strings.novel_regex_find_replace),
-        icon = Icons.Outlined.FindReplace,
+        enabled = regexEnabled,
+        onEnabledChange = viewModel.preferences.novelRegexEnabled::set,
         entries = entries,
         categories = categories,
         emptyText = stringResource(TDMR.strings.novel_no_rules),
@@ -1259,7 +1266,7 @@ private fun RegexEditDialog(
     var title by remember { mutableStateOf(initialRule?.title ?: "") }
     var pattern by remember { mutableStateOf(initialRule?.pattern ?: "") }
     var replacement by remember { mutableStateOf(initialRule?.replacement ?: "") }
-    var isRegex by remember { mutableStateOf(initialRule?.isRegex ?: true) }
+    var isRegex by remember { mutableStateOf(initialRule?.isRegex ?: false) }
     var matchWholeWord by remember { mutableStateOf(initialRule?.matchWholeWord ?: false) }
     var caseSensitive by remember { mutableStateOf(initialRule?.caseSensitive ?: false) }
     var categoryId by remember { mutableStateOf(initialRule?.categoryId ?: initialCategoryId) }
