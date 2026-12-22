@@ -2314,6 +2314,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             currentChapters = chapters
             return
         }
+        loadJob?.cancel()
         renderGeneration++
         val newChapterId = chapters.currChapter.chapter.id
         // A move to another chapter abandons a link target still loading. A re-render of the shown
@@ -2356,7 +2357,6 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
             stopTts()
         }
 
-        loadJob?.cancel()
         val previousChapterId = currentPage?.chapter?.chapter?.id
         currentPage = page
         currentChapters = chapters

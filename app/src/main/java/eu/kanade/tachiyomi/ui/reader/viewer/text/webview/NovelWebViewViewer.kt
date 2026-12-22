@@ -2106,6 +2106,7 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             currentChapters = chapters
             return
         }
+        loadJob?.cancel()
         // A getPageList failure leaves the chapter in Error state with no pages - must be checked
         // before the null-pages early return below, which would otherwise swallow it silently.
         val chapterLoadError = (chapters.currChapter.state as? ReaderChapter.State.Error)?.error
@@ -2120,8 +2121,6 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             releasePagedChapterSwitchIfPending()
             return
         }
-
-        loadJob?.cancel()
 
         val previousPage = currentPage
         val previousChapterId = previousPage?.chapter?.chapter?.id
@@ -2141,6 +2140,12 @@ class NovelWebViewViewer(val activity: ReaderActivity) : NovelReaderViewer {
             val index = chapterQueue.indexOf(chapterId)
             if (index >= 0) {
                 currentChapterIndex = index
+            }
+            if (previousPage != null && previousChapterId != chapterId) {
+                flushProgress(previousPage)
+                lastSavedProgress = 0f
+                lastPersistedPercent = -1
+                awaitingFirstScrollSample = true
             }
             releasePagedChapterSwitchIfPending()
             return
