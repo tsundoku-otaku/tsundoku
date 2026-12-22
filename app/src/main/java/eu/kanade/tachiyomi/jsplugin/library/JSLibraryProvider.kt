@@ -2034,6 +2034,16 @@ class JSLibraryProvider(
                             self.pending = (self.pending || '') + html;
                             return this;
                         }
+                        // Synthetic close deferred by pause() in onopentag
+                        if (self.pendingClose) {
+                            var closing = self.pendingClose;
+                            self.pendingClose = null;
+                            if (self.handlers.onclosetag) self.handlers.onclosetag(closing);
+                            if (self.paused) {
+                                self.pending = html + (self.pending || '');
+                                return this;
+                            }
+                        }
                         // Use a simple regex-based HTML parser
                         var tagRegex = /<(\/?)(\w+)([^>]*)>/g;
                         var lastIndex = 0;
@@ -2080,7 +2090,9 @@ class JSLibraryProvider(
                                 var selfClosing = ['br', 'hr', 'img', 'input', 'meta', 'link', 'area', 'base', 'col', 'embed', 'param', 'source', 'track', 'wbr'];
                                 var isSelfClose = selfClosing.indexOf(tagName) !== -1 || /\/\s*${'$'}/.test(attrStr);
                                 if (isSelfClose) {
-                                    if (self.handlers.onclosetag) {
+                                    if (self.paused) {
+                                        self.pendingClose = tagName;
+                                    } else if (self.handlers.onclosetag) {
                                         self.handlers.onclosetag(tagName);
                                     }
                                 }
@@ -2114,6 +2126,7 @@ class JSLibraryProvider(
                         this.ended = false;
                         this.completed = false;
                         this.pending = '';
+                        this.pendingClose = null;
                         return this;
                     };
                     HtmlParser.prototype.parseComplete = function(html) {
