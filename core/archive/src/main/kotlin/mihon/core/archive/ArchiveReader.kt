@@ -7,7 +7,6 @@ import me.zhanghai.android.libarchive.ArchiveException
 import java.io.Closeable
 import java.io.FileInputStream
 import java.io.InputStream
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 
 /**
@@ -29,31 +28,41 @@ class ArchiveReader(pfd: ParcelFileDescriptor, indexEntries: Boolean = false) : 
 
     fun getInputStream(entryName: String): InputStream? = openEntry(entryName)?.second
 
-    /** The bytes of the archive, kept only while [index] is used. */
-    private val bytes: ByteBuffer?
+    /** A copy of the archive's descriptor, kept open for [file] only while there is an [index]. */
+    private val indexDescriptor: ParcelFileDescriptor?
+
+    /** The archive file, read with positional reads for indexed entries. */
+    private val file: FileChannel?
 
     /** Entry name to the entry and its central directory record, when indexed. */
     private val index: Map<String, Pair<ArchiveEntry, ZipEntryRecord>>?
 
     init {
-        var indexedBytes: ByteBuffer? = null
+        var descriptor: ParcelFileDescriptor? = null
+        var channel: FileChannel? = null
         var indexed: Map<String, Pair<ArchiveEntry, ZipEntryRecord>>? = null
-        if (indexEntries && size in 1..Int.MAX_VALUE) {
+        if (indexEntries) {
             try {
-                // Not closed: closing a stream over a borrowed descriptor can close the caller's descriptor.
-                val mapped = FileInputStream(pfd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, 0, size)
-                indexed = buildIndex(mapped)
-                if (indexed != null) indexedBytes = mapped
+                descriptor = pfd.dup()
+                // The stream does not own the descriptor; closing [descriptor] releases it.
+                channel = FileInputStream(descriptor.fileDescriptor).channel
+                indexed = buildIndex(channel)
             } catch (e: Exception) {
                 indexed = null
             }
+            if (indexed == null) {
+                descriptor?.close()
+                descriptor = null
+                channel = null
+            }
         }
-        bytes = indexedBytes
+        indexDescriptor = descriptor
+        file = channel
         index = indexed
     }
 
-    private fun buildIndex(mapped: ByteBuffer): Map<String, Pair<ArchiveEntry, ZipEntryRecord>>? {
-        val records = ZipCentralDirectory.read(mapped) ?: return null
+    private fun buildIndex(file: FileChannel): Map<String, Pair<ArchiveEntry, ZipEntryRecord>>? {
+        val records = ZipCentralDirectory.read(file) ?: return null
         val listed = useEntries { entries -> entries.toList() }
         // Trusted only if it lists exactly the entries the regular listing does.
         entryIndex(listed.map { it.name }, records.map { it.name to it.localHeaderOffset }) ?: return null
@@ -65,7 +74,7 @@ class ArchiveReader(pfd: ParcelFileDescriptor, indexEntries: Boolean = false) : 
         index?.let { entries ->
             // The index lists every entry, so a name it lacks is not in the archive.
             val (entry, record) = entries[entryName] ?: return null
-            ZipCentralDirectory.open(bytes!!, record)?.let { return entry to it }
+            ZipCentralDirectory.open(file!!, record)?.let { return entry to it }
         }
         val archive = ArchiveInputStream(address, size)
         try {
@@ -85,6 +94,7 @@ class ArchiveReader(pfd: ParcelFileDescriptor, indexEntries: Boolean = false) : 
 
     override fun close() {
         Os.munmap(address, size)
+        indexDescriptor?.close()
     }
 
     internal companion object {
