@@ -505,7 +505,13 @@ class LocalNovelSource(
             check(!closed) { "Chapter text reader is closed" }
             epubs.getOrPut(filePath) {
                 // Index the archive once so each chapter opens directly instead of scanning the book.
-                EpubReader(file.archiveReader(context, indexEntries = true))
+                val reader = file.archiveReader(context, indexEntries = true)
+                try {
+                    EpubReader(reader)
+                } catch (e: Throwable) {
+                    reader.close()
+                    throw e
+                }
             }
         }
 
