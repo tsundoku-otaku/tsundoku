@@ -2047,7 +2047,7 @@ class JSLibraryProvider(
                                     self.handlers.ontext(text);
                                 }
                                 if (self.paused) {
-                                    self.pending = html.substring(match.index);
+                                    self.pending = html.substring(match.index) + (self.pending || '');
                                     return this;
                                 }
                             }
@@ -2087,7 +2087,7 @@ class JSLibraryProvider(
                             }
                             lastIndex = tagRegex.lastIndex;
                             if (self.paused) {
-                                self.pending = html.substring(lastIndex);
+                                self.pending = html.substring(lastIndex) + (self.pending || '');
                                 return this;
                             }
                         }
@@ -2103,7 +2103,8 @@ class JSLibraryProvider(
                     };
                     HtmlParser.prototype.end = function() {
                         this.ended = true;
-                        if (!this.paused && this.handlers.onend) {
+                        if (!this.paused && !this.completed && this.handlers.onend) {
+                            this.completed = true;
                             this.handlers.onend();
                         }
                         return this;
@@ -2111,10 +2112,12 @@ class JSLibraryProvider(
                     HtmlParser.prototype.reset = function() {
                         this.paused = false;
                         this.ended = false;
+                        this.completed = false;
                         this.pending = '';
                         return this;
                     };
                     HtmlParser.prototype.parseComplete = function(html) {
+                        this.reset();
                         this.write(html);
                         this.end();
                         return this;
