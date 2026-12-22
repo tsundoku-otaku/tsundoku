@@ -74,6 +74,19 @@ class NovelChapterLoadErrorTest {
     }
 
     @Test
+    fun `a fetch still running after its timeout error is handled while watched`() {
+        val timeout = Exception("timeout")
+        val (chapter, page) = chapterWithPage(Page.State.LoadPage)
+
+        assertTrue(NovelChapterLoadError.isHandled(chapter, shown = timeout, loadingPage = page))
+        assertFalse(NovelChapterLoadError.isHandled(chapter, shown = timeout, loadingPage = null))
+        assertFalse(NovelChapterLoadError.isHandled(chapter, shown = null, loadingPage = page))
+
+        page.status = Page.State.Error(Exception("404"))
+        assertTrue(NovelChapterLoadError.isHandled(chapter, shown = timeout, loadingPage = page))
+    }
+
+    @Test
     fun `a loaded chapter has nothing handled`() {
         val (chapter, page) = chapterWithPage(Page.State.Ready)
         page.text = "text"

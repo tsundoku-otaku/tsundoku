@@ -2408,11 +2408,12 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
                 hideLoadingIndicator()
                 abortPendingTtsOnLoadFailure()
                 displayError(e)
-                return@launch
+                page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
             }
             when (state) {
                 Page.State.Ready -> {
                     hideLoadingIndicator()
+                    shownErrorView?.let(contentContainer::removeView)
                     displayChapter(chapters.currChapter, page)
                     restoreProgress(page)
                     activity.viewModel.setNovelVisibleChapter(page.chapter.chapter)

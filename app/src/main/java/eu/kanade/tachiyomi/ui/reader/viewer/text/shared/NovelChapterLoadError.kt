@@ -12,13 +12,15 @@ object NovelChapterLoadError {
             ?: (chapter.pages?.firstOrNull()?.status as? Page.State.Error)?.error
 
     /**
-     * Whether the chapter's error is already [shown], or will be by the running load of [loadingPage].
+     * Whether the chapter's error is already [shown], or the viewer's job still watching [loadingPage] will show
+     * its outcome: an error it has yet to show, or the end of a fetch that outlived its timeout error.
      * Loading again would refetch, as the loader re-queues a page in Error. A retry has new pages, so it still loads.
      */
     fun isHandled(chapter: ReaderChapter, shown: Throwable?, loadingPage: ReaderPage?): Boolean {
-        val error = of(chapter) ?: return false
-        if (error === shown) return true
-        return loadingPage != null && chapter.state !is ReaderChapter.State.Error &&
-            loadingPage === chapter.pages?.firstOrNull()
+        val error = of(chapter)
+        if (error != null && error === shown) return true
+        val page = chapter.pages?.firstOrNull()
+        if (loadingPage == null || loadingPage !== page || chapter.state is ReaderChapter.State.Error) return false
+        return error != null || (shown != null && page.status == Page.State.LoadPage)
     }
 }
