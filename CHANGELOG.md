@@ -12,7 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Added
-- Novel reader regex, CSS snippet and JS snippet sections each have a switch to turn the whole section off without changing which entries are on; adding, sorting and new categories moved to an overflow menu [@mrissaoussama](https://github.com/mrissaoussama)
+- Novel reader find & replace, CSS snippet and JS snippet sections each have a switch to turn the whole section off without changing which entries are on; adding, sorting and new categories moved to an overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#536](https://github.com/tsundoku-otaku/tsundoku/pull/536)
 - Add find in chapter to the novel reader [@prabinpanta0](https://github.com/prabinpanta0)
 - Add dictionary to context menu [@wasu-code](https://github.com/wasu-code) [#473](https://github.com/tsundoku-otaku/tsundoku/pull/473)
 - Filter presets can save the search text [@mrissaoussama](https://github.com/mrissaoussama) [#448](https://github.com/tsundoku-otaku/tsundoku/pull/448)
@@ -35,8 +35,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 
 ### Changed
-- Novel reader find & replace rules start as plain text instead of regex, and the section is titled Find & Replace [@mrissaoussama](https://github.com/mrissaoussama)
-- Novel reader Advanced tab shows the embedded CSS/JS and source CSS priority checkboxes above the regex rules [@mrissaoussama](https://github.com/mrissaoussama)
+- Novel reader find & replace rules start as plain text instead of regex, and the section is titled Find & Replace [@mrissaoussama](https://github.com/mrissaoussama) [#536](https://github.com/tsundoku-otaku/tsundoku/pull/536)
+- Novel reader Advanced tab shows the embedded CSS/JS and source CSS priority checkboxes above the find & replace rules [@mrissaoussama](https://github.com/mrissaoussama) [#536](https://github.com/tsundoku-otaku/tsundoku/pull/536)
 - Novel reader ids, classes, attributes and CSS variables now all use the `td-` prefix (`tsundoku-chapter` is now `td-chapter`) [@mrissaoussama](https://github.com/mrissaoussama) [#508](https://github.com/tsundoku-otaku/tsundoku/pull/508)
 - Novel reader events and `TsundokuTheme` keys now use the `td` prefix (`tsundoku:*` is now `td:*`, `tsundokuReader*` and `tsundokuApp*` are now `tdReader*` and `tdApp*`) [@mrissaoussama](https://github.com/mrissaoussama) [#525](https://github.com/tsundoku-otaku/tsundoku/pull/525)
 - Increase chapter title marquee scroll speed [@mrissaoussama](https://github.com/mrissaoussama) [#472](https://github.com/tsundoku-otaku/tsundoku/pull/472)
