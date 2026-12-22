@@ -49,6 +49,10 @@ class ArchiveReader(pfd: ParcelFileDescriptor, indexEntries: Boolean = false) : 
                 indexed = buildIndex(channel)
             } catch (e: Exception) {
                 indexed = null
+            } catch (e: Throwable) {
+                descriptor?.close()
+                Os.munmap(address, size)
+                throw e
             }
             if (indexed == null) {
                 descriptor?.close()

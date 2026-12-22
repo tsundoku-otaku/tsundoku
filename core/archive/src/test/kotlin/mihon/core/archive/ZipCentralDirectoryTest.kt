@@ -117,6 +117,17 @@ class ZipCentralDirectoryTest {
     }
 
     @Test
+    fun `a central directory larger than the read limit is not read`() {
+        val cdSize = 17 * 1024 * 1024
+        val eocd = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x06054b50).putShort(0).putShort(0).putShort(1).putShort(1)
+            .putInt(cdSize).putInt(0).putShort(0)
+            .array()
+
+        assertNull(ZipCentralDirectory.read(channel(ByteArray(cdSize) + eocd)))
+    }
+
+    @Test
     fun `bytes that are not a whole ZIP archive are not indexed`() {
         val bytes = zip { deflated("a.txt", chapter) }
 

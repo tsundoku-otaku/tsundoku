@@ -34,6 +34,9 @@ internal object ZipCentralDirectory {
     private const val LOCAL_HEADER_SIZE = 30
     private const val MAX_COMMENT = 0xFFFF
     private const val FLAG_ENCRYPTED = 0x1
+
+    /** Largest central directory read into memory; a bigger one is left to the regular lookup. */
+    private const val MAX_DIRECTORY_SIZE = 16L * 1024 * 1024
     const val METHOD_STORED = 0
     const val METHOD_DEFLATED = 8
 
@@ -58,7 +61,8 @@ internal object ZipCentralDirectory {
         // Data prepended to the archive shifts every offset the archive records by the same amount.
         val cdStart = eocd - cdSize
         val shift = cdStart - cdOffset
-        if (cdStart < 0 || shift < 0 || cdSize > Int.MAX_VALUE) return null
+        if (cdStart < 0 || shift < 0 || cdSize > MAX_DIRECTORY_SIZE) return null
+        if (cdSize < totalEntries.toLong() * CENTRAL_HEADER_SIZE) return null
         val directory = file.readAt(cdStart, cdSize.toInt()) ?: return null
         val cdEnd = directory.limit()
 
