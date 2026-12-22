@@ -65,6 +65,7 @@ object RegexReplacementsProcessor {
         )
 
     fun apply(content: String, preferences: ReaderPreferences): String {
+        if (!preferences.novelRegexEnabled.get()) return content
         val rulesJson = preferences.novelRegexReplacements.get()
         if (rulesJson.isBlank() || rulesJson == "[]") return content
         val categoriesJson = preferences.novelRegexCategories.get()

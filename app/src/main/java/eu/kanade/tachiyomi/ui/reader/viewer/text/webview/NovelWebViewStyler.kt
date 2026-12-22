@@ -76,10 +76,11 @@ internal class NovelWebViewStyler(
         val textColorHex = ThemeUtils.colorToHex(finalTextColor)
         val linkColorHex = ThemeUtils.colorToHex(ThemeUtils.getLinkColor(activity, finalBgColor, finalTextColor))
 
-        val customCss = preferences.novelCustomCss.get()
+        val cssEnabled = preferences.novelCssSnippetsEnabled.get()
+        val customCss = if (cssEnabled) preferences.novelCustomCss.get() else ""
         val useOriginalFonts = preferences.novelUseOriginalFonts.get()
 
-        val cssSnippetsJson = preferences.novelCustomCssSnippets.get()
+        val cssSnippetsJson = if (cssEnabled) preferences.novelCustomCssSnippets.get() else "[]"
         val cssCategories = decodeCategoriesOrEmpty(preferences.novelCssCategories.get())
         val enabledSnippetsCss = try {
             val snippets = SnippetJson.decodeFromString<List<CodeSnippet>>(cssSnippetsJson)
@@ -282,6 +283,7 @@ internal class NovelWebViewStyler(
         beforeSnippets: () -> Unit = {},
         buildTsundokuScript: () -> String,
     ) {
+        val jsEnabled = preferences.novelJsSnippetsEnabled.get()
         evaluateJs(buildTsundokuScript())
         injectContrastGuard()
         beforeSnippets()
@@ -289,13 +291,13 @@ internal class NovelWebViewStyler(
         // Appends re-run only runOnAppend snippets; one-shot code stays on the initial load so it
         // doesn't fire again on every appended chapter.
         if (!isAppend) {
-            val customJs = preferences.novelCustomJs.get()
+            val customJs = if (jsEnabled) preferences.novelCustomJs.get() else ""
             val shouldRunCustomJs = !reapplyChangedOnly || lastAppliedCustomJs != customJs
             if (customJs.isNotBlank() && shouldRunCustomJs) evaluateJs(customJs)
             lastAppliedCustomJs = customJs
         }
 
-        val jsSnippetsJson = preferences.novelCustomJsSnippets.get()
+        val jsSnippetsJson = if (jsEnabled) preferences.novelCustomJsSnippets.get() else "[]"
         val jsCategories = decodeCategoriesOrEmpty(preferences.novelJsCategories.get())
         val enabledSnippets = try {
             // Same id repair as the settings sheet, so saving it doesn't make a snippet look new

@@ -7,9 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -28,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
@@ -40,7 +38,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,7 +78,8 @@ private val expandedCategoryIds = mutableStateMapOf<String, Boolean>()
 internal fun CategorizedSection(
     stateKey: String,
     title: String,
-    icon: ImageVector,
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
     entries: List<ManagedEntry>,
     categories: List<SnippetCategory>,
     emptyText: String,
@@ -92,6 +92,7 @@ internal fun CategorizedSection(
     var pendingDeleteEntry by remember { mutableStateOf<String?>(null) }
     var pendingDeleteCategory by remember { mutableStateOf<String?>(null) }
     var showNewCategory by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     var renamingCategory by remember { mutableStateOf<SnippetCategory?>(null) }
 
     Column(
@@ -113,7 +114,7 @@ internal fun CategorizedSection(
                     .padding(vertical = MaterialTheme.padding.small),
             ) {
                 Icon(
-                    imageVector = icon,
+                    imageVector = if (collapsed) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp,
                     contentDescription = null,
                     modifier = Modifier.padding(end = MaterialTheme.padding.small),
                 )
@@ -122,31 +123,46 @@ internal fun CategorizedSection(
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(
-                    imageVector = if (collapsed) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp,
-                    contentDescription = null,
-                    modifier = Modifier.padding(start = MaterialTheme.padding.extraSmall),
                 )
             }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
+                modifier = Modifier.semantics { contentDescription = title },
+            )
             if (!loadFailed && !collapsed) {
-                if (entries.size > 1) {
-                    IconButton(onClick = actions.onSortEnabledFirst) {
+                Column {
+                    IconButton(onClick = { menuOpen = true }) {
                         Icon(
-                            Icons.AutoMirrored.Outlined.Sort,
-                            contentDescription = stringResource(TDMR.strings.novel_snippets_enabled_first),
+                            Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(MR.strings.action_menu_overflow_description),
                         )
                     }
-                }
-                IconButton(onClick = { showNewCategory = true }) {
-                    Icon(
-                        Icons.Outlined.CreateNewFolder,
-                        contentDescription = stringResource(TDMR.strings.novel_new_category),
-                    )
-                }
-                IconButton(onClick = { actions.onAddEntry(null) }) {
-                    Icon(Icons.Outlined.Add, contentDescription = addContentDescription)
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(addContentDescription) },
+                            onClick = {
+                                menuOpen = false
+                                actions.onAddEntry(null)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(TDMR.strings.novel_new_category)) },
+                            onClick = {
+                                menuOpen = false
+                                showNewCategory = true
+                            },
+                        )
+                        if (entries.size > 1) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(TDMR.strings.novel_snippets_enabled_first)) },
+                                onClick = {
+                                    menuOpen = false
+                                    actions.onSortEnabledFirst()
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
