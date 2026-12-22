@@ -8,11 +8,7 @@ import java.nio.ByteBuffer
 import kotlin.concurrent.Volatile
 import mihon.core.archive.ArchiveEntry as MihonArchiveEntry
 
-/**
- * @param streamableZip read [buffer] as a stream of ZIP entries starting at a local entry header, as
- *   when opening a ZIP archive directly at one entry, instead of detecting the format of a whole archive.
- */
-internal class ArchiveInputStream(buffer: Long, size: Long, streamableZip: Boolean = false) : InputStream() {
+internal class ArchiveInputStream(buffer: Long, size: Long) : InputStream() {
     private val lock = Any()
 
     @Volatile
@@ -23,12 +19,8 @@ internal class ArchiveInputStream(buffer: Long, size: Long, streamableZip: Boole
     init {
         try {
             Archive.setCharset(archive, Charsets.UTF_8.name().toByteArray())
-            if (streamableZip) {
-                Archive.readSupportFormatZipStreamable(archive)
-            } else {
-                Archive.readSupportFilterAll(archive)
-                Archive.readSupportFormatAll(archive)
-            }
+            Archive.readSupportFilterAll(archive)
+            Archive.readSupportFormatAll(archive)
             Archive.readOpenMemoryUnsafe(archive, buffer, size)
         } catch (e: ArchiveException) {
             close()
@@ -63,9 +55,6 @@ internal class ArchiveInputStream(buffer: Long, size: Long, streamableZip: Boole
 
         Archive.readFree(archive)
     }
-
-    /** Offset of the most recently read entry header within the archive. */
-    fun headerPosition(): Long = Archive.readHeaderPosition(archive)
 
     fun getNextEntry(): MihonArchiveEntry? {
         return Archive.readNextHeader(archive).takeUnless { it == 0L }?.let { entry ->

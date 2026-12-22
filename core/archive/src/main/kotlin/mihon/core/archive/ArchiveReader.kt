@@ -5,10 +5,17 @@ import android.system.Os
 import android.system.OsConstants
 import me.zhanghai.android.libarchive.ArchiveException
 import java.io.Closeable
+import java.io.FileInputStream
 import java.io.InputStream
-import kotlin.concurrent.Volatile
+import java.nio.channels.FileChannel
 
-class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
+/**
+ * @param indexEntries index a ZIP-based archive (EPUB, CBZ) by its central directory, so later [openEntry]
+ *   and [getInputStream] calls open an entry directly instead of reading past every entry before it.
+ *   Worth it when many entries will be read from one open archive. For any other format, or when the
+ *   index cannot be built, lookups keep scanning from the start.
+ */
+class ArchiveReader(pfd: ParcelFileDescriptor, indexEntries: Boolean = false) : Closeable {
     private val size = pfd.statSize
     private val address = Os.mmap(0, size, OsConstants.PROT_READ, OsConstants.MAP_PRIVATE, pfd.fileDescriptor, 0)
 
@@ -21,42 +28,57 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
 
     fun getInputStream(entryName: String): InputStream? = openEntry(entryName)?.second
 
-    /** Entry name to the offset of its header, once [indexEntries] has indexed a ZIP archive. */
-    @Volatile
-    private var entryOffsets: Map<String, Long>? = null
+    /** A copy of the archive's descriptor, kept open for [file] only while there is an [index]. */
+    private val indexDescriptor: ParcelFileDescriptor?
 
-    /**
-     * Records where every entry starts, so later [openEntry] and [getInputStream] calls open an entry
-     * directly instead of reading past every entry before it. Worth it when many entries will be read
-     * from one open archive. Only ZIP-based archives (EPUB, CBZ) are indexed; for any other format, or
-     * when the index cannot be built, lookups keep scanning from the start. Call it before sharing the
-     * reader between threads.
-     */
-    fun indexEntries() {
-        if (entryOffsets != null) return
-        entryOffsets = try {
-            val names = useEntries { entries -> entries.map { it.name }.toList() }
-            // Header positions are only file offsets when the entries are read as a stream of local
-            // headers, so index with the streamable reader and trust it only if it lists the same entries.
-            val records = ArchiveInputStream(address, size, streamableZip = true).use { archive ->
-                buildList {
-                    while (true) {
-                        val entry = archive.getNextEntry() ?: break
-                        add(entry.name to archive.headerPosition())
-                    }
-                }
+    /** The archive file, read with positional reads for indexed entries. */
+    private val file: FileChannel?
+
+    /** Entry name to the entry and its central directory record, when indexed. */
+    private val index: Map<String, Pair<ArchiveEntry, ZipEntryRecord>>?
+
+    init {
+        var descriptor: ParcelFileDescriptor? = null
+        var channel: FileChannel? = null
+        var indexed: Map<String, Pair<ArchiveEntry, ZipEntryRecord>>? = null
+        if (indexEntries) {
+            try {
+                descriptor = pfd.dup()
+                // The stream does not own the descriptor; closing [descriptor] releases it.
+                channel = FileInputStream(descriptor.fileDescriptor).channel
+                indexed = buildIndex(channel)
+            } catch (e: Exception) {
+                indexed = null
+            } catch (e: Throwable) {
+                descriptor?.close()
+                Os.munmap(address, size)
+                throw e
             }
-            entryIndex(names, records)
-        } catch (e: ArchiveException) {
-            null
+            if (indexed == null) {
+                descriptor?.close()
+                descriptor = null
+                channel = null
+            }
         }
+        indexDescriptor = descriptor
+        file = channel
+        index = indexed
+    }
+
+    private fun buildIndex(file: FileChannel): Map<String, Pair<ArchiveEntry, ZipEntryRecord>>? {
+        val records = ZipCentralDirectory.read(file) ?: return null
+        val listed = useEntries { entries -> entries.toList() }
+        // Trusted only if it lists exactly the entries the regular listing does.
+        entryIndex(listed.map { it.name }, records.map { it.name to it.localHeaderOffset }) ?: return null
+        val byName = records.associateBy { it.name }
+        return listed.associate { entry -> entry.name to (entry to byName.getValue(entry.name)) }
     }
 
     fun openEntry(entryName: String): Pair<ArchiveEntry, InputStream>? {
-        entryOffsets?.let { offsets ->
+        index?.let { entries ->
             // The index lists every entry, so a name it lacks is not in the archive.
-            val offset = offsets[entryName] ?: return null
-            openEntryAt(offset, entryName)?.let { return it }
+            val (entry, record) = entries[entryName] ?: return null
+            ZipCentralDirectory.open(file!!, record)?.let { return entry to it }
         }
         val archive = ArchiveInputStream(address, size)
         try {
@@ -74,36 +96,16 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
         return null
     }
 
-    /** Opens the archive at the header of [entryName], or returns null if it is not found there. */
-    private fun openEntryAt(offset: Long, entryName: String): Pair<ArchiveEntry, InputStream>? {
-        if (offset !in 0..<size) return null
-        val archive = try {
-            ArchiveInputStream(address + offset, size - offset, streamableZip = true)
-        } catch (e: ArchiveException) {
-            return null
-        }
-        val entry = try {
-            archive.getNextEntry()
-        } catch (e: ArchiveException) {
-            null
-        }
-        // An entry whose size only follows its data is left to the regular lookup.
-        if (entry != null && entry.name == entryName && entry.size >= 0) return entry to archive
-        archive.close()
-        return null
-    }
-
     override fun close() {
         Os.munmap(address, size)
+        indexDescriptor?.close()
     }
 
     internal companion object {
         /**
-         * The offset of every entry, from the [records] (name, header offset) of a walk over the local
-         * headers, or null when that walk cannot stand in for the regular [names] listing. Each name has
-         * to appear exactly once on both sides: an archive that was updated in place can keep an
-         * outdated local copy of an entry next to the one its central directory lists, and only the
-         * regular listing knows which of the two is current.
+         * The offset of every entry, from the [records] (name, header offset) of the central directory,
+         * or null when they cannot stand in for the regular [names] listing. Each name has to appear
+         * exactly once on both sides, so a lookup by name always means the entry the listing names.
          */
         fun entryIndex(names: List<String>, records: List<Pair<String, Long>>): Map<String, Long>? {
             val offsets = records.toMap()
