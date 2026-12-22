@@ -2029,6 +2029,11 @@ class JSLibraryProvider(
                     };
                     HtmlParser.prototype.write = function(html) {
                         var self = this;
+                        // Paused: keep the input until resume()
+                        if (self.paused) {
+                            self.pending = (self.pending || '') + html;
+                            return this;
+                        }
                         // Use a simple regex-based HTML parser
                         var tagRegex = /<(\/?)(\w+)([^>]*)>/g;
                         var lastIndex = 0;
@@ -2040,6 +2045,10 @@ class JSLibraryProvider(
                                 var text = html.substring(lastIndex, match.index);
                                 if (text && self.handlers.ontext) {
                                     self.handlers.ontext(text);
+                                }
+                                if (self.paused) {
+                                    self.pending = html.substring(match.index);
+                                    return this;
                                 }
                             }
 
@@ -2077,6 +2086,10 @@ class JSLibraryProvider(
                                 }
                             }
                             lastIndex = tagRegex.lastIndex;
+                            if (self.paused) {
+                                self.pending = html.substring(lastIndex);
+                                return this;
+                            }
                         }
 
                         // Remaining text
@@ -2089,12 +2102,16 @@ class JSLibraryProvider(
                         return this;
                     };
                     HtmlParser.prototype.end = function() {
-                        if (this.handlers.onend) {
+                        this.ended = true;
+                        if (!this.paused && this.handlers.onend) {
                             this.handlers.onend();
                         }
                         return this;
                     };
                     HtmlParser.prototype.reset = function() {
+                        this.paused = false;
+                        this.ended = false;
+                        this.pending = '';
                         return this;
                     };
                     HtmlParser.prototype.parseComplete = function(html) {
@@ -2107,7 +2124,17 @@ class JSLibraryProvider(
                         var voidElements = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
                         return voidElements.indexOf(tagName.toLowerCase()) !== -1;
                     };
-                    HtmlParser.prototype.pause = function() {};
+                    HtmlParser.prototype.pause = function() {
+                        this.paused = true;
+                    };
+                    HtmlParser.prototype.resume = function() {
+                        if (!this.paused) return;
+                        var rest = this.pending || '';
+                        this.paused = false;
+                        this.pending = '';
+                        this.write(rest);
+                        if (this.ended) this.end();
+                    };
                     return { Parser: HtmlParser };
                 case '@libs/fetch':
                     return {
