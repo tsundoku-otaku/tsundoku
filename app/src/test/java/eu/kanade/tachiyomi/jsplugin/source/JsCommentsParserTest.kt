@@ -68,4 +68,10 @@ class JsCommentsParserTest {
         assertEquals("1", parent.id)
         assertEquals(listOf("2"), parent.replies.map { it.id })
     }
+
+    @Test
+    fun `discarded empty entry releases its id`() {
+        val page = parse("""[{"id":"1"},{"id":"1","content":"hi"}]""")
+        assertEquals("1", page.comments.single().id)
+    }
 }

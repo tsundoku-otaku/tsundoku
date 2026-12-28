@@ -47,14 +47,19 @@ internal object JsCommentsParser {
             var id = providedId ?: "$GENERATED_ID_PREFIX$idPrefix-$index"
             var suffix = 2
             while (!usedIds.add(id)) {
-                id = "${providedId ?: "$GENERATED_ID_PREFIX$idPrefix-$index"}-${suffix++}"
+                // Namespaced like generated ids: unique across pages, and never
+                // handed back to the plugin as a reply parent it did not supply
+                id = "$GENERATED_ID_PREFIX$providedId-$idPrefix-$index-${suffix++}"
             }
             val date = comment.string("date")
             val millis = date?.let(::parseDate)
             val replies = parseComments(comment["replies"], id, usedIds)
             val content = comment.string("content")
             // An empty parent stays as a placeholder when it has replies, like WordPress
-            if (content == null && replies.isEmpty()) return@mapIndexedNotNull null
+            if (content == null && replies.isEmpty()) {
+                usedIds.remove(id)
+                return@mapIndexedNotNull null
+            }
             SComment(
                 id = id,
                 author = comment.string("author").orEmpty(),

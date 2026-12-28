@@ -2153,6 +2153,12 @@ class ReaderViewModel(
                     .followRedirects(false)
                     .followSslRedirects(false)
                     .build()
+                // The shared jar attaches cookies per request, so clearing headers is
+                // not enough after a downgrade: that leg must carry no cookies at all
+                val noCookieClient = noRedirectClient.newBuilder()
+                    .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+                    .build()
+                var carryCookies = true
                 var currentUrl = url
                 var currentHeaders = headers
                 var currentForm = form
@@ -2170,7 +2176,8 @@ class ReaderViewModel(
                             body,
                         )
                     }
-                    val response = noRedirectClient.newCall(request).await()
+                    val response = (if (carryCookies) noRedirectClient else noCookieClient)
+                        .newCall(request).await()
                     val location = response.header("Location")
                     if (response.code !in 300..399 || location == null) {
                         return@withContext response.use {
@@ -2185,6 +2192,12 @@ class ReaderViewModel(
                         ?: error("Invalid redirect")
                     if (to.host != from.host || (from.isHttps && !to.isHttps)) {
                         currentHeaders = Headers.EMPTY
+                        carryCookies = false
+                        // A form body (wpDiscuz nonce, post id) must not be replayed
+                        // to a destination that never passed the endpoint check
+                        check(currentForm == null || response.code !in listOf(307, 308)) {
+                            "Refusing to replay form across hosts or downgrade"
+                        }
                     }
                     // 307/308 keep the method; the others turn a POST into a GET
                     if (response.code !in listOf(307, 308)) currentForm = null

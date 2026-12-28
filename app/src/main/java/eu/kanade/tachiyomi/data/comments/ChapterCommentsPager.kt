@@ -111,7 +111,9 @@ class ChapterCommentsPager(
         id = id,
         author = author.trim(),
         content = Jsoup.clean(escapeUnknownTags(content), chapterUrl.orEmpty(), Safelist.basic()),
-        avatarUrl = avatarUrl,
+        // Provider-controlled: HTTPS only, so the image client never sends
+        // cookies for that host in cleartext
+        avatarUrl = avatarUrl?.takeIf { it.startsWith("https://") },
         date = date,
         dateText = dateText,
         likes = likes,

@@ -312,10 +312,13 @@ class JsSource(
         methodCall: String,
         // What logs and errors may show; calls carrying user text pass a redacted label
         logLabel: String = methodCall,
+        // Writes must not be replayed: an interrupted post may already have landed
+        retryable: Boolean = true,
     ): String = withContext(jsDispatcher) {
         try {
             executePluginMethodAttempt(methodCall, logLabel)
         } catch (e: Exception) {
+            if (!retryable) throw e
             // The runtime can be closed under an in-flight call (releaseRuntime after a plugin
             // update, instance timeout); the attempt already invalidated it, so retry once.
             if (e.message.orEmpty().contains("context is destroyed", ignoreCase = true)) {
@@ -423,7 +426,9 @@ class JsSource(
                 throw Exception("Plugin error while executing [$logLabel]: $error")
             }
 
-            logcat(LogPriority.INFO) { "JsSource[$pluginId]: Result: ${jsonResult?.take(200)}" }
+            if (logLabel == methodCall) {
+                logcat(LogPriority.INFO) { "JsSource[$pluginId]: Result: ${jsonResult?.take(200)}" }
+            }
             return jsonResult ?: "null"
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "JsSource[$pluginId]: Error executing: $logLabel" }
@@ -1610,8 +1615,19 @@ class JsSource(
             val path = escapeJsString(resolvePluginPath(chapter.url))
             // JSON strings are valid JS literals and keep line breaks intact
             val args = "${JsonPrimitive(text)}, ${JsonPrimitive(parentId)}"
-            // The comment text itself must not reach logs or exception messages
-            executePluginMethod("plugin.postComment('$path', $args)", logLabel = "plugin.postComment(...)")
+            // The comment text itself must not reach logs or exception messages,
+            // including when the plugin echoes it back in a result or error
+            try {
+                executePluginMethod(
+                    "plugin.postComment('$path', $args)",
+                    logLabel = "plugin.postComment(...)",
+                    retryable = false,
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalStateException("Plugin failed to post the comment")
+            }
         }
     }
 

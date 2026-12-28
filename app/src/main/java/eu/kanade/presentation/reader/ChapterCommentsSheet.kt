@@ -211,7 +211,11 @@ private fun CommentList(
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxHeight()) {
         itemsIndexed(rows) { _, row ->
-            CommentItem(row, onReply = { onReply(row.comment) }.takeIf { state.canPost })
+            // Ids invented by the app ("generated:" prefix from the plugin parser)
+            // are not reply targets the provider knows; offering Reply would
+            // silently publish a new thread instead
+            val canReply = state.canPost && !row.comment.id.startsWith("generated:")
+            CommentItem(row, onReply = { onReply(row.comment) }.takeIf { canReply })
         }
         item {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
