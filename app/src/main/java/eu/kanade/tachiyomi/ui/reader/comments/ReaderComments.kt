@@ -99,8 +99,8 @@ class ReaderComments(
                         comments = if (replace) page.comments else it.comments + page.comments,
                         isLoading = false,
                         hasNextPage = page.hasNextPage,
-                        canPost = page.canPost,
-                        loginUrl = page.loginUrl,
+                        canPost = if (replace) page.canPost else page.canPost || it.canPost,
+                        loginUrl = if (replace) page.loginUrl else page.loginUrl ?: it.loginUrl,
                     )
                 }
             } catch (e: CancellationException) {
