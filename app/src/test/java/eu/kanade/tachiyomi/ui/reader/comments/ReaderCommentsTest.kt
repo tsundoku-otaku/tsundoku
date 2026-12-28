@@ -40,6 +40,27 @@ class ReaderCommentsTest {
     }
 
     @Test
+    fun `keeps posting state while loading later pages`() = runTest {
+        val pager = mockk<ChapterCommentsPager>()
+        coEvery { pager.loadNext() } returnsMany listOf(
+            CommentsPage(listOf(SComment("1", "A", "one")), true, canPost = true, loginUrl = "https://login"),
+            page("2"),
+        )
+        val comments = ReaderComments(this) { pager }
+
+        comments.open(1)
+        runCurrent()
+        assertEquals(true, comments.state.value.canPost)
+        assertEquals("https://login", comments.state.value.loginUrl)
+
+        comments.loadMore()
+        runCurrent()
+
+        assertEquals(true, comments.state.value.canPost)
+        assertEquals("https://login", comments.state.value.loginUrl)
+    }
+
+    @Test
     fun `a slow chapter does not overwrite the one opened after it`() = runTest {
         val slowResult = CompletableDeferred<CommentsPage>()
         val slow = mockk<ChapterCommentsPager> { coEvery { loadNext() } coAnswers { slowResult.await() } }
