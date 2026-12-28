@@ -423,7 +423,13 @@ class JsSource(
 
             // Check for errors - "null" string from error means no error, not "Plugin error: null"
             if (!error.isNullOrEmpty() && error != "null") {
-                throw Exception("Plugin error while executing [$logLabel]: $error")
+                // Redacted calls carry user text the plugin may echo back in its
+                // error; that text must not reach exception messages or logs
+                if (logLabel == methodCall) {
+                    throw Exception("Plugin error while executing [$logLabel]: $error")
+                } else {
+                    throw Exception("Plugin error while executing [$logLabel]")
+                }
             }
 
             if (logLabel == methodCall) {
@@ -431,7 +437,12 @@ class JsSource(
             }
             return jsonResult ?: "null"
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "JsSource[$pluginId]: Error executing: $logLabel" }
+            if (logLabel == methodCall) {
+                logcat(LogPriority.ERROR, e) { "JsSource[$pluginId]: Error executing: $logLabel" }
+            } else {
+                // No throwable: its message/stack may contain the redacted text
+                logcat(LogPriority.ERROR) { "JsSource[$pluginId]: Error executing: $logLabel" }
+            }
             // Invalidate on critical errors so the dead runtime isn't reused
             val message = e.message.orEmpty()
             if (message.contains("SyntaxError", ignoreCase = true) ||

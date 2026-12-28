@@ -48,7 +48,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import eu.kanade.presentation.components.AdaptiveSheet
 import eu.kanade.presentation.components.imeAwareDialogProperties
 import eu.kanade.presentation.util.formattedMessage
@@ -56,6 +58,8 @@ import eu.kanade.presentation.util.relativeTimeSpanString
 import eu.kanade.tachiyomi.data.comments.CommentsUnsupportedException
 import eu.kanade.tachiyomi.source.model.SComment
 import eu.kanade.tachiyomi.ui.reader.comments.ReaderComments
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.novel.TDMR
 import tachiyomi.presentation.core.components.material.padding
@@ -195,6 +199,7 @@ private fun CommentList(
     onReply: (SComment) -> Unit,
 ) {
     val rows = remember(state.comments) { state.comments.toRows() }
+    val avatarLoader = avatarImageLoader()
     val listState = rememberLazyListState()
     val nearEnd by remember(rows.size) {
         derivedStateOf {
@@ -205,17 +210,16 @@ private fun CommentList(
         }
     }
     // Keyed on the size as well, so a short page that leaves the end in view loads the next one
-    LaunchedEffect(nearEnd, rows.size, state.hasNextPage, state.error) {
-        if (nearEnd && state.hasNextPage && state.error == null) onLoadMore()
+    LaunchedEffect(nearEnd, rows.size, state.hasNextPage, state.error, state.isLoading) {
+        if (nearEnd && state.hasNextPage && state.error == null && !state.isLoading) onLoadMore()
     }
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxHeight()) {
         itemsIndexed(rows) { _, row ->
-            // Ids invented by the app ("generated:" prefix from the plugin parser)
-            // are not reply targets the provider knows; offering Reply would
-            // silently publish a new thread instead
-            val canReply = state.canPost && !row.comment.id.startsWith("generated:")
-            CommentItem(row, onReply = { onReply(row.comment) }.takeIf { canReply })
+            // Ids invented by the app are not reply targets the provider knows;
+            // offering Reply would silently publish a new thread instead
+            val canReply = state.canPost && row.comment.canReply
+            CommentItem(row, avatarLoader, onReply = { onReply(row.comment) }.takeIf { canReply })
         }
         item {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -233,7 +237,7 @@ private fun CommentList(
 }
 
 @Composable
-private fun CommentItem(row: CommentRow, onReply: (() -> Unit)?) {
+private fun CommentItem(row: CommentRow, avatarLoader: ImageLoader, onReply: (() -> Unit)?) {
     val comment = row.comment
     var revealed by rememberSaveable(comment.id) { mutableStateOf(!comment.isSpoiler) }
     val linkColor = MaterialTheme.colorScheme.primary
@@ -258,6 +262,7 @@ private fun CommentItem(row: CommentRow, onReply: (() -> Unit)?) {
         if (comment.avatarUrl != null) {
             AsyncImage(
                 model = comment.avatarUrl,
+                imageLoader = avatarLoader,
                 contentDescription = null,
                 modifier = Modifier.size(32.dp).clip(CircleShape),
             )
@@ -378,3 +383,22 @@ private fun CommentField(
 
 @Composable
 private fun errorMessage(error: Throwable): String = with(LocalContext.current) { error.formattedMessage }
+
+/**
+ * Avatars are provider-controlled URLs: load them with no cookie jar and no
+ * scheme-changing redirects, so a redirect to HTTP can never carry a stored
+ * session cookie in cleartext.
+ */
+@Composable
+private fun avatarImageLoader(): ImageLoader {
+    val context = LocalContext.current
+    return remember(context) {
+        val client = OkHttpClient.Builder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followSslRedirects(false)
+            .build()
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory { client }) }
+            .build()
+    }
+}

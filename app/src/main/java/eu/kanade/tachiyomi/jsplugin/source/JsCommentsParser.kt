@@ -45,11 +45,16 @@ internal object JsCommentsParser {
             // and every id is made unique so pages/replies cannot collide with provided ones
             val providedId = comment.string("id")
             var id = providedId ?: "$GENERATED_ID_PREFIX$idPrefix-$index"
+            // Only an id the plugin supplied, first seen, may be handed back as a
+            // reply parent; invented ids are display identity only. Tracked on the
+            // comment itself, so a supplied id that merely looks generated works.
+            var replyable = providedId != null
             var suffix = 2
             while (!usedIds.add(id)) {
-                // Namespaced like generated ids: unique across pages, and never
-                // handed back to the plugin as a reply parent it did not supply
-                id = "$GENERATED_ID_PREFIX$providedId-$idPrefix-$index-${suffix++}"
+                // Stable across pages (no page/index), so a plugin repeating the
+                // same page is deduplicated and pagination ends
+                id = "$GENERATED_ID_PREFIX$providedId-${suffix++}"
+                replyable = false
             }
             val date = comment.string("date")
             val millis = date?.let(::parseDate)
@@ -70,6 +75,7 @@ internal object JsCommentsParser {
                 likes = (comment["likes"] as? JsonPrimitive)?.doubleOrNull?.toInt(),
                 isSpoiler = comment.boolean("isSpoiler"),
                 replies = replies,
+                canReply = replyable,
             )
         }
 

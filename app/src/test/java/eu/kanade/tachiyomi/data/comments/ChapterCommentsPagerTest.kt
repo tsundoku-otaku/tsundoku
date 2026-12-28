@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.source.model.CommentsPage
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SComment
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
@@ -123,6 +124,41 @@ class ChapterCommentsPagerTest {
         val pager = pager()
         assertTrue(pager.loadNext().hasNextPage)
         assertFalse(pager.loadNext().hasNextPage)
+    }
+
+    @Test
+    fun `repeated page with duplicate ids ends pagination`() = runTest {
+        val json = """{"hasNextPage":true,"comments":[{"id":"x","content":"a"},{"id":"x","content":"b"}]}"""
+        coEvery { source.getChapterComments(chapter, any()) } answers {
+            eu.kanade.tachiyomi.jsplugin.source.JsCommentsParser.parse(
+                kotlinx.serialization.json.Json.parseToJsonElement(json),
+                secondArg<Int>(),
+            )
+        }
+        val pager = pager()
+        assertEquals(2, pager.loadNext().comments.size)
+        val repeated = pager.loadNext()
+        assertTrue(repeated.comments.isEmpty())
+        assertFalse(repeated.hasNextPage)
+    }
+
+    @Test
+    fun `post drops invented parent ids but keeps supplied ones`() = runTest {
+        coEvery { source.getChapterComments(chapter, 1) } returns CommentsPage(
+            listOf(
+                SComment("generated:real", "A", "one"),
+                SComment("generated:p1-1", "B", "two", canReply = false),
+            ),
+            false,
+            canPost = true,
+        )
+        coEvery { source.postChapterComment(chapter, any(), any()) } returns Unit
+        val pager = pager()
+        pager.loadNext()
+        pager.post("reply", "generated:real")
+        pager.post("reply", "generated:p1-1")
+        coVerify { source.postChapterComment(chapter, "reply", "generated:real") }
+        coVerify { source.postChapterComment(chapter, "reply", null) }
     }
 
     @Test

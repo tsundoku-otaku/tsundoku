@@ -49,6 +49,7 @@ import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.await
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
@@ -2137,12 +2138,15 @@ class ReaderViewModel(
         return ChapterCommentsPager(source, sChapter, chapterUrl) { url, form ->
             withContext(Dispatchers.IO) {
                 val client = (source as? HttpSource)?.client ?: networkHelper.client
+                val requestUrl = url.toHttpUrlOrNull()
+                // A form carries a nonce: never send one over cleartext
+                check(form == null || requestUrl?.isHttps == true) {
+                    "Refusing to send a form over HTTP"
+                }
                 val headers = when {
-                    // Sources may put credentials in their headers: same host only,
-                    // and never on a downgrade from the chapter's HTTPS
-                    url.toHttpUrlOrNull()?.let {
-                        it.host != siteHost || (siteUrl?.isHttps == true && !it.isHttps)
-                    } != false -> Headers.EMPTY
+                    // Sources may put credentials in their headers: same host,
+                    // HTTPS only, from the very first request
+                    requestUrl?.let { it.host != siteHost || !it.isHttps } != false -> Headers.EMPTY
                     source is HttpSource -> source.headers
                     source is JsSource -> source.getCoverRequestHeaders(null)
                     else -> Headers.EMPTY
@@ -2157,8 +2161,12 @@ class ReaderViewModel(
                 // not enough after a downgrade: that leg must carry no cookies at all
                 val noCookieClient = noRedirectClient.newBuilder()
                     .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+                    // The Cloudflare challenge opens a WebView on the URL, which
+                    // would send shared-store cookies even on the HTTP leg
+                    .apply { interceptors().removeAll { it is CloudflareInterceptor } }
                     .build()
-                var carryCookies = true
+                // Cookies only ever travel over HTTPS, including the first request
+                var carryCookies = requestUrl?.isHttps == true
                 var currentUrl = url
                 var currentHeaders = headers
                 var currentForm = form

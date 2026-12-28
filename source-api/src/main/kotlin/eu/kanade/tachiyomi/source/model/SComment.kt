@@ -20,4 +20,6 @@ class SComment(
     /** Hides the comment until the reader taps it. */
     val isSpoiler: Boolean = false,
     val replies: List<SComment> = emptyList(),
+    /** False when [id] is only a display identity the provider never supplied. */
+    val canReply: Boolean = true,
 )

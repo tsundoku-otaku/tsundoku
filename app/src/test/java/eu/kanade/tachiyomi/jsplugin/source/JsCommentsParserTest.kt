@@ -59,6 +59,20 @@ class JsCommentsParserTest {
         val ids = page.comments.map { it.id } + page.comments.last().replies.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
         assertTrue(page.comments[1].id.startsWith(JsCommentsParser.GENERATED_ID_PREFIX))
+        // A supplied id that merely looks generated is still a real reply target;
+        // invented and collision ids are not
+        assertTrue(page.comments[0].canReply)
+        assertFalse(page.comments[1].canReply)
+        assertTrue(page.comments[2].canReply)
+        assertFalse(page.comments[3].canReply)
+    }
+
+    @Test
+    fun `collision ids are stable across pages`() {
+        val json = """{"hasNextPage":true,"comments":[{"id":"x","content":"a"},{"id":"x","content":"b"}]}"""
+        val first = JsCommentsParser.parse(Json.parseToJsonElement(json), 1)
+        val second = JsCommentsParser.parse(Json.parseToJsonElement(json), 2)
+        assertEquals(first.comments.map { it.id }, second.comments.map { it.id })
     }
 
     @Test

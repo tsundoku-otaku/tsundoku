@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.data.comments
 
-import eu.kanade.tachiyomi.jsplugin.source.JsCommentsParser.GENERATED_ID_PREFIX
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.CommentsPage
 import eu.kanade.tachiyomi.source.model.SChapter
@@ -31,6 +30,7 @@ class ChapterCommentsPager(
     private val pendingUrls = ArrayDeque(listOfNotNull(chapterUrl))
     private val visitedUrls = mutableSetOf<String>()
     private val seenIds = mutableSetOf<String>()
+    private val nonReplyableIds = mutableSetOf<String>()
 
     suspend fun loadNext(): CommentsPage {
         if (!useWebPage) {
@@ -52,7 +52,7 @@ class ChapterCommentsPager(
 
     suspend fun post(text: String, parentId: String?) =
         // An id invented by the app means nothing to the source; post at top level instead
-        source.postChapterComment(chapter, text, parentId?.takeUnless { it.startsWith(GENERATED_ID_PREFIX) })
+        source.postChapterComment(chapter, text, parentId?.takeUnless { it in nonReplyableIds })
 
     private suspend fun loadFromWebPage(): CommentsPage {
         wpDiscuz?.let { return it.loadNext().withNewComments() }
@@ -94,8 +94,14 @@ class ChapterCommentsPager(
         }
     }
 
-    private fun CommentsPage.withNewComments() =
-        copy(comments = comments.filter { seenIds.add(it.id) }.map { it.sanitized() })
+    private fun CommentsPage.withNewComments(): CommentsPage {
+        fun track(comment: SComment) {
+            if (!comment.canReply) nonReplyableIds += comment.id
+            comment.replies.forEach(::track)
+        }
+        comments.forEach(::track)
+        return copy(comments = comments.filter { seenIds.add(it.id) }.map { it.sanitized() })
+    }
 
     private fun CommentsPage.copy(
         comments: List<SComment> = this.comments,
@@ -111,14 +117,15 @@ class ChapterCommentsPager(
         id = id,
         author = author.trim(),
         content = Jsoup.clean(escapeUnknownTags(content), chapterUrl.orEmpty(), Safelist.basic()),
-        // Provider-controlled: HTTPS only, so the image client never sends
-        // cookies for that host in cleartext
+        // Provider-controlled: HTTPS only, and the sheet loads avatars with a
+        // credential-free client that refuses scheme-changing redirects
         avatarUrl = avatarUrl?.takeIf { it.startsWith("https://") },
         date = date,
         dateText = dateText,
         likes = likes,
         isSpoiler = isSpoiler,
         replies = replies.map { it.sanitized() },
+        canReply = canReply,
     )
 }
 
