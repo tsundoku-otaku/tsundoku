@@ -91,7 +91,7 @@ class WpDiscuzComments private constructor(
             val pageUrl = document.location().toHttpUrlOrNull() ?: return null
             val ajaxUrl = AJAX_URL.find(script)?.groupValues?.get(1)?.replace("\\/", "/")
                 ?.toHttpUrlOrNull()
-                ?.takeIf { it.host == pageUrl.host }
+                ?.takeIf { it.host == pageUrl.host && !(pageUrl.isHttps && !it.isHttps) }
                 ?: pageUrl.resolve("/wp-admin/admin-ajax.php")!!
             return WpDiscuzComments(ajaxUrl.toString(), postId, fetcher)
         }

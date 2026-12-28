@@ -2132,13 +2132,17 @@ class ReaderViewModel(
             ?: return null
         val sChapter = chapter.toSChapter()
         val chapterUrl = source.getChapterUrlOrNull(sChapter)?.takeIf { it.startsWith("http") }
-        val siteHost = chapterUrl?.toHttpUrlOrNull()?.host
+        val siteUrl = chapterUrl?.toHttpUrlOrNull()
+        val siteHost = siteUrl?.host
         return ChapterCommentsPager(source, sChapter, chapterUrl) { url, form ->
             withContext(Dispatchers.IO) {
                 val client = (source as? HttpSource)?.client ?: networkHelper.client
                 val headers = when {
-                    // Sources may put credentials in their headers
-                    url.toHttpUrlOrNull()?.host != siteHost -> Headers.EMPTY
+                    // Sources may put credentials in their headers: same host only,
+                    // and never on a downgrade from the chapter's HTTPS
+                    url.toHttpUrlOrNull()?.let {
+                        it.host != siteHost || (siteUrl?.isHttps == true && !it.isHttps)
+                    } != false -> Headers.EMPTY
                     source is HttpSource -> source.headers
                     source is JsSource -> source.getCoverRequestHeaders(null)
                     else -> Headers.EMPTY

@@ -60,4 +60,12 @@ class JsCommentsParserTest {
         assertEquals(ids.size, ids.toSet().size)
         assertTrue(page.comments[1].id.startsWith(JsCommentsParser.GENERATED_ID_PREFIX))
     }
+
+    @Test
+    fun `empty parent keeps its replies`() {
+        val page = parse("""[{"id":"1","content":"","replies":[{"id":"2","content":"hi"}]},{"id":"3"}]""")
+        val parent = page.comments.single()
+        assertEquals("1", parent.id)
+        assertEquals(listOf("2"), parent.replies.map { it.id })
+    }
 }

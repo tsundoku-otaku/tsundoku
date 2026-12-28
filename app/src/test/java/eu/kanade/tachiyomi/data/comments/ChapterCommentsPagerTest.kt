@@ -192,7 +192,18 @@ class ChapterCommentsPagerTest {
     fun `keeps plain text that looks like an unknown tag`() = runTest {
         coEvery { source.getChapterComments(chapter, 1) } returns
             CommentsPage(listOf(SComment("1", "A", "a <T> b")), false)
-        assertTrue("<T>" in pager().loadNext().comments.single().content)
+        assertEquals("a &lt;T&gt; b", pager().loadNext().comments.single().content)
+    }
+
+    @Test
+    fun `disallowed html is removed, not displayed`() = runTest {
+        coEvery { source.getChapterComments(chapter, 1) } returns CommentsPage(
+            listOf(SComment("1", "A", "<div>hi</div><img src=x><script>alert(1)</script>")),
+            false,
+        )
+        val content = pager().loadNext().comments.single().content
+        assertFalse("img" in content || "script" in content || "div" in content)
+        assertTrue("hi" in content)
     }
 
     @Test

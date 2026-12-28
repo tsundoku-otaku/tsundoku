@@ -110,6 +110,7 @@ fun WebViewScreenContent(
     }
 
     val headersHost = remember { url.toUri().host }
+    val headersScheme = remember { url.toUri().scheme }
 
     val webClient = remember {
         object : AccompanistWebViewClient() {
@@ -150,8 +151,10 @@ fun WebViewScreenContent(
                 // Ignore intents urls
                 if (url.startsWith("intent://")) return true
 
-                // Only send source headers to the source itself
+                // Only send source headers to the source itself, and never on a
+                // downgrade from the HTTPS page they were entrusted to
                 if (request.url.host != headersHost) return false
+                if (headersScheme == "https" && request.url.scheme != "https") return false
 
                 // Only open valid web urls
                 if (url.startsWith("http") || url.startsWith("https")) {

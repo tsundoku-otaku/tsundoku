@@ -51,16 +51,20 @@ internal object JsCommentsParser {
             }
             val date = comment.string("date")
             val millis = date?.let(::parseDate)
+            val replies = parseComments(comment["replies"], id, usedIds)
+            val content = comment.string("content")
+            // An empty parent stays as a placeholder when it has replies, like WordPress
+            if (content == null && replies.isEmpty()) return@mapIndexedNotNull null
             SComment(
                 id = id,
                 author = comment.string("author").orEmpty(),
-                content = comment.string("content") ?: return@mapIndexedNotNull null,
+                content = content.orEmpty(),
                 avatarUrl = comment.string("avatarUrl"),
                 date = millis ?: 0L,
                 dateText = comment.string("dateText") ?: date.takeIf { millis == null },
                 likes = (comment["likes"] as? JsonPrimitive)?.doubleOrNull?.toInt(),
                 isSpoiler = comment.boolean("isSpoiler"),
-                replies = parseComments(comment["replies"], id, usedIds),
+                replies = replies,
             )
         }
 
