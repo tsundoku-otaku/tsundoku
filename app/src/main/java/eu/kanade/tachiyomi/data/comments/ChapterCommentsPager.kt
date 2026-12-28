@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.comments
 
+import eu.kanade.tachiyomi.jsplugin.source.JsCommentsParser.GENERATED_ID_PREFIX
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.CommentsPage
 import eu.kanade.tachiyomi.source.model.SChapter
@@ -49,7 +50,9 @@ class ChapterCommentsPager(
         return loadFromWebPage()
     }
 
-    suspend fun post(text: String, parentId: String?) = source.postChapterComment(chapter, text, parentId)
+    suspend fun post(text: String, parentId: String?) =
+        // An id invented by the app means nothing to the source; post at top level instead
+        source.postChapterComment(chapter, text, parentId?.takeUnless { it.startsWith(GENERATED_ID_PREFIX) })
 
     private suspend fun loadFromWebPage(): CommentsPage {
         wpDiscuz?.let { return it.loadNext().withNewComments() }
@@ -62,6 +65,11 @@ class ChapterCommentsPager(
                 }
             val document = Jsoup.parse(fetcher.fetch(url), url)
             val result = WordPressCommentsParser.parse(document)
+            if (visitedUrls.isNotEmpty() && result == null) {
+                // A later page without a comment section is a failed load, not the end:
+                // throwing keeps the URL pending so retry can fetch it again
+                throw IllegalStateException("Comment page had no comment section")
+            }
             if (visitedUrls.isEmpty() && result?.comments.isNullOrEmpty()) {
                 WpDiscuzComments.from(document, fetcher)?.let {
                     wpDiscuz = it
@@ -102,7 +110,7 @@ class ChapterCommentsPager(
     private fun SComment.sanitized(): SComment = SComment(
         id = id,
         author = author.trim(),
-        content = Jsoup.clean(content, chapterUrl.orEmpty(), Safelist.basic()),
+        content = Jsoup.clean(escapeUnknownTags(content), chapterUrl.orEmpty(), Safelist.basic()),
         avatarUrl = avatarUrl,
         date = date,
         dateText = dateText,
@@ -111,3 +119,15 @@ class ChapterCommentsPager(
         replies = replies.map { it.sanitized() },
     )
 }
+
+private val KNOWN_TAGS = setOf(
+    "a", "b", "blockquote", "br", "cite", "code", "dd", "dl", "dt", "em", "i", "li", "ol", "p",
+    "pre", "q", "small", "span", "strike", "strong", "sub", "sup", "u", "ul",
+)
+private val TAG_LIKE = Regex("</?([a-zA-Z][a-zA-Z0-9]*)")
+
+/** Plain text like "a <T> b" would lose the <T> to the HTML parser; keep unknown tags as text. */
+private fun escapeUnknownTags(content: String): String =
+    TAG_LIKE.replace(content) { match ->
+        if (match.groupValues[1].lowercase() in KNOWN_TAGS) match.value else match.value.replace("<", "&lt;")
+    }

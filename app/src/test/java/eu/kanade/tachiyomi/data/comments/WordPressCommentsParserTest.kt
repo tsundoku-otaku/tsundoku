@@ -93,6 +93,20 @@ class WordPressCommentsParserTest {
         assertEquals(emptyList<String>(), result.pageUrls)
     }
 
+    @Test
+    fun `ignores downgraded and author comment page links`() {
+        val result = parse(
+            """
+            <ol class="comment-list"><li class="comment" id="comment-1">
+              <div class="comment-author"><a href="/novel/chapter-1/comment-page-9/">Ana</a></div>
+              <div class="comment-content"><p>hi</p></div>
+            </li></ol>
+            <nav><a href="http://example.org/novel/chapter-1/comment-page-1/">Older</a></nav>
+            """,
+        )!!
+        assertEquals(emptyList<String>(), result.pageUrls)
+    }
+
     private companion object {
         const val HTML5 = """
             <div id="comments"><ol class="comment-list">

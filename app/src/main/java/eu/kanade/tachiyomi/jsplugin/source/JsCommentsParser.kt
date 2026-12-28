@@ -20,21 +20,35 @@ internal object JsCommentsParser {
     // Smaller numbers are timestamps in seconds
     private const val MIN_MILLIS = 100_000_000_000L
 
+    /** Prefix of ids invented here for comments the plugin gave no id. */
+    const val GENERATED_ID_PREFIX = "generated:"
+
     fun parse(result: JsonElement, page: Int): CommentsPage {
         val root = result as? JsonObject
         val comments = root?.get("comments") ?: result
         return CommentsPage(
-            comments = parseComments(comments, "p$page"),
+            comments = parseComments(comments, "p$page", mutableSetOf()),
             hasNextPage = root.boolean("hasNextPage"),
             canPost = root.boolean("canPost"),
             loginUrl = root.string("loginUrl"),
         )
     }
 
-    private fun parseComments(element: JsonElement?, idPrefix: String): List<SComment> =
+    private fun parseComments(
+        element: JsonElement?,
+        idPrefix: String,
+        usedIds: MutableSet<String>,
+    ): List<SComment> =
         (element as? JsonArray).orEmpty().mapIndexedNotNull { index, item ->
             val comment = item as? JsonObject ?: return@mapIndexedNotNull null
-            val id = comment.string("id") ?: "$idPrefix-$index"
+            // Generated ids are marked, so they are never handed back as a reply parent,
+            // and every id is made unique so pages/replies cannot collide with provided ones
+            val providedId = comment.string("id")
+            var id = providedId ?: "$GENERATED_ID_PREFIX$idPrefix-$index"
+            var suffix = 2
+            while (!usedIds.add(id)) {
+                id = "${providedId ?: "$GENERATED_ID_PREFIX$idPrefix-$index"}-${suffix++}"
+            }
             val date = comment.string("date")
             val millis = date?.let(::parseDate)
             SComment(
@@ -46,7 +60,7 @@ internal object JsCommentsParser {
                 dateText = comment.string("dateText") ?: date.takeIf { millis == null },
                 likes = (comment["likes"] as? JsonPrimitive)?.doubleOrNull?.toInt(),
                 isSpoiler = comment.boolean("isSpoiler"),
-                replies = parseComments(comment["replies"], id),
+                replies = parseComments(comment["replies"], id, usedIds),
             )
         }
 

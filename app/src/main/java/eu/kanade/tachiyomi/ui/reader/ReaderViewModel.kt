@@ -48,7 +48,7 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.POST
-import eu.kanade.tachiyomi.network.awaitSuccess
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
@@ -2143,13 +2143,51 @@ class ReaderViewModel(
                     source is JsSource -> source.getCoverRequestHeaders(null)
                     else -> Headers.EMPTY
                 }
-                val request = if (form == null) {
-                    GET(url, headers)
-                } else {
-                    val body = FormBody.Builder().apply { form.forEach { (name, value) -> add(name, value) } }.build()
-                    POST(url, headers.newBuilder().set("X-Requested-With", "XMLHttpRequest").build(), body)
+                // Redirects are followed by hand: OkHttp keeps Cookie and custom headers
+                // across hosts, and the source's headers may carry credentials
+                val noRedirectClient = client.newBuilder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build()
+                var currentUrl = url
+                var currentHeaders = headers
+                var currentForm = form
+                var redirects = 0
+                while (true) {
+                    val request = if (currentForm == null) {
+                        GET(currentUrl, currentHeaders)
+                    } else {
+                        val body = FormBody.Builder()
+                            .apply { currentForm.forEach { (name, value) -> add(name, value) } }
+                            .build()
+                        POST(
+                            currentUrl,
+                            currentHeaders.newBuilder().set("X-Requested-With", "XMLHttpRequest").build(),
+                            body,
+                        )
+                    }
+                    val response = noRedirectClient.newCall(request).await()
+                    val location = response.header("Location")
+                    if (response.code !in 300..399 || location == null) {
+                        return@withContext response.use {
+                            check(it.isSuccessful) { "HTTP ${it.code}" }
+                            it.body.string()
+                        }
+                    }
+                    response.close()
+                    check(++redirects <= 5) { "Too many redirects" }
+                    val from = currentUrl.toHttpUrlOrNull()
+                    val to = from?.resolve(location)
+                        ?: error("Invalid redirect")
+                    if (to.host != from.host || (from.isHttps && !to.isHttps)) {
+                        currentHeaders = Headers.EMPTY
+                    }
+                    // 307/308 keep the method; the others turn a POST into a GET
+                    if (response.code !in listOf(307, 308)) currentForm = null
+                    currentUrl = to.toString()
                 }
-                client.newCall(request).awaitSuccess().use { it.body.string() }
+                @Suppress("UNREACHABLE_CODE")
+                error("Unreachable")
             }
         }
     }

@@ -30,7 +30,7 @@ class ReaderComments(
         val postedCount: Int = 0,
     )
 
-    private class Entry(var pager: ChapterCommentsPager) {
+    private class Entry(val chapterId: Long, var pager: ChapterCommentsPager) {
         var state = State()
 
         // Set until a refresh succeeds, so retrying a failed one doesn't add its comments twice
@@ -43,26 +43,29 @@ class ReaderComments(
     private val mutableState = MutableStateFlow(State())
     val state: StateFlow<State> = mutableState.asStateFlow()
 
-    private var currentId = -1L
-
     fun open(chapterId: Long) {
-        val entry = entries[chapterId] ?: Entry(createPager(chapterId) ?: return).also { entries[chapterId] = it }
+        val entry = entries[chapterId]
+            ?: Entry(chapterId, createPager(chapterId) ?: return).also { entries[chapterId] = it }
         current = entry
-        currentId = chapterId
         mutableState.value = entry.state
         if (entry.state.comments.isEmpty()) loadMore()
     }
 
     fun loadMore() {
         val entry = current ?: return
-        if (entry.state.isLoading || !entry.state.hasNextPage) return
+        // An error can be retried even when the list was exhausted before it happened
+        if (entry.state.isLoading || (!entry.state.hasNextPage && entry.state.error == null)) return
         load(entry)
     }
 
     /** Loads the comments again from the first page, for example after logging in. */
     fun refresh() {
         val entry = current ?: return
-        entry.pager = createPager(currentId) ?: return
+        refresh(entry)
+    }
+
+    private fun refresh(entry: Entry) {
+        entry.pager = createPager(entry.chapterId) ?: return
         entry.replaceOnLoad = true
         load(entry)
     }
@@ -75,7 +78,8 @@ class ReaderComments(
             try {
                 entry.pager.post(text.trim(), parentId)
                 update(entry) { it.copy(isPosting = false, postedCount = it.postedCount + 1) }
-                if (entry === current) refresh()
+                // Reload even when another chapter is open, so its cache is not stale
+                refresh(entry)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

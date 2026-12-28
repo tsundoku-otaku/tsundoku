@@ -79,7 +79,9 @@ fun ChapterCommentsSheet(
     onLogin: (String) -> Unit,
     onOpenInWebView: (() -> Unit)?,
 ) {
-    var replyTo by remember { mutableStateOf<SComment?>(null) }
+    // Id and author only, so the reply target survives rotation
+    var replyToId by rememberSaveable { mutableStateOf<String?>(null) }
+    var replyToAuthor by rememberSaveable { mutableStateOf<String?>(null) }
 
     AdaptiveSheet(onDismissRequest = onDismissRequest, properties = imeAwareDialogProperties) {
         Column(modifier = Modifier.fillMaxHeight(0.85f).imePadding()) {
@@ -114,15 +116,26 @@ fun ChapterCommentsSheet(
                 if (state.comments.isEmpty()) {
                     EmptyComments(state, onRetry = onLoadMore, onOpenInWebView = onOpenInWebView)
                 } else {
-                    CommentList(state, onLoadMore = onLoadMore, onReply = { replyTo = it })
+                    CommentList(
+                        state,
+                        onLoadMore = onLoadMore,
+                        onReply = {
+                            replyToId = it.id
+                            replyToAuthor = it.author
+                        },
+                    )
                 }
             }
 
             when {
                 state.canPost -> CommentField(
                     state = state,
-                    replyTo = replyTo,
-                    onCancelReply = { replyTo = null },
+                    replyToId = replyToId,
+                    replyToAuthor = replyToAuthor,
+                    onCancelReply = {
+                        replyToId = null
+                        replyToAuthor = null
+                    },
                     onPost = onPost,
                 )
                 state.loginUrl != null -> TextButton(
@@ -192,7 +205,7 @@ private fun CommentList(
         }
     }
     // Keyed on the size as well, so a short page that leaves the end in view loads the next one
-    LaunchedEffect(nearEnd, rows.size) {
+    LaunchedEffect(nearEnd, rows.size, state.hasNextPage, state.error) {
         if (nearEnd && state.hasNextPage && state.error == null) onLoadMore()
     }
 
@@ -307,7 +320,8 @@ private fun CommentItem(row: CommentRow, onReply: (() -> Unit)?) {
 @Composable
 private fun CommentField(
     state: ReaderComments.State,
-    replyTo: SComment?,
+    replyToId: String?,
+    replyToAuthor: String?,
     onCancelReply: () -> Unit,
     onPost: (String, String?) -> Unit,
 ) {
@@ -322,10 +336,10 @@ private fun CommentField(
     }
 
     Column(modifier = Modifier.padding(MaterialTheme.padding.small)) {
-        if (replyTo != null) {
+        if (replyToId != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(TDMR.strings.comments_replying_to, replyTo.author),
+                    text = stringResource(TDMR.strings.comments_replying_to, replyToAuthor.orEmpty()),
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -345,7 +359,7 @@ private fun CommentField(
             supportingText = state.postError?.let { error -> { Text(errorMessage(error)) } },
             trailingIcon = {
                 IconButton(
-                    onClick = { onPost(text, replyTo?.id) },
+                    onClick = { onPost(text, replyToId) },
                     enabled = text.isNotBlank() && !state.isPosting,
                 ) {
                     Icon(

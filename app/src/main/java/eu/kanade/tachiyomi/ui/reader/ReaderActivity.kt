@@ -140,6 +140,7 @@ import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.app.di.AppGraph
 import mihon.core.metro.metroGraph
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
@@ -155,6 +156,8 @@ class ReaderActivity : BaseActivity() {
     private val graph: AppGraph by lazy { metroGraph() }
 
     companion object {
+        private const val REFRESH_COMMENTS_KEY = "refresh_comments_on_resume"
+
         fun newIntent(context: Context, mangaId: Long?, chapterId: Long?, searchProgress: Int? = null): Intent {
             return Intent(context, ReaderActivity::class.java).apply {
                 putExtra("manga", mangaId)
@@ -265,6 +268,8 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is created. Initializes the presenter and configuration.
      */
     override fun onCreate(savedInstanceState: Bundle?) {
+        refreshCommentsOnResume =
+            savedInstanceState?.getBoolean(REFRESH_COMMENTS_KEY) ?: false
         graph.inject(this)
         registerSecureActivity(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -811,6 +816,11 @@ class ReaderActivity : BaseActivity() {
      * Set menu visibility again on activity resume to apply immersive mode again if needed.
      * Helps with rotations.
      */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(REFRESH_COMMENTS_KEY, refreshCommentsOnResume)
+    }
+
     override fun onResume() {
         super.onResume()
         if (refreshCommentsOnResume) {
@@ -1636,7 +1646,21 @@ class ReaderActivity : BaseActivity() {
 
     private fun openCommentsLogin(url: String) {
         refreshCommentsOnResume = true
-        startActivity(WebViewActivity.newIntent(this, url, viewModel.source?.id, viewModel.source?.name))
+        // The WebView loads with the source's headers, which may carry credentials:
+        // only hand them over when the login page is on the source's own host
+        val source = viewModel.source as? HttpSource
+        val loginUrl = url.toHttpUrlOrNull()
+        val baseUrl = source?.baseUrl?.toHttpUrlOrNull()
+        val trusted = loginUrl != null && baseUrl != null && loginUrl.host == baseUrl.host &&
+            !(baseUrl.isHttps && !loginUrl.isHttps)
+        startActivity(
+            WebViewActivity.newIntent(
+                this,
+                url,
+                source?.id.takeIf { trusted },
+                viewModel.source?.name,
+            ),
+        )
     }
 
     private fun openChapterInBrowser() {

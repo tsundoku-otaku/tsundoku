@@ -34,10 +34,17 @@ class WpDiscuzComments private constructor(
             put("wpdType", "")
             if (nonce.isNotEmpty()) put("wpdiscuz_nonce", nonce)
         }
-        val data = (Json.parseToJsonElement(fetcher.fetch(ajaxUrl, form)) as JsonObject)["data"] as? JsonObject
+        val root = Json.parseToJsonElement(fetcher.fetch(ajaxUrl, form)) as? JsonObject
+        // wpDiscuz answers success=false with an error message instead of a comment list;
+        // treating that as an empty last page would silently end pagination
+        if ((root?.get("success") as? JsonPrimitive)?.booleanOrNull == false) {
+            throw IllegalStateException("wpDiscuz refused to load comments")
+        }
+        val data = root?.get("data") as? JsonObject
+            ?: throw IllegalStateException("wpDiscuz returned no comment data")
         val html = data.string("comment_list").orEmpty()
         val nextParentId = data.string("last_parent_id")
-        val hasMore = (data?.get("is_show_load_more") as? JsonPrimitive)?.booleanOrNull != false
+        val hasMore = (data.get("is_show_load_more") as? JsonPrimitive)?.booleanOrNull != false
 
         offset++
         nextParentId?.let { lastParentId = it }

@@ -49,4 +49,15 @@ class JsCommentsParserTest {
     fun `nothing returned means no comments`() {
         assertTrue(parse("null").comments.isEmpty())
     }
+
+    @Test
+    fun `generated ids are marked and never collide with provided ones`() {
+        val page = parse(
+            """[{"id":"generated:p1-1","content":"a"},{"content":"b"},{"id":"x","content":"c"},
+               {"id":"x","content":"d","replies":[{"content":"e"}]}]""",
+        )
+        val ids = page.comments.map { it.id } + page.comments.last().replies.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue(page.comments[1].id.startsWith(JsCommentsParser.GENERATED_ID_PREFIX))
+    }
 }

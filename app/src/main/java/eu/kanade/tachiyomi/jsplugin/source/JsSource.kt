@@ -308,22 +308,26 @@ class JsSource(
      * QuickJS-KT doesn't always properly await Promises returned from evaluate().
      * We use a global variable approach to store the result after Promise resolution.
      */
-    private suspend fun executePluginMethod(methodCall: String): String = withContext(jsDispatcher) {
+    private suspend fun executePluginMethod(
+        methodCall: String,
+        // What logs and errors may show; calls carrying user text pass a redacted label
+        logLabel: String = methodCall,
+    ): String = withContext(jsDispatcher) {
         try {
-            executePluginMethodAttempt(methodCall)
+            executePluginMethodAttempt(methodCall, logLabel)
         } catch (e: Exception) {
             // The runtime can be closed under an in-flight call (releaseRuntime after a plugin
             // update, instance timeout); the attempt already invalidated it, so retry once.
             if (e.message.orEmpty().contains("context is destroyed", ignoreCase = true)) {
-                logcat(LogPriority.WARN) { "JsSource[$pluginId]: runtime closed mid-call, retrying: $methodCall" }
-                executePluginMethodAttempt(methodCall)
+                logcat(LogPriority.WARN) { "JsSource[$pluginId]: runtime closed mid-call, retrying: $logLabel" }
+                executePluginMethodAttempt(methodCall, logLabel)
             } else {
                 throw e
             }
         }
     }
 
-    private suspend fun executePluginMethodAttempt(methodCall: String): String {
+    private suspend fun executePluginMethodAttempt(methodCall: String, logLabel: String): String {
         val instance = try {
             getOrCreateInstance()
         } catch (e: Exception) {
@@ -346,7 +350,7 @@ class JsSource(
                     """.trimIndent(),
                 )
             }
-            logcat(LogPriority.INFO) { "JsSource[$pluginId]: Executing: $methodCall" }
+            logcat(LogPriority.INFO) { "JsSource[$pluginId]: Executing: $logLabel" }
 
             // Store result in global variable, handle Promise resolution in JS
             instance.execute(
@@ -416,13 +420,13 @@ class JsSource(
 
             // Check for errors - "null" string from error means no error, not "Plugin error: null"
             if (!error.isNullOrEmpty() && error != "null") {
-                throw Exception("Plugin error while executing [$methodCall]: $error")
+                throw Exception("Plugin error while executing [$logLabel]: $error")
             }
 
             logcat(LogPriority.INFO) { "JsSource[$pluginId]: Result: ${jsonResult?.take(200)}" }
             return jsonResult ?: "null"
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "JsSource[$pluginId]: Error executing: $methodCall" }
+            logcat(LogPriority.ERROR, e) { "JsSource[$pluginId]: Error executing: $logLabel" }
             // Invalidate on critical errors so the dead runtime isn't reused
             val message = e.message.orEmpty()
             if (message.contains("SyntaxError", ignoreCase = true) ||
@@ -1606,7 +1610,8 @@ class JsSource(
             val path = escapeJsString(resolvePluginPath(chapter.url))
             // JSON strings are valid JS literals and keep line breaks intact
             val args = "${JsonPrimitive(text)}, ${JsonPrimitive(parentId)}"
-            executePluginMethod("plugin.postComment('$path', $args)")
+            // The comment text itself must not reach logs or exception messages
+            executePluginMethod("plugin.postComment('$path', $args)", logLabel = "plugin.postComment(...)")
         }
     }
 

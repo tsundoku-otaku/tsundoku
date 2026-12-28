@@ -35,11 +35,18 @@ object WordPressCommentsParser {
         }
 
         // Commenters can write links too, and only this site should get the source's headers
-        val host = document.location().toHttpUrlOrNull()?.host
+        val pageUrl = document.location().toHttpUrlOrNull()
         val links = document.select("a[href*=comment-page-], a[href*=cpage=]")
-            .filter { it.closest(".comment-content, .comment-text, .comment-body > p") == null }
+            .filter {
+                it.closest(".comment-content, .comment-text, .comment-body > p, .comment-author") == null
+            }
             .map { it.absUrl("href") }
-            .filter { it.toHttpUrlOrNull()?.host == host && "replytocom=" !in it }
+            .filter {
+                val url = it.toHttpUrlOrNull()
+                // Same host only, and never downgrade: the fetch carries the source's headers
+                url != null && url.host == pageUrl?.host &&
+                    !(pageUrl.isHttps && !url.isHttps) && "replytocom=" !in it
+            }
         val (permalinks, pages) = links.partition { "#comment-" in it }
         val selfUrls = permalinks.mapTo(mutableSetOf()) { it.substringBefore('#') }
         return Result(

@@ -188,6 +188,35 @@ class ChapterCommentsPagerTest {
         assertFalse(page.hasNextPage)
     }
 
+    @Test
+    fun `keeps plain text that looks like an unknown tag`() = runTest {
+        coEvery { source.getChapterComments(chapter, 1) } returns
+            CommentsPage(listOf(SComment("1", "A", "a <T> b")), false)
+        assertTrue("<T>" in pager().loadNext().comments.single().content)
+    }
+
+    @Test
+    fun `a later page without a comment section can be retried`() = runTest {
+        coEvery { source.getChapterComments(chapter, 1) } throws UnsupportedOperationException()
+        site[BASE] = page(2, "${BASE}comment-page-1/")
+        site["${BASE}comment-page-1/"] = "<p>oops</p>"
+        val pager = pager()
+        assertTrue(pager.loadNext().hasNextPage)
+        assertThrows<IllegalStateException> { pager.loadNext() }
+        site["${BASE}comment-page-1/"] = page(1)
+        assertEquals(listOf("1"), pager.loadNext().comments.map { it.id })
+    }
+
+    @Test
+    fun `wpDiscuz failure is not an empty page`() = runTest {
+        coEvery { source.getChapterComments(chapter, 1) } throws UnsupportedOperationException()
+        site[BASE] = """<div id="comments"></div><script>var wpdiscuzAjaxObj = {"wc_post_id":"42",
+            "customAjaxUrl":"https:\/\/example.org\/ajax.php"};</script>"""
+        site["wpdGetNonce"] = """{"success":true,"data":{"wpdiscuz_nonce":"abc"}}"""
+        site["wpdLoadMoreComments 0"] = """{"success":false,"data":"error"}"""
+        assertThrows<IllegalStateException> { pager().loadNext() }
+    }
+
     private companion object {
         const val BASE = "https://example.org/chapter-1/"
     }
