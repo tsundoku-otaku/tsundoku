@@ -38,3 +38,5 @@
 -keep class eu.kanade.tachiyomi.source.SourceTracker { public protected *; }
 -keep class eu.kanade.tachiyomi.source.SourceTrackerKt { public protected *; }
 -keep class eu.kanade.tachiyomi.source.UnmeteredSource
+-keep class eu.kanade.tachiyomi.source.model.CommentsPage { public protected *; }
+-keep class eu.kanade.tachiyomi.source.model.SComment { public protected *; }

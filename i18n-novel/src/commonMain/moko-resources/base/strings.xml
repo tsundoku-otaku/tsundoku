@@ -1024,6 +1024,17 @@
     <string name="error_saving_edits">Failed to save edited chapter</string>
     <string name="error_decoding_edits">Failed to decode edited content</string>
     <string name="action_quotes">Quotes</string>
+    <string name="action_comments">Comments</string>
+    <string name="comments_anonymous">Anonymous</string>
+    <string name="comments_empty">No comments yet</string>
+    <string name="comments_login">Log in to comment</string>
+    <string name="comments_post_on_website">Comment on the website</string>
+    <string name="comments_reply">Reply</string>
+    <string name="comments_replying_to">Replying to %1$s</string>
+    <string name="comments_send">Send comment</string>
+    <string name="comments_spoiler">Spoiler, tap to show</string>
+    <string name="comments_unsupported">This source does not support comments yet</string>
+    <string name="comments_write">Write a comment</string>
     <string name="action_remember">Remember</string>
     <string name="quotes_empty">No quotes saved for this novel</string>
     <string name="quotes_delete_confirm">Delete this quote?</string>

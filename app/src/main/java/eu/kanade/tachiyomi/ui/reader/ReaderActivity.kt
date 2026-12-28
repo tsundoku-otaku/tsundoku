@@ -66,6 +66,7 @@ import com.google.android.material.transition.platform.MaterialContainerTransfor
 import com.hippo.unifile.UniFile
 import dev.zacsweers.metro.Inject
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.presentation.reader.ChapterCommentsSheet
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.EstimatedStatusBarHeight
 import eu.kanade.presentation.reader.NovelStatusBar
@@ -93,6 +94,7 @@ import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.source.isLocalOrStub
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
@@ -138,6 +140,7 @@ import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.app.di.AppGraph
 import mihon.core.metro.metroGraph
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
@@ -153,6 +156,8 @@ class ReaderActivity : BaseActivity() {
     private val graph: AppGraph by lazy { metroGraph() }
 
     companion object {
+        private const val REFRESH_COMMENTS_KEY = "refresh_comments_on_resume"
+
         fun newIntent(context: Context, mangaId: Long?, chapterId: Long?, searchProgress: Int? = null): Intent {
             return Intent(context, ReaderActivity::class.java).apply {
                 putExtra("manga", mangaId)
@@ -171,6 +176,9 @@ class ReaderActivity : BaseActivity() {
 
     val viewModel by viewModels<ReaderViewModel> { graph.viewModelFactory }
     private var assistUrl: String? = null
+
+    // Set while the login page of the comments is open
+    private var refreshCommentsOnResume = false
 
     /**
      * Configuration at reader level, like background color or forced orientation.
@@ -260,6 +268,8 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is created. Initializes the presenter and configuration.
      */
     override fun onCreate(savedInstanceState: Bundle?) {
+        refreshCommentsOnResume =
+            savedInstanceState?.getBoolean(REFRESH_COMMENTS_KEY) ?: false
         graph.inject(this)
         registerSecureActivity(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -709,6 +719,19 @@ class ReaderActivity : BaseActivity() {
                     onSave = viewModel::saveImage,
                 )
             }
+            is ReaderViewModel.Dialog.Comments -> {
+                val chapter = (state.dialog as ReaderViewModel.Dialog.Comments).chapter
+                val comments by viewModel.comments.state.collectAsState()
+                ChapterCommentsSheet(
+                    chapterTitle = chapterTitleOrNumber(chapter.name, chapter.chapterNumber),
+                    state = comments,
+                    onDismissRequest = onDismissRequest,
+                    onLoadMore = viewModel.comments::loadMore,
+                    onPost = viewModel.comments::post,
+                    onLogin = ::openCommentsLogin,
+                    onOpenInWebView = ::openChapterInWebView.takeIf { assistUrl != null },
+                )
+            }
             null -> {}
         }
 
@@ -793,8 +816,17 @@ class ReaderActivity : BaseActivity() {
      * Set menu visibility again on activity resume to apply immersive mode again if needed.
      * Helps with rotations.
      */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(REFRESH_COMMENTS_KEY, refreshCommentsOnResume)
+    }
+
     override fun onResume() {
         super.onResume()
+        if (refreshCommentsOnResume) {
+            refreshCommentsOnResume = false
+            viewModel.comments.refresh()
+        }
         lifecycleScope.launch { viewModel.restartReadTimerSynced() }
         setMenuVisibility(viewModel.state.value.menuVisible)
         if (readerPreferences.novelTtsBackgroundPlayback.get() &&
@@ -1218,6 +1250,7 @@ class ReaderActivity : BaseActivity() {
                 supportsEditMode = (state.viewer as? NovelReaderViewer)?.supportsEditMode == true,
                 bottomBarItems = bottomBarItems,
                 onQuotes = ::onQuotesClicked,
+                onComments = viewModel::openCommentsDialog.takeIf { state.source?.isLocalOrStub() == false },
                 onFind = ::onFindInChapterClicked,
                 ttsOverlayBottomPadding = ttsOverlayBottomPadding,
                 onTopBarHeight = onTopBarHeight,
@@ -1362,6 +1395,8 @@ class ReaderActivity : BaseActivity() {
                     menuToggleToast?.cancel()
                     menuToggleToast = toast(if (enabled) MR.strings.on else MR.strings.off)
                 },
+                onClickComments = viewModel::openCommentsDialog
+                    .takeIf { state.source?.isLocalOrStub() == false },
                 onClickSettings = viewModel::openSettingsDialog,
             )
         }
@@ -1607,6 +1642,25 @@ class ReaderActivity : BaseActivity() {
         (viewModel.state.value.viewer as? NovelReaderViewer)?.onChapterNavigate("link")
         if (!readerPreferences.novelInfiniteScroll.get()) moveToPageIndex(0)
         return true
+    }
+
+    private fun openCommentsLogin(url: String) {
+        refreshCommentsOnResume = true
+        // The WebView loads with the source's headers, which may carry credentials:
+        // only hand them over when the login page is on the source's own host
+        val source = viewModel.source as? HttpSource
+        val loginUrl = url.toHttpUrlOrNull()
+        val baseUrl = source?.baseUrl?.toHttpUrlOrNull()
+        val trusted = loginUrl != null && baseUrl != null && loginUrl.host == baseUrl.host &&
+            !(baseUrl.isHttps && !loginUrl.isHttps)
+        startActivity(
+            WebViewActivity.newIntent(
+                this,
+                url,
+                source?.id.takeIf { trusted },
+                viewModel.source?.name,
+            ),
+        )
     }
 
     private fun openChapterInBrowser() {

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.source
 
+import eu.kanade.tachiyomi.source.model.CommentsPage
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -173,6 +174,29 @@ interface Source {
      */
     suspend fun fetchPageText(page: Page): String =
         throw UnsupportedOperationException("Not a novel source")
+
+    /**
+     * Get a page of the comments readers left on a chapter. Sources that don't override this fall
+     * back to the app reading standard WordPress comments from the chapter's web page.
+     *
+     * @since tachiyomix 1.6 (tsundoku fork only)
+     * @param chapter the chapter.
+     * @param page the page number to retrieve, starting at 1.
+     */
+    suspend fun getChapterComments(chapter: SChapter, page: Int): CommentsPage =
+        throw UnsupportedOperationException("Comments are not supported")
+
+    /**
+     * Post a comment on a chapter. Only called after [getChapterComments] returned a page with
+     * [CommentsPage.canPost] set. Failures should be raised as exceptions.
+     *
+     * @since tachiyomix 1.6 (tsundoku fork only)
+     * @param chapter the chapter.
+     * @param text the comment as plain text.
+     * @param parentId the id of the comment being replied to, or null for a new thread.
+     */
+    suspend fun postChapterComment(chapter: SChapter, text: String, parentId: String?): Unit =
+        throw UnsupportedOperationException("Posting comments is not supported")
 
     @Deprecated("Use the combined suspend API instead", ReplaceWith("getMangaUpdate"))
     fun fetchMangaDetails(manga: SManga): Observable<SManga> = throw UnsupportedOperationException()

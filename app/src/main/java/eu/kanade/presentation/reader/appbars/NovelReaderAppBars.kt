@@ -34,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Comment
 import androidx.compose.material.icons.automirrored.outlined.NavigateBefore
 import androidx.compose.material.icons.automirrored.outlined.NavigateNext
 import androidx.compose.material.icons.outlined.Bookmark
@@ -170,6 +171,7 @@ fun NovelReaderAppBars(
     onToggleEdit: () -> Unit = {},
     supportsEditMode: Boolean = true,
     onQuotes: () -> Unit,
+    onComments: (() -> Unit)?,
     onFind: () -> Unit = {},
 
     // Toolbar customization
@@ -329,6 +331,7 @@ fun NovelReaderAppBars(
                         supportsEditMode = supportsEditMode,
                         onToggleEdit = onToggleEdit,
                         onQuotes = onQuotes,
+                        onComments = onComments,
                         onFind = onFind,
                     )
                 }
@@ -461,13 +464,15 @@ private fun NovelReaderBottomBar(
     supportsEditMode: Boolean,
     onToggleEdit: () -> Unit,
     onQuotes: () -> Unit,
+    onComments: (() -> Unit)?,
     onFind: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val enabledItems = remember(items, supportsEditMode, hideAutoScroll) {
+    val enabledItems = remember(items, supportsEditMode, hideAutoScroll, onComments == null) {
         items.filter {
             it.enabled && (supportsEditMode || it.item != BottomBarItem.EDIT) &&
-                (!hideAutoScroll || it.item != BottomBarItem.AUTO_SCROLL)
+                (!hideAutoScroll || it.item != BottomBarItem.AUTO_SCROLL) &&
+                (onComments != null || it.item != BottomBarItem.COMMENTS)
         }
     }
 
@@ -641,6 +646,18 @@ private fun NovelReaderBottomBar(
                         Icon(
                             Icons.Outlined.FormatQuote,
                             contentDescription = stringResource(TDMR.strings.action_quotes),
+                            modifier = Modifier.size(iconSize),
+                        )
+                    }
+
+                    // Comments
+                    BottomBarItem.COMMENTS -> IconButton(
+                        onClick = { onComments?.invoke() },
+                        modifier = Modifier.size(buttonSize),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Comment,
+                            contentDescription = stringResource(TDMR.strings.action_comments),
                             modifier = Modifier.size(iconSize),
                         )
                     }
@@ -832,6 +849,8 @@ internal fun bottomBarItemInfo(
     BottomBarItem.TTS_PREV_PARAGRAPH -> Icons.Outlined.FastRewind to stringResource(TDMR.strings.tts_prev_paragraph)
     BottomBarItem.TTS_NEXT_PARAGRAPH -> Icons.Outlined.FastForward to stringResource(TDMR.strings.tts_next_paragraph)
     BottomBarItem.QUOTES -> Icons.Outlined.FormatQuote to stringResource(TDMR.strings.action_quotes)
+    BottomBarItem.COMMENTS ->
+        Icons.AutoMirrored.Outlined.Comment to stringResource(TDMR.strings.action_comments)
     BottomBarItem.SEARCH -> Icons.Outlined.Search to stringResource(TDMR.strings.action_find_in_chapter)
     BottomBarItem.ORIENTATION -> orientation.icon to stringResource(MR.strings.rotation_type)
     BottomBarItem.SETTINGS -> Icons.Outlined.Settings to stringResource(MR.strings.action_settings)

@@ -18,6 +18,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 > Back up your library before updating. The first launch reworks the database and merges duplicate entries and chapters left by older versions, which can't be undone.
 
 ### Added
+- Read the comments a chapter has on the source's website in the manga and novel readers; extensions can provide comments and let you post, and sites with standard WordPress, wpDiscuz or Disqus comments work without an extension update
 - Novel reader find & replace, CSS snippet and JS snippet sections each have a switch to turn the whole section off without changing which entries are on; adding, sorting and new categories moved to an overflow menu [@mrissaoussama](https://github.com/mrissaoussama) [#536](https://github.com/tsundoku-otaku/tsundoku/pull/536)
 - Add find in chapter to the novel reader [@prabinpanta0](https://github.com/prabinpanta0) [#484](https://github.com/tsundoku-otaku/tsundoku/pull/484)
 - Add dictionary to context menu [@wasu-code](https://github.com/wasu-code) [#473](https://github.com/tsundoku-otaku/tsundoku/pull/473)

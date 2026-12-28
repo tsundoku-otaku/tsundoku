@@ -33,6 +33,7 @@ import eu.kanade.presentation.reader.appbars.deserializeBottomBarItems
 import eu.kanade.presentation.reader.appbars.serialize
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
+import eu.kanade.tachiyomi.data.comments.ChapterCommentsPager
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -44,12 +45,18 @@ import eu.kanade.tachiyomi.data.track.source.SourceTrackerDispatcher
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.POST
+import eu.kanade.tachiyomi.network.await
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.source.rateLimitHost
+import eu.kanade.tachiyomi.ui.reader.comments.ReaderComments
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
@@ -109,6 +116,9 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.archive.archiveReader
 import mihon.core.metro.AppCoroutineScope
+import okhttp3.FormBody
+import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.preference.toggle
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -173,6 +183,7 @@ class ReaderViewModel(
     private val novelDownloadPreferences: NovelDownloadPreferences,
     private val chapterImageEmbedder: ChapterImageEmbedder,
     private val jsPluginManager: JsPluginManager,
+    private val networkHelper: NetworkHelper,
 ) : ViewModel() {
     private val quoteManager: QuoteManager by lazy {
         QuoteManager(context)
@@ -2113,6 +2124,105 @@ class ReaderViewModel(
         }
     }
 
+    val comments = ReaderComments(viewModelScope, ::createCommentsPager)
+
+    private fun createCommentsPager(chapterId: Long): ChapterCommentsPager? {
+        val source = source ?: return null
+        val chapter = getCurrentChapter()?.chapter?.takeIf { it.id == chapterId }
+            ?: chapterList.find { it.chapter.id == chapterId }?.chapter
+            ?: return null
+        val sChapter = chapter.toSChapter()
+        val chapterUrl = source.getChapterUrlOrNull(sChapter)?.takeIf { it.startsWith("http") }
+        val siteUrl = chapterUrl?.toHttpUrlOrNull()
+        val siteHost = siteUrl?.host
+        return ChapterCommentsPager(source, sChapter, chapterUrl) { url, form ->
+            withContext(Dispatchers.IO) {
+                val client = (source as? HttpSource)?.client ?: networkHelper.client
+                val requestUrl = url.toHttpUrlOrNull()
+                // A form carries a nonce: never send one over cleartext
+                check(form == null || requestUrl?.isHttps == true) {
+                    "Refusing to send a form over HTTP"
+                }
+                val headers = when {
+                    // Sources may put credentials in their headers: same host,
+                    // HTTPS only, from the very first request
+                    requestUrl?.let { it.host != siteHost || !it.isHttps } != false -> Headers.EMPTY
+                    source is HttpSource -> source.headers
+                    source is JsSource -> source.getCoverRequestHeaders(null)
+                    else -> Headers.EMPTY
+                }
+                // Redirects are followed by hand: OkHttp keeps Cookie and custom headers
+                // across hosts, and the source's headers may carry credentials
+                val noRedirectClient = client.newBuilder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build()
+                // The shared jar attaches cookies per request, so clearing headers is
+                // not enough after a downgrade: that leg must carry no cookies at all
+                val noCookieClient = noRedirectClient.newBuilder()
+                    .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+                    // The Cloudflare challenge opens a WebView on the URL, which
+                    // would send shared-store cookies even on the HTTP leg
+                    .apply { interceptors().removeAll { it is CloudflareInterceptor } }
+                    .build()
+                // Cookies only ever travel over HTTPS, including the first request
+                var carryCookies = requestUrl?.isHttps == true
+                var currentUrl = url
+                var currentHeaders = headers
+                var currentForm = form
+                var redirects = 0
+                while (true) {
+                    val request = if (currentForm == null) {
+                        GET(currentUrl, currentHeaders)
+                    } else {
+                        val body = FormBody.Builder()
+                            .apply { currentForm.forEach { (name, value) -> add(name, value) } }
+                            .build()
+                        POST(
+                            currentUrl,
+                            currentHeaders.newBuilder().set("X-Requested-With", "XMLHttpRequest").build(),
+                            body,
+                        )
+                    }
+                    val response = (if (carryCookies) noRedirectClient else noCookieClient)
+                        .newCall(request).await()
+                    val location = response.header("Location")
+                    if (response.code !in 300..399 || location == null) {
+                        return@withContext response.use {
+                            check(it.isSuccessful) { "HTTP ${it.code}" }
+                            it.body.string()
+                        }
+                    }
+                    response.close()
+                    check(++redirects <= 5) { "Too many redirects" }
+                    val from = currentUrl.toHttpUrlOrNull()
+                    val to = from?.resolve(location)
+                        ?: error("Invalid redirect")
+                    if (to.host != from.host || (from.isHttps && !to.isHttps)) {
+                        currentHeaders = Headers.EMPTY
+                        carryCookies = false
+                        // A form body (wpDiscuz nonce, post id) must not be replayed
+                        // to a destination that never passed the endpoint check
+                        check(currentForm == null || response.code !in listOf(307, 308)) {
+                            "Refusing to replay form across hosts or downgrade"
+                        }
+                    }
+                    // 307/308 keep the method; the others turn a POST into a GET
+                    if (response.code !in listOf(307, 308)) currentForm = null
+                    currentUrl = to.toString()
+                }
+                @Suppress("UNREACHABLE_CODE")
+                error("Unreachable")
+            }
+        }
+    }
+
+    fun openCommentsDialog() {
+        val chapter = getCurrentChapter()?.chapter ?: return
+        mutableState.update { it.copy(dialog = Dialog.Comments(chapter)) }
+        comments.open(chapter.id)
+    }
+
     // Quotes functionality
     private fun quoteSourceName(): String? = source?.toString()
 
@@ -2162,6 +2272,7 @@ class ReaderViewModel(
         data object OrientationModeSelect : Dialog
         data object TranslationLanguageSelect : Dialog
         data class PageActions(val page: ReaderPage) : Dialog
+        data class Comments(val chapter: Chapter) : Dialog
     }
 
     sealed interface Event {
